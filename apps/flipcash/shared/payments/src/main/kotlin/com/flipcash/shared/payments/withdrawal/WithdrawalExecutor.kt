@@ -196,6 +196,9 @@ sealed class WithdrawalError(message: String) : Exception(message) {
     /** Another withdrawal to the same owner is pending on the server with no record here. */
     class OtherWithdrawalPending : WithdrawalError("another withdrawal to this owner is pending")
 
+    /** An earlier withdrawal of this account has no known end: a new one isn't started over it. */
+    class EarlierUnresolved : WithdrawalError("an earlier withdrawal is still processing")
+
     /** The server failed or cancelled a sell. */
     class SellEnded(val state: SwapState) : WithdrawalError("sell ended $state")
 

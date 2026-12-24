@@ -26,6 +26,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.flipcash.features.withdrawal.R as WithdrawalR
 import com.flipcash.shared.payments.withdrawal.WithdrawalReceipt
@@ -36,6 +37,7 @@ import com.getcode.theme.CodeTheme
 import com.getcode.ui.components.button.FlipcashButton
 import com.getcode.ui.core.bottomEdgePadding
 import com.getcode.ui.theme.CodeScaffold
+import kotlinx.coroutines.awaitCancellation
 
 private sealed interface FlowStep {
     data object Amount : FlowStep
@@ -48,9 +50,16 @@ private sealed interface FlowStep {
  * the Money entry points are switched (D4). [onExit] leaves Withdraw for Money.
  */
 @Composable
-internal fun WithdrawFlowScreen(onExit: () -> Unit) {
+internal fun WithdrawFlowScreen(
+    onExit: () -> Unit,
+    flow: WithdrawFlowViewModel = hiltViewModel(),
+) {
     var step by remember { mutableStateOf<FlowStep>(FlowStep.Amount) }
-    val flow = hiltViewModel<WithdrawFlowViewModel>()
+    val blocked by flow.blocked.collectAsStateWithLifecycle()
+    if (blocked) {
+        LaunchedEffect(Unit) { onExit() }
+        return
+    }
     when (val current = step) {
         FlowStep.Amount -> AmountStep(
             onBack = onExit,
@@ -132,7 +141,7 @@ private fun ReviewStep(
         FlowOpening.Unavailable -> {
             Box(modifier = Modifier.fillMaxSize())
             LaunchedEffect(Unit) {
-                BottomBarManager.showInfo(
+                BottomBarManager.showError(
                     title = resources.getString(WithdrawalR.string.withdrawV2_submit_rate_title),
                     message = resources.getString(WithdrawalR.string.withdrawV2_submit_rate_body),
                     actions = listOf(
@@ -142,7 +151,7 @@ private fun ReviewStep(
                         ),
                     ),
                     showCancel = true,
-                    onDismiss = { if (it.index == -1) onBack() },
+                    onDismiss = { fromAction -> if (!fromAction) onBack() },
                 )
             }
         }
@@ -183,6 +192,11 @@ private fun ReadyStep(
         }
     }
 
+    LifecycleStartEffect(session) {
+        session.submit.onForeground()
+        onStopOrDispose { session.submit.onBackground() }
+    }
+
     SubmitTrays(
         resources = resources,
         submit = session.submit,
@@ -216,6 +230,7 @@ private fun ReadyStep(
         onShowBreakdown = { showBreakdown = true },
         onShowFeesInfo = { showConversionFeesTray(resources, state.conversionRateBps) },
         onBack = onBack,
+        onLeave = session.submit::onExit,
         submit = submit,
     )
 }
@@ -225,7 +240,7 @@ private fun ReadyStep(
  * new is shown again by the model moving [SubmitState.trayEpoch].
  */
 @Composable
-private fun SubmitTrays(
+internal fun SubmitTrays(
     resources: Resources,
     submit: WithdrawSubmitModel,
     state: SubmitState,
@@ -242,56 +257,68 @@ private fun SubmitTrays(
         // The tray is up: the record of this outcome can be marked seen.
         if (tray != SubmitTray.StillProcessing) submit.onPresented()
         when (tray) {
-            SubmitTray.StillProcessing -> BottomBarManager.showMessage(
-                title = text(WithdrawalR.string.withdrawV2_submit_processing_title),
-                message = text(WithdrawalR.string.withdrawV2_submit_processing_body),
-                actions = listOf(
-                    action(WithdrawalR.string.withdrawV2_submit_processing_done, submit::onExit, "withdraw-processing-done"),
-                    action(WithdrawalR.string.withdrawV2_submit_processing_check, submit::onCheckStatus, "withdraw-processing-check"),
-                ),
-                showClose = true,
-                onDismiss = { if (it.index == -1) submit.onExit() },
-            )
+            SubmitTray.StillProcessing -> {
+                // The first action is the primary, on the right.
+                val message = BottomBarManager.BottomBarMessage(
+                    type = BottomBarManager.BottomBarMessageType.DEFAULT,
+                    title = text(WithdrawalR.string.withdrawV2_submit_processing_title),
+                    subtitle = text(WithdrawalR.string.withdrawV2_submit_processing_body),
+                    actions = listOf(
+                        action(WithdrawalR.string.withdrawV2_submit_processing_check, submit::onCheckStatus, "withdraw-processing-check"),
+                        action(WithdrawalR.string.withdrawV2_submit_processing_done, submit::onExit, "withdraw-processing-done"),
+                    ),
+                    showCancel = false,
+                    showClose = true,
+                    onClose = { if (it.index == -1) submit.onExit() },
+                )
+                BottomBarManager.showMessage(message)
+                // The withdrawal can end while the tray is up: it goes down with no tap, for the end to show.
+                try {
+                    awaitCancellation()
+                } finally {
+                    BottomBarManager.setMessageShown(message.id)
+                }
+            }
 
-            SubmitTray.RateUnavailable -> BottomBarManager.showInfo(
+            SubmitTray.RateUnavailable -> BottomBarManager.showError(
                 title = text(WithdrawalR.string.withdrawV2_submit_rate_title),
                 message = text(WithdrawalR.string.withdrawV2_submit_rate_body),
                 actions = listOf(action(WithdrawalR.string.withdrawV2_submit_tryAgain, submit::onTryAgain)),
                 showCancel = true,
-                onDismiss = { if (it.index == -1) submit.onCancel() },
+                onDismiss = { fromAction -> if (!fromAction) submit.onCancel() },
             )
 
-            SubmitTray.BalanceChanged -> BottomBarManager.showInfo(
+            SubmitTray.BalanceChanged -> BottomBarManager.showError(
                 title = text(WithdrawalR.string.withdrawV2_submit_balance_title),
                 message = text(WithdrawalR.string.withdrawV2_submit_balance_body),
                 actions = listOf(action(WithdrawalR.string.withdrawV2_submit_changeAmount, submit::onChangeAmount)),
                 showCancel = true,
-                onDismiss = { if (it.index == -1) submit.onCancel() },
+                onDismiss = { fromAction -> if (!fromAction) submit.onExit() },
             )
 
-            SubmitTray.SendFailed -> BottomBarManager.showInfo(
+            SubmitTray.SendFailed -> BottomBarManager.showError(
                 title = text(WithdrawalR.string.withdrawV2_submit_failed_title),
                 message = text(WithdrawalR.string.withdrawV2_submit_failed_body),
                 actions = listOf(
                     action(WithdrawalR.string.withdrawV2_submit_tryAgain, submit::onTryAgain),
                     action(WithdrawalR.string.withdrawV2_submit_done, submit::onExit),
                 ),
-                onDismiss = { if (it.index == -1) submit.onCancel() },
+                onDismiss = { fromAction -> if (!fromAction) submit.onExit() },
             )
 
-            SubmitTray.PartialConversion -> BottomBarManager.showInfo(
+            SubmitTray.PartialConversion -> BottomBarManager.showError(
                 title = text(WithdrawalR.string.withdrawV2_submit_partial_title),
                 message = text(WithdrawalR.string.withdrawV2_submit_partial_body),
                 actions = listOf(
                     action(WithdrawalR.string.withdrawV2_submit_partial_review, submit::onTryAgain),
                     action(WithdrawalR.string.withdrawV2_submit_done, submit::onExit),
                 ),
-                onDismiss = { if (it.index == -1) submit.onCancel() },
+                onDismiss = { fromAction -> if (!fromAction) submit.onExit() },
             )
 
             SubmitTray.FeeExceedsAmount -> {
                 val fee = WithdrawReviewCopy.money(
-                    flatFeeMicros,
+                    state.flatFeeMicros ?: flatFeeMicros,
                     com.getcode.opencode.model.financial.CurrencyCode.tryValueOf(currencyCode) ?: return@LaunchedEffect,
                 )
                 val amount = WithdrawReviewCopy.money(
@@ -307,7 +334,11 @@ private fun SubmitTrays(
                         listOf(action(WithdrawalR.string.withdrawV2_tray_larger_change, submit::onChangeAmount))
                     },
                     showCancel = !state.doneOnly,
-                    onDismiss = { if (it.index == -1) submit.onCancel() },
+                    onDismiss = {
+                        if (it.index == -1) {
+                            if (state.doneOnly) submit.onExit() else submit.onCancel()
+                        }
+                    },
                 )
             }
         }

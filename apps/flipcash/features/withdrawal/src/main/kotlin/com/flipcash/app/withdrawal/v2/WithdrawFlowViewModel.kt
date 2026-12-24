@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.flipcash.app.tokens.TokenCoordinator
 import com.flipcash.services.user.UserManager
+import com.flipcash.shared.payments.withdrawal.WithdrawSubmission
 import com.flipcash.shared.payments.withdrawal.WithdrawalAuthorizer
 import com.flipcash.shared.payments.withdrawal.WithdrawalFunding
 import com.flipcash.shared.payments.withdrawal.WithdrawalFundingInputs
@@ -15,6 +16,8 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.launch
 import javax.inject.Inject
@@ -50,7 +53,18 @@ internal class WithdrawFlowViewModel @Inject constructor(
     private val _opening = MutableStateFlow<FlowOpening>(FlowOpening.Idle)
     val opening: StateFlow<FlowOpening> = _opening.asStateFlow()
 
+    private val _blocked = MutableStateFlow(false)
+
+    /** An earlier withdrawal has no end yet. The flow closes back to Money, which shows it Processing. */
+    val blocked: StateFlow<Boolean> = _blocked.asStateFlow()
+
     private var job: Job? = null
+
+    init {
+        viewModelScope.launch {
+            userManager.accountCluster?.let { _blocked.value = submission.blocks(it) }
+        }
+    }
 
     /** Names a funding source for the breakdown: Dollars, or the token's own name. */
     fun nameOf(id: String, dollars: String): String =
@@ -70,28 +84,35 @@ internal class WithdrawFlowViewModel @Inject constructor(
                 _opening.value = FlowOpening.Unavailable
                 return@launch
             }
-            val inputs = authorizer.review(owner, currency).getOrNull()
+            val inputs = authorizer.review(owner, currency).getOrNull()?.spendable(submission.availability())
             if (inputs == null) {
                 _opening.value = FlowOpening.Unavailable
                 return@launch
             }
+            var submit: WithdrawSubmitModel? = null
+            // What the user swiped on stays on the card until the swipe is answered.
+            val live = funding.observe()
+                .map { it?.spendable(submission.availability()) }
+                .filter { submit?.admitsLive(it) != false }
             val refresh = MutableSharedFlow<WithdrawalFundingInputs?>(extraBufferCapacity = 4)
             val review = WithdrawReviewModel(
-                scope = viewModelScope,
+                scope = this,
                 address = result.address,
                 amountMicros = result.amountMicros,
                 initial = inputs,
-                funding = merge(funding.observe(), refresh),
+                funding = merge(live, refresh),
             )
-            val submit = WithdrawSubmitModel(
+            val submitting = WithdrawSubmitModel(
                 scope = viewModelScope,
                 gateway = WithdrawGatewayImpl(authorizer, submission, owner, result.destination, result.owner),
                 currency = currency,
                 onHold = review::hold,
                 onFresh = { refresh.tryEmit(it) },
+                onReplan = review::replan,
             )
-            launch { review.confirmed.collect { submit.onConfirm(it) } }
-            _opening.value = FlowOpening.Ready(WithdrawSession(review, submit))
+            submit = submitting
+            launch { review.confirmed.collect { submitting.onConfirm(it) } }
+            _opening.value = FlowOpening.Ready(WithdrawSession(review, submitting))
         }
     }
 

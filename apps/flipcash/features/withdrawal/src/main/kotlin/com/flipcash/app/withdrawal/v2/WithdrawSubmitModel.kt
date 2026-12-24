@@ -1,9 +1,10 @@
 package com.flipcash.app.withdrawal.v2
 
-import com.flipcash.shared.payments.withdrawal.WithdrawalAuthorization
+import com.flipcash.shared.payments.withdrawal.ExecutableStatus
 import com.flipcash.shared.payments.withdrawal.WithdrawalError
 import com.flipcash.shared.payments.withdrawal.WithdrawalExecutor
 import com.flipcash.shared.payments.withdrawal.WithdrawalFundingInputs
+import com.flipcash.shared.payments.withdrawal.WithdrawalMoneyState
 import com.flipcash.shared.payments.withdrawal.WithdrawalOutcome
 import com.flipcash.shared.payments.withdrawal.WithdrawalReceipt
 import com.flipcash.shared.payments.withdrawal.SellMarket
@@ -23,18 +24,24 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 /**
- * What the submit step needs from money. [WithdrawSubmission] through the authorizer
+ * What the submit step needs from money. [com.flipcash.shared.payments.withdrawal.WithdrawSubmission] through the authorizer
  * is the real one; a test brings its own. The destination and the owner are the gateway's, so nothing
  * above it can send somewhere the review did not show.
  */
 internal interface WithdrawGateway {
-    /** The signed quantities for [amountMicros] on [reviewed], or why they can't be. Reads only. */
-    suspend fun authorize(reviewed: WithdrawalFundingInputs, amountMicros: Long): Result<WithdrawalAuthorization>
+    /**
+     * The swipe: signs for [amountMicros] on exactly [reviewed] and sends it once. [onAuthorized] gets the id
+     * [checkStatus] takes, from any thread. A failure sent nothing. Cancelling the caller doesn't stop it.
+     */
+    suspend fun withdraw(
+        reviewed: WithdrawalFundingInputs,
+        amountMicros: Long,
+        swipedAtMillis: Long,
+        onAuthorized: (String) -> Unit,
+    ): Result<WithdrawalOutcome>
 
     /** Fresh verified inputs for the review. Reads only. */
     suspend fun refresh(currency: CurrencyCode): Result<WithdrawalFundingInputs>
-
-    suspend fun submit(authorization: WithdrawalAuthorization, swipedAtMillis: Long): WithdrawalOutcome
 
     /** Check Status: polls and never submits (Q17). */
     suspend fun checkStatus(authorizationId: String): WithdrawalOutcome
@@ -78,6 +85,8 @@ internal data class SubmitState(
     val checking: Boolean = false,
     /** 2.10 with the balance at or below the fee: "Done" is the only action (Q46). */
     val doneOnly: Boolean = false,
+    /** 2.10: the flat fee that is at least the amount, in the display currency, when a read gave a newer one. */
+    val flatFeeMicros: Long? = null,
     /** The receipt (4.4) once the withdrawal is confirmed. */
     val receipt: WithdrawalReceipt? = null,
     /** Moves when a Check Status that found nothing new has closed the tray: the host shows it again. */
@@ -90,6 +99,9 @@ internal data class SubmitState(
 
     /** Android back does nothing until the swipe resolves or 4.2 opens. */
     val backLocked: Boolean get() = (phase != SubmitPhase.Idle && tray == null && receipt == null)
+
+    /** 4.2, its Check Status included: the withdrawal may be out, so back is Done and never an earlier screen. */
+    val backLeaves: Boolean get() = tray == SubmitTray.StillProcessing
 
     /** A request is in hand or answered: nothing may be submitted from this card again. */
     val holdsQuote: Boolean get() = phase != SubmitPhase.Idle || tray != null || receipt != null
@@ -111,7 +123,11 @@ internal sealed interface SubmitEffect {
  *
  * Nothing submits on its own: a swipe the review confirmed, on the inputs it was drawn from, is the only
  * way in, and a refused swipe holds the review until fresh terms land, so a stale card never arms again.
- * The 30 s wall clock runs from [swipedAt], not from the screen's clock (Q14, Q48).
+ * The 30 s wall clock runs from the swipe, not from the screen's clock (Q14, Q48).
+ *
+ * The submit and the reads of it (Check Status, the return to the app) can be open together. The first to
+ * bring an end [settles][settle] the swipe and the rest change nothing. None of them is ever cancelled for
+ * it. [scope] has to be confined to one thread: that is what makes the check and the mark one step.
  */
 internal class WithdrawSubmitModel(
     private val scope: CoroutineScope,
@@ -121,6 +137,8 @@ internal class WithdrawSubmitModel(
     private val onHold: () -> Unit,
     /** Fresh verified inputs for the review. */
     private val onFresh: (WithdrawalFundingInputs) -> Unit,
+    /** Fresh verified inputs after Review Again: the card is planned again from them (4.3d). */
+    private val onReplan: (WithdrawalFundingInputs) -> Unit = onFresh,
     private val clock: () -> Long = System::currentTimeMillis,
     private val successHoldMillis: Long = SUCCESS_HOLD_MILLIS,
     private val shakeMillis: Long = SHAKE_MILLIS,
@@ -131,159 +149,249 @@ internal class WithdrawSubmitModel(
     private val _effects = MutableSharedFlow<SubmitEffect>(extraBufferCapacity = 8)
     val effects: SharedFlow<SubmitEffect> = _effects.asSharedFlow()
 
-    private var authorizationId: String? = null
-    private var swipedAt: Long = 0L
+    /** One swipe. A call still open from an earlier one finds another in [attempt] and is ignored. */
+    private class Attempt(val confirmation: ReviewConfirmation, val swipedAt: Long) {
+        @Volatile var authorizationId: String? = null
+
+        /** Its end is shown, or is about to be. */
+        var settled = false
+    }
+
+    private var attempt: Attempt? = null
     private var timer: Job? = null
-    private var work: Job? = null
 
     /** The last outcome shown on a terminal screen, reported to [WithdrawGateway.seen] once it is up. */
     private var presented: WithdrawalOutcome? = null
 
+    private var active = true
+
+    /** The look-up on returning to the app that is still out, if any: what it finds ended while away. */
+    private var catchUp: Any? = null
+
+    /** The review is held and nothing verified has landed since. */
+    private var awaitingFresh = false
+
+    /** Review Again was tapped: the next terms to land may change the card's kind. */
+    private var replans = false
+
+    /** Fees a verified read has replaced. The app's cached copies can go on holding them. */
+    private val replacedFees = mutableSetOf<FeeTerm>()
+    private var reads = 0
+    private var openReads = 0
+    private var landedRead = 0
+
     /** The swipe committed on a review: authorize on exactly [confirmation]'s inputs, then submit. */
     fun onConfirm(confirmation: ReviewConfirmation) {
         if (_state.value.holdsQuote) return
-        swipedAt = clock()
+        val attempt = Attempt(confirmation, clock())
+        this.attempt = attempt
+        presented = null
         _state.value = SubmitState(phase = SubmitPhase.Submitting, signal = SwipeSignal.Loading)
-        startTimer()
-        work = scope.launch {
-            val authorization = gateway.authorize(confirmation.inputs, confirmation.state.amountMicros)
-                .getOrElse { refused(it, confirmation.inputs); return@launch }
-            authorizationId = authorization.id
-            val outcome = try {
-                gateway.submit(authorization, swipedAt)
+        startTimer(attempt)
+        scope.launch {
+            val result = try {
+                gateway.withdraw(confirmation.inputs, confirmation.state.amountMicros, attempt.swipedAt) {
+                    attempt.authorizationId = it
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                // Nothing says the send didn't go out: that is an unknown outcome, never a known failure.
-                WithdrawalOutcome.Pending(swipedAt, e)
+                Result.success(unknown(attempt, e))
             }
-            apply(outcome)
+            result.fold({ apply(attempt, it) }, { refused(attempt, it) })
         }
     }
 
-    /** A refusal before anything was signed. Fee-only and unrelated quote errors are told apart here. */
-    private suspend fun refused(error: Throwable, reviewed: WithdrawalFundingInputs) {
+    /** Nothing in an exception says the send didn't go out: that is an unknown outcome, never a known failure. */
+    private fun unknown(attempt: Attempt, error: Exception): WithdrawalOutcome =
+        WithdrawalOutcome.Pending(attempt.swipedAt, error)
+
+    private suspend fun unknownOnError(attempt: Attempt, call: suspend () -> WithdrawalOutcome): WithdrawalOutcome =
+        try {
+            call()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            unknown(attempt, e)
+        }
+
+    /** True for the first end of the swipe that is on screen. Nothing suspends between the check and the mark. */
+    private fun settle(attempt: Attempt): Boolean {
+        if (attempt !== this.attempt || attempt.settled) return false
+        attempt.settled = true
+        timer?.cancel()
+        return true
+    }
+
+    /**
+     * A refusal before anything was signed. The authorizer's words don't say which of the terms moved, so one
+     * fresh read tells a fee that ate the amount, a fee, a balance and anything else apart, in that order.
+     */
+    private suspend fun refused(attempt: Attempt, error: Throwable) {
+        if (!settle(attempt)) return
+        // An earlier withdrawal has no end yet. Money shows it, and nothing can be swiped until it has one.
+        if (error is WithdrawalError.EarlierUnresolved) return onExit()
+        val reviewed = attempt.confirmation.inputs
+        val amountMicros = attempt.confirmation.state.amountMicros
+        // The fee could not be read: nothing says the terms moved, so the same terms come back armed as a new
+        // gesture. That swipe reads the fee again before anything is signed, so no stale terms can send.
+        if (error is WithdrawalError.FeeUnavailable) return shakeAndRearm(reviewed)
+        val feeOnly = error.isFeeOnly()
+        val readable = feeOnly || error.isFundingOutdated() ||
+            error is WithdrawalError.Unplannable || error is WithdrawalError.BalancesUnavailable
+        val now = if (readable) gateway.refresh(currency).getOrNull() else null
         when {
-            // Known before anything was signed: 3.6, then fresh terms in place.
-            error.isFeeOnly() -> shakeAndRefresh()
-            // The fee flag could not be read: nothing says the terms moved, so the same terms come back armed
-            // as a new gesture. A retry re-reads the fee before anything is signed and is refused again if
-            // it is still unreadable, so no stale terms can send.
-            error is WithdrawalError.FeeUnavailable -> shakeAndRearm(reviewed)
-            // A pool's sell fee moved and nothing else did. The authorizer reports it as "funding changed",
-            // the same words as a balance that moved, so the fresh read decides which one this is.
-            error.isFundingOutdated() && gateway.refresh(currency).getOrNull()?.onlyPoolFeesChangedFrom(reviewed) == true ->
-                shakeAndRefresh()
-            error is WithdrawalError.Unplannable -> showTray(SubmitTray.BalanceChanged)
+            now != null && now.feeTakesAll(amountMicros) -> showFeeExceeds(now, amountMicros)
+            feeOnly || now?.onlyPoolFeesChangedFrom(reviewed) == true -> shakeAndRefresh()
+            error is WithdrawalError.Unplannable && error.status == ExecutableStatus.OverCeiling ||
+                now?.fundsFellFrom(reviewed, amountMicros) == true -> showTray(SubmitTray.BalanceChanged)
             else -> showTray(SubmitTray.RateUnavailable)
         }
     }
 
-    private suspend fun apply(outcome: WithdrawalOutcome) {
+    private suspend fun apply(attempt: Attempt, outcome: WithdrawalOutcome) {
+        val unknown = outcome is WithdrawalOutcome.Pending ||
+            (outcome is WithdrawalOutcome.Failed && outcome.screen == WithdrawalScreen.StillProcessing)
+        if (unknown) {
+            if (attempt !== this.attempt || attempt.settled || _state.value.tray == SubmitTray.StillProcessing) return
+            return showTray(SubmitTray.StillProcessing)
+        }
+        if (!settle(attempt)) return
         when (outcome) {
-            WithdrawalOutcome.Idle -> shakeAndRefresh()
-            is WithdrawalOutcome.Pending -> {
-                presented = null
-                showTray(SubmitTray.StillProcessing)
-            }
-
-            is WithdrawalOutcome.Sent -> succeed(outcome)
+            WithdrawalOutcome.Idle, is WithdrawalOutcome.Pending -> shakeAndRefresh()
+            is WithdrawalOutcome.Sent -> succeed(attempt, outcome)
             is WithdrawalOutcome.Failed -> {
+                presented = outcome
                 when (outcome.screen) {
-                    WithdrawalScreen.StillProcessing -> showTray(SubmitTray.StillProcessing)
-                    WithdrawalScreen.Sent -> Unit
-                    WithdrawalScreen.PartialConversion -> fail(outcome, SubmitTray.PartialConversion)
+                    WithdrawalScreen.StillProcessing, WithdrawalScreen.Sent -> Unit
+                    WithdrawalScreen.PartialConversion -> showTray(SubmitTray.PartialConversion)
                     WithdrawalScreen.StaleRate ->
-                        if (outcome.completedSells == 0 && outcome.cause.isFeeOnly()) {
-                            presented = outcome
+                        if (outcome.completedSells == 0 && onlyFeesMoved(attempt, outcome.cause)) {
                             shakeAndRefresh()
                         } else {
-                            fail(outcome, SubmitTray.RateUnavailable)
+                            showTray(SubmitTray.RateUnavailable)
                         }
 
-                    WithdrawalScreen.BalanceChanged -> fail(outcome, SubmitTray.BalanceChanged)
-                    WithdrawalScreen.FeeExceedsAmount -> fail(outcome, SubmitTray.FeeExceedsAmount)
-                    WithdrawalScreen.NothingSent -> {
-                        presented = outcome
-                        shakeAndRefresh()
-                    }
+                    WithdrawalScreen.BalanceChanged -> showTray(SubmitTray.BalanceChanged)
+                    WithdrawalScreen.FeeExceedsAmount -> showFeeExceeds(
+                        now = gateway.refresh(currency).getOrNull(),
+                        amountMicros = attempt.confirmation.state.amountMicros,
+                        atOrBelowFee = outcome.balanceAtOrBelowFee,
+                    )
 
-                    WithdrawalScreen.SendFailed -> fail(outcome, SubmitTray.SendFailed)
+                    WithdrawalScreen.NothingSent -> shakeAndRefresh()
+                    WithdrawalScreen.SendFailed -> showTray(SubmitTray.SendFailed)
                 }
             }
         }
     }
 
-    private suspend fun succeed(outcome: WithdrawalOutcome.Sent) {
-        timer?.cancel()
-        val fromTray = _state.value.tray != null
+    /** The flat fee, or a pool's sell fee caught by the executor's own check after the authorizer passed it. */
+    private suspend fun onlyFeesMoved(attempt: Attempt, cause: Throwable?): Boolean =
+        cause.isFeeOnly() || cause is WithdrawalError.SellChanged &&
+            gateway.refresh(currency).getOrNull()?.onlyPoolFeesChangedFrom(attempt.confirmation.inputs) == true
+
+    private suspend fun succeed(attempt: Attempt, outcome: WithdrawalOutcome.Sent) {
         presented = outcome
-        if (fromTray) {
-            // Confirmed from 4.2: the receipt, without the check and the hold.
+        if (_state.value.tray != null || !active || catchUp != null) {
+            // Confirmed from 4.2 or while away: the receipt, without the check, its haptic or the hold.
             _state.value = SubmitState(phase = SubmitPhase.Confirmed, receipt = outcome.receipt)
             return
         }
         _state.value = SubmitState(phase = SubmitPhase.Confirmed, signal = SwipeSignal.Success)
         _effects.tryEmit(SubmitEffect.SuccessHaptic)
         delay(successHoldMillis)
-        _state.update { it.copy(receipt = outcome.receipt) }
+        if (attempt === this.attempt) _state.update { it.copy(receipt = outcome.receipt) }
     }
 
-    private suspend fun fail(outcome: WithdrawalOutcome.Failed, tray: SubmitTray) {
-        presented = outcome
-        _state.update { it.copy(doneOnly = outcome.balanceAtOrBelowFee) }
-        showTray(tray)
+    /** 2.10 over the review, with the fee [now] says. */
+    private suspend fun showFeeExceeds(
+        now: WithdrawalFundingInputs?,
+        amountMicros: Long,
+        atOrBelowFee: Boolean = now != null && now.plan(amountMicros).moneyState != WithdrawalMoneyState.Spendable,
+    ) {
+        _state.update { it.copy(doneOnly = atOrBelowFee, flatFeeMicros = now?.flatFeeMicros) }
+        showTray(SubmitTray.FeeExceedsAmount)
     }
 
     private suspend fun showTray(tray: SubmitTray) {
         timer?.cancel()
-        if (tray != SubmitTray.StillProcessing) {
-            // A failure keeps nothing of the terms it ran on: the review waits for fresh ones.
-            onHold()
-        }
+        // A failure keeps nothing of the terms it ran on: the review waits for fresh ones.
+        if (tray != SubmitTray.StillProcessing) hold()
         _state.update { it.copy(phase = SubmitPhase.Idle, signal = SwipeSignal.Rest, tray = tray, checking = false) }
-        if (tray != SubmitTray.StillProcessing) {
-            refreshReview()
-        }
+        if (tray != SubmitTray.StillProcessing) refreshReview()
     }
 
     /** 3.6: the thumb flashes red with a cross and shakes, resets, and a fresh review is read in place. */
     private suspend fun shakeAndRefresh() {
-        timer?.cancel()
-        // The swipe plays its beat on the generation it was dragged on; the review is held once it is over.
-        // Until then the phase is Failed, so nothing can be swiped or submitted from this card, and the
-        // card stays undimmed with the retry line up instead of "Submitting withdrawal…".
-        _state.value = SubmitState(phase = SubmitPhase.Failed, signal = SwipeSignal.Failure, retryNotice = true)
-        delay(shakeMillis)
-        onHold()
-        _state.value = SubmitState(retryNotice = true)
-        presented?.let { gateway.seen(it) }
-        presented = null
+        shake()
         refreshReview()
     }
 
     /** 3.6 for an unreadable fee: the same beat, then the reviewed terms re-arm on a new generation. */
     private suspend fun shakeAndRearm(reviewed: WithdrawalFundingInputs) {
-        timer?.cancel()
-        _state.value = SubmitState(phase = SubmitPhase.Failed, signal = SwipeSignal.Failure, retryNotice = true)
-        delay(shakeMillis)
-        onHold()
-        _state.value = SubmitState(retryNotice = true)
-        presented?.let { gateway.seen(it) }
-        presented = null
+        shake()
+        awaitingFresh = false
         onFresh(reviewed)
     }
 
-    /** Fresh terms reach the review only when they are valid; a failed read leaves the swipe off. */
-    private suspend fun refreshReview() {
-        gateway.refresh(currency).onSuccess(onFresh)
+    private suspend fun shake() {
+        // The swipe plays its beat on the generation it was dragged on; the review is held once it is over.
+        // Until then the phase is Failed, so nothing can be swiped or submitted from this card, and the
+        // card stays undimmed with the retry line up instead of "Submitting withdrawal…".
+        _state.value = SubmitState(phase = SubmitPhase.Failed, signal = SwipeSignal.Failure, retryNotice = true)
+        delay(shakeMillis)
+        hold()
+        _state.value = SubmitState(retryNotice = true)
+        presented?.let { gateway.seen(it) }
+        presented = null
     }
 
-    private fun startTimer() {
+    private fun hold() {
+        awaitingFresh = true
+        onHold()
+    }
+
+    /**
+     * Fresh terms reach the review only when they are valid; a failed read leaves the swipe off. A read that
+     * lands after a later one, or after another swipe, is older than what the review has.
+     */
+    private suspend fun refreshReview() {
+        val from = attempt
+        val read = ++reads
+        openReads++
+        val inputs = try {
+            gateway.refresh(currency).getOrNull()
+        } finally {
+            openReads--
+        } ?: return
+        if (from !== attempt || read < landedRead) return
+        landedRead = read
+        awaitingFresh = false
+        from?.confirmation?.inputs?.let { replacedFees += it.feeTerms() }
+        replacedFees -= inputs.feeTerms()
+        if (replans) onReplan(inputs) else onFresh(inputs)
+        replans = false
+    }
+
+    /**
+     * Whether the [live] balance or rate may reach the review. Not while a swipe holds the quote, and not after
+     * a refusal until a verified read lands: the live value may be the very terms that were refused. It still
+     * says something is reachable, so it asks for that read again when none is out. After that read, not while
+     * the cached copy still has a fee the read replaced: the card would arm on it again.
+     */
+    fun admitsLive(live: WithdrawalFundingInputs?): Boolean {
+        if (_state.value.holdsQuote) return false
+        if (!awaitingFresh) return live == null || live.feeTerms().none { it in replacedFees }
+        if (openReads == 0) scope.launch { refreshReview() }
+        return false
+    }
+
+    private fun startTimer(attempt: Attempt) {
         timer?.cancel()
         timer = scope.launch {
-            delay((WithdrawalExecutor.STILL_PROCESSING_MILLIS - (clock() - swipedAt)).coerceAtLeast(0L))
-            if (WithdrawalExecutor.stillProcessing(swipedAt, clock()) && _state.value.phase == SubmitPhase.Submitting) {
+            delay((WithdrawalExecutor.STILL_PROCESSING_MILLIS - (clock() - attempt.swipedAt)).coerceAtLeast(0L))
+            if (!attempt.settled && WithdrawalExecutor.stillProcessing(attempt.swipedAt, clock())) {
                 showTray(SubmitTray.StillProcessing)
             }
         }
@@ -291,23 +399,51 @@ internal class WithdrawSubmitModel(
 
     /** Check Status on 4.2: polls the withdrawal, and never submits. */
     fun onCheckStatus() {
-        val id = authorizationId ?: return
+        val attempt = attempt ?: return
         val s = _state.value
         if (s.tray != SubmitTray.StillProcessing || s.checking) return
+        val id = attempt.authorizationId
+        // Still being authorized: there is nothing to look up, and the tap has closed the tray.
+        if (id == null) return _state.update { it.copy(trayEpoch = it.trayEpoch + 1) }
         _state.update { it.copy(checking = true) }
         scope.launch {
-            val outcome = try {
-                gateway.checkStatus(id)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                WithdrawalOutcome.Pending(swipedAt, e)
+            val outcome = unknownOnError(attempt) { gateway.checkStatus(id) }
+            if (outcome.saysNothing) {
+                if (attempt !== this@WithdrawSubmitModel.attempt || attempt.settled) return@launch
+                _state.update { it.copy(checking = false, trayEpoch = it.trayEpoch + 1) }
+            } else {
+                apply(attempt, outcome)
             }
-            when (outcome) {
-                is WithdrawalOutcome.Pending, WithdrawalOutcome.Idle ->
-                    _state.update { it.copy(checking = false, trayEpoch = it.trayEpoch + 1) }
-                else -> apply(outcome)
-            }
+        }
+    }
+
+    /** The app left the screen: the visual clocks stop. The submit goes on. */
+    fun onBackground() {
+        active = false
+        timer?.cancel()
+        val sent = presented as? WithdrawalOutcome.Sent
+        if (sent != null && _state.value.phase == SubmitPhase.Confirmed) {
+            _state.value = SubmitState(phase = SubmitPhase.Confirmed, receipt = sent.receipt)
+        }
+    }
+
+    /**
+     * Back on screen: the time away counts towards the 30 s (Q48), and the withdrawal is looked up by its own
+     * id, which only reads. What ended while away is drawn as it is now, with no check or haptic (Q35).
+     */
+    fun onForeground() {
+        if (active) return
+        active = true
+        catchUp = null
+        val attempt = attempt?.takeUnless { it.settled } ?: return
+        if (_state.value.phase == SubmitPhase.Submitting) startTimer(attempt)
+        val id = attempt.authorizationId ?: return
+        val turn = Any()
+        catchUp = turn
+        scope.launch {
+            val outcome = unknownOnError(attempt) { gateway.checkStatus(id) }
+            if (!outcome.saysNothing) apply(attempt, outcome)
+            if (catchUp === turn) catchUp = null
         }
     }
 
@@ -319,21 +455,26 @@ internal class WithdrawSubmitModel(
     }
 
     /** Cancel on a failure tray: the tray closes and the review stays on its held card. */
-    fun onCancel() {
-        if (_state.value.tray == null) return
-        _state.update { it.copy(tray = null) }
-    }
+    fun onCancel() = closeFailureTray()
 
     /** Try Again on 4.3a / 4.3c, Review Again on 4.3d: back to a review on fresh terms. */
     fun onTryAgain() {
-        if (_state.value.tray == null) return
-        _state.update { it.copy(tray = null) }
+        val tray = _state.value.tray ?: return
+        if (tray == SubmitTray.StillProcessing) return
+        // Some of the currencies are Dollars now, so what is left may need no conversion at all.
+        if (tray == SubmitTray.PartialConversion) replans = true
+        closeFailureTray()
         scope.launch { refreshReview() }
     }
 
     fun onChangeAmount() {
-        _state.update { it.copy(tray = null) }
+        closeFailureTray()
         _effects.tryEmit(SubmitEffect.ChangeAmount)
+    }
+
+    /** 4.2 isn't one of these: the withdrawal may be out, so nothing but its end lets the card go. */
+    private fun closeFailureTray() {
+        _state.update { if (it.tray == SubmitTray.StillProcessing) it else it.copy(tray = null) }
     }
 
     /** Done, Close and back on a terminal screen. */
@@ -357,6 +498,18 @@ internal class WithdrawSubmitModel(
  */
 internal fun Throwable?.isFeeOnly(): Boolean =
     this is WithdrawalError.FeeChanged || (this is WithdrawalError.ReviewOutdated && message == FEE_OUTDATED)
+
+/** One fee: the flat one in USD micros when [pool] is null, else what that pool charges to sell in bps. */
+private data class FeeTerm(val pool: String?, val value: Long)
+
+private fun WithdrawalFundingInputs.feeTerms(): Set<FeeTerm> =
+    balances.mapNotNullTo(mutableSetOf(FeeTerm(null, flatFeeUsdMicros))) { held ->
+        held.pricing?.let { FeeTerm(held.id, it.feeBps.toLong()) }
+    }
+
+/** A read that brought no end: still pending, or nothing kept for that id. */
+private val WithdrawalOutcome.saysNothing: Boolean
+    get() = this is WithdrawalOutcome.Pending || this == WithdrawalOutcome.Idle
 
 private const val FEE_OUTDATED = "fee changed since the review"
 
@@ -389,4 +542,23 @@ internal fun WithdrawalFundingInputs.onlyPoolFeesChangedFrom(reviewed: Withdrawa
         if (a.feeBps != b.feeBps) feeMoved = true
     }
     return feeMoved
+}
+
+/**
+ * 2.10: the flat fee is at least [amountMicros], or at least everything there is to withdraw. An amount under
+ * the minimum for another reason is not this. A balance that couldn't be priced may be the one that covers it.
+ */
+internal fun WithdrawalFundingInputs.feeTakesAll(amountMicros: Long): Boolean =
+    flatFeeUsdMicros >= signedGrossUsdMicros(amountMicros) ||
+        (unpriced.isEmpty() && plan(amountMicros).moneyState != WithdrawalMoneyState.Spendable)
+
+/**
+ * Whether less is held now of something [reviewed] was going to spend. A pool that moved is not this, and
+ * neither is a balance that is held but couldn't be priced.
+ */
+internal fun WithdrawalFundingInputs.fundsFellFrom(reviewed: WithdrawalFundingInputs, amountMicros: Long): Boolean {
+    val spent = reviewed.plan(amountMicros).legs.mapTo(mutableSetOf()) { it.source }
+    return reviewed.balances.any { then ->
+        then.id in spent && then.id !in unpriced && (balances.firstOrNull { it.id == then.id }?.quarks ?: 0L) < then.quarks
+    }
 }

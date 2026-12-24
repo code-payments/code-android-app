@@ -64,7 +64,7 @@
     <string name="withdrawV2_submit_processing_done">Done</string>
     <string name="withdrawV2_submit_processing_check">Check Status</string>
     <string name="withdrawV2_submit_rate_title">Rate Unavailable</string>
-    <string name="withdrawV2_submit_rate_body">Couldn’t get a fresh rate. Please try again.</string>
+    <string name="withdrawV2_submit_rate_body">Couldn\'t get a fresh rate. Please try again.</string>
     <string name="withdrawV2_submit_cancel">Cancel</string>
     <string name="withdrawV2_submit_tryAgain">Try Again</string>
     <string name="withdrawV2_submit_balance_title">Insufficient Balance</string>

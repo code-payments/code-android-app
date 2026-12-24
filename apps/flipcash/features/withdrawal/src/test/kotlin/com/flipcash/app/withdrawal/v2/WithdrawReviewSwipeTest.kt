@@ -1,14 +1,22 @@
 package com.flipcash.app.withdrawal.v2
 
+import androidx.activity.ComponentActivity
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.isNotEnabled
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.TouchInjectionScope
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
@@ -37,7 +45,7 @@ import kotlin.test.assertTrue
 class WithdrawReviewSwipeTest {
 
     @get:Rule
-    val composeTestRule = createComposeRule()
+    val composeTestRule = createAndroidComposeRule<ComponentActivity>()
 
     private fun readyState(): ReviewState {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
@@ -63,6 +71,10 @@ class WithdrawReviewSwipeTest {
     private class Harness(initial: ReviewState) {
         var state by mutableStateOf(initial)
         val confirmedOn = mutableListOf<Int>()
+        var submit by mutableStateOf(SubmitState())
+        var taps = 0
+        var backs = 0
+        var leaves = 0
     }
 
     private fun show(harness: Harness) {
@@ -71,10 +83,12 @@ class WithdrawReviewSwipeTest {
                 WithdrawReviewContent(
                     state = harness.state,
                     onConfirm = { harness.confirmedOn += it },
-                    onAccept = {},
-                    onShowBreakdown = {},
-                    onShowFeesInfo = {},
-                    onBack = {},
+                    onAccept = { harness.taps++ },
+                    onShowBreakdown = { harness.taps++ },
+                    onShowFeesInfo = { harness.taps++ },
+                    onBack = { harness.backs++ },
+                    onLeave = { harness.leaves++ },
+                    submit = harness.submit,
                 )
             }
         }
@@ -159,4 +173,56 @@ class WithdrawReviewSwipeTest {
         composeTestRule.onNodeWithContentDescription("Swipe to Withdraw").assertDoesNotExist()
         assertTrue(harness.confirmedOn.isEmpty())
     }
+
+    @Test
+    fun `the swipe and the card's rows are off from the swipe until it is answered`() {
+        val harness = Harness(readyState())
+        harness.submit = SubmitState(phase = SubmitPhase.Submitting, signal = SwipeSignal.Loading)
+        show(harness)
+        val rows = composeTestRule.onAllNodes(hasClickAction() and hasRole(Role.Button) and isNotEnabled())
+        val locked = rows.fetchSemanticsNodes().size
+        assertTrue(locked >= 2, "the amount and conversion fee rows: $locked")
+        repeat(locked) { rows[it].performClick() }
+        composeTestRule.waitForIdle()
+        assertEquals(0, harness.taps)
+
+        harness.submit = SubmitState()
+        composeTestRule.waitForIdle()
+        assertEquals(0, rows.fetchSemanticsNodes().size, "the rows are back with the card")
+    }
+
+    @Test
+    fun `back behind Still Processing leaves for Money, mid check too, and never opens an earlier screen`() {
+        val harness = Harness(readyState())
+        harness.submit = SubmitState(tray = SubmitTray.StillProcessing)
+        show(harness)
+        for ((presses, checking) in listOf(false, true).withIndex()) {
+            harness.submit = harness.submit.copy(checking = checking)
+            composeTestRule.waitForIdle()
+            composeTestRule.runOnUiThread { composeTestRule.activity.onBackPressedDispatcher.onBackPressed() }
+            composeTestRule.onNodeWithTag("action_back").performClick()
+            composeTestRule.waitForIdle()
+            assertEquals(2 * (presses + 1), harness.leaves, "system back and the bar's back, checking=$checking")
+            assertEquals(0, harness.backs)
+        }
+    }
+
+    @Test
+    fun `back goes to the address before a swipe and nowhere while one is submitting`() {
+        val harness = Harness(readyState())
+        show(harness)
+        composeTestRule.onNodeWithTag("action_back").performClick()
+        composeTestRule.waitForIdle()
+        assertEquals(1, harness.backs)
+
+        harness.submit = SubmitState(phase = SubmitPhase.Submitting, signal = SwipeSignal.Loading)
+        composeTestRule.waitForIdle()
+        composeTestRule.runOnUiThread { composeTestRule.activity.onBackPressedDispatcher.onBackPressed() }
+        composeTestRule.onNodeWithTag("action_back").assertDoesNotExist()
+        assertEquals(1, harness.backs)
+        assertEquals(0, harness.leaves)
+        assertTrue(!composeTestRule.activity.isFinishing, "the flow stays")
+    }
+
+    private fun hasRole(role: Role) = SemanticsMatcher.expectValue(SemanticsProperties.Role, role)
 }

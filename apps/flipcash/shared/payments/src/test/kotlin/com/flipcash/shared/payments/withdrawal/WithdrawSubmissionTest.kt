@@ -1,4 +1,4 @@
-package com.flipcash.app.withdrawal.v2
+package com.flipcash.shared.payments.withdrawal
 
 import com.flipcash.analytics.AnalyticsEvent
 import com.flipcash.analytics.PeopleCounter
@@ -6,18 +6,6 @@ import com.flipcash.analytics.State as AnalyticsState
 import com.flipcash.analytics.events.TransferEvents
 import com.flipcash.app.analytics.FlipcashAnalytics
 import com.flipcash.app.analytics.analytics
-import com.flipcash.shared.payments.withdrawal.StoredWithdrawal
-import com.flipcash.shared.payments.withdrawal.WithdrawalAttempt
-import com.flipcash.shared.payments.withdrawal.WithdrawalAuthorization
-import com.flipcash.shared.payments.withdrawal.WithdrawalDelivery
-import com.flipcash.shared.payments.withdrawal.WithdrawalExecutor
-import com.flipcash.shared.payments.withdrawal.WithdrawalFailure
-import com.flipcash.shared.payments.withdrawal.WithdrawalOutcome
-import com.flipcash.shared.payments.withdrawal.WithdrawalReceipt
-import com.flipcash.shared.payments.withdrawal.WithdrawalResult
-import com.flipcash.shared.payments.withdrawal.WithdrawalStore
-import com.flipcash.shared.payments.withdrawal.WithdrawalTransport
-import com.flipcash.shared.payments.withdrawal.withdrawalAccount
 import com.getcode.opencode.model.accounts.AccountCluster
 import com.getcode.opencode.model.financial.CurrencyCode
 import com.getcode.opencode.model.financial.Fiat
@@ -30,6 +18,8 @@ import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -43,6 +33,7 @@ class WithdrawSubmissionTest {
             arg<() -> Unit>(3).invoke()
             true
         }
+        coEvery { kept(any()) } returns StoredWithdrawal.Available(attempt = null, results = emptyList())
     }
     private val events = mutableListOf<AnalyticsEvent>()
     private val analytics = object : FlipcashAnalytics {
@@ -56,7 +47,11 @@ class WithdrawSubmissionTest {
         every { authorityPublicKey } returns PublicKey(List(32) { 1 })
     }
     private val authorization = mockk<WithdrawalAuthorization>(relaxed = true)
-    private val submission = WithdrawSubmission(executor, analytics)
+    private val submission = submission(executor)
+
+    /** Nothing here swipes: [WithdrawLifetimeTest] has the scope and the signed-in account. */
+    private fun submission(executor: WithdrawalExecutor, analytics: FlipcashAnalytics = this.analytics) =
+        WithdrawSubmission(executor, analytics, mockk(relaxed = true), CoroutineScope(Job()))
 
     private val amount = LocalFiat(
         underlyingTokenAmount = Fiat(4_000_000, CurrencyCode.USD),
@@ -156,7 +151,7 @@ class WithdrawSubmissionTest {
     @Test
     fun `an outcome kept by a process that died before anyone had it is reported once and returned until seen`() = runTest {
         val store = KeptResults(WithdrawalResult(reviewed(), startedAtMillis = 1L))
-        val submission = { WithdrawSubmission(WithdrawalExecutor(transport, store), analytics) }
+        val submission = { submission(WithdrawalExecutor(transport, store)) }
 
         val first = assertIs<WithdrawalOutcome.Sent>(submission().reconcile(owner))
         // It died again before a screen showed it.
@@ -180,9 +175,9 @@ class WithdrawSubmissionTest {
         }
 
         assertFailsWith<IllegalStateException> {
-            WithdrawSubmission(WithdrawalExecutor(transport, store), broken).reconcile(owner)
+            submission(WithdrawalExecutor(transport, store), broken).reconcile(owner)
         }
-        WithdrawSubmission(WithdrawalExecutor(transport, store), analytics).reconcile(owner)
+        submission(WithdrawalExecutor(transport, store)).reconcile(owner)
 
         assertEquals(1, events.size)
     }

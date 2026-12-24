@@ -70,18 +70,21 @@ internal fun WithdrawReviewContent(
     onShowFeesInfo: () -> Unit,
     onBack: () -> Unit,
     submit: SubmitState = SubmitState(),
+    onLeave: () -> Unit = onBack,
 ) {
     // 4.1: the card dims in place and back does nothing until the swipe resolves or 4.2 opens (F2).
     val submitting = submit.showsSubmitting
-    val swipeLocked = submit.phase != SubmitPhase.Idle
+    val swiping = submit.phase != SubmitPhase.Idle
     val swipeKey = remember { SwipeKey() }
     BackHandler(enabled = submit.backLocked) {}
+    // Behind 4.2 the withdrawal may still land, so back ends the flow instead of opening another Review.
+    BackHandler(enabled = submit.backLeaves, onBack = onLeave)
     CodeScaffold(
         topBar = {
             AppBarWithTitle(
                 title = stringResource(WithdrawalR.string.withdrawV2_review_title),
                 titleAlignment = Alignment.CenterHorizontally,
-                onBackIconClicked = { if (!submit.backLocked) onBack() },
+                onBackIconClicked = (if (submit.backLeaves) onLeave else onBack).takeUnless { submit.backLocked },
             )
         },
         bottomBar = {
@@ -101,36 +104,46 @@ internal fun WithdrawReviewContent(
                         color = CodeTheme.colors.textSecondary,
                     )
                 } else {
-                    if (submit.retryNotice) {
-                        Text(
-                            modifier = Modifier.testTag("withdraw-retry-notice"),
-                            text = stringResource(WithdrawalR.string.withdrawV2_submit_retry),
-                            style = CodeTheme.typography.textSmall,
-                            color = CodeTheme.colors.textSecondary,
-                        )
-                    }
-                    if (state.showsWarning) {
-                        Text(
-                            text = stringResource(WithdrawalR.string.withdrawV2_review_warning),
-                            style = CodeTheme.typography.textSmall,
-                            color = CodeTheme.colors.textSecondary,
-                        )
+                    // "Swipe again" has nothing to point at while Accept New Amount is in the swipe's place.
+                    val retry = submit.retryNotice && !state.showsAccept
+                    if (retry || state.showsWarning) {
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            if (retry) {
+                                Text(
+                                    modifier = Modifier.testTag("withdraw-retry-notice"),
+                                    text = stringResource(WithdrawalR.string.withdrawV2_submit_retry),
+                                    style = CodeTheme.typography.textSmall,
+                                    color = CodeTheme.colors.textError,
+                                )
+                            }
+                            if (state.showsWarning) {
+                                Text(
+                                    text = stringResource(WithdrawalR.string.withdrawV2_review_warning),
+                                    style = CodeTheme.typography.textSmall,
+                                    color = CodeTheme.colors.textSecondary,
+                                )
+                            }
+                        }
                     }
                 }
                 if (state.showsAccept) {
                     FlipcashButton(
                         modifier = Modifier.fillMaxWidth(),
                         text = stringResource(WithdrawalR.string.withdrawV2_review_accept),
+                        enabled = !submit.holdsQuote,
                         onClick = onAccept,
                     )
                 } else {
                     // A refresh that starts under a commit moves the generation, and a new key would replace the
                     // thumb mid-commit, taking the failure beat (red cross, shake) with it. The key holds until
                     // the swipe resolves; the hold that follows a refusal moves it on, to a thumb at rest.
-                    key(swipeKey.keyFor(state.generation, locked = swipeLocked)) {
+                    key(swipeKey.keyFor(state.generation, locked = swiping)) {
                         SlideToConfirm(
                             modifier = Modifier.fillMaxWidth(),
-                            enabled = state.canSwipe && !swipeLocked,
+                            enabled = state.canSwipe && !submit.holdsQuote,
                             isLoading = submit.signal == SwipeSignal.Loading,
                             isSuccess = submit.signal == SwipeSignal.Success,
                             // Q35/Q37: the receipt's check is green here, white on every other swipe.
@@ -153,7 +166,7 @@ internal fun WithdrawReviewContent(
                 .padding(horizontal = CodeTheme.dimens.inset)
                 .padding(top = CodeTheme.dimens.grid.x3),
         ) {
-            ReviewCardBody(state, onShowBreakdown, onShowFeesInfo)
+            ReviewCardBody(state, enabled = !submit.holdsQuote, onShowBreakdown, onShowFeesInfo)
 
             QuoteStatus(state)
         }
@@ -163,7 +176,12 @@ internal fun WithdrawReviewContent(
 private const val SUBMITTING_ALPHA = 0.7f
 
 @Composable
-private fun ReviewCardBody(state: ReviewState, onShowBreakdown: () -> Unit, onShowFeesInfo: () -> Unit) {
+private fun ReviewCardBody(
+    state: ReviewState,
+    enabled: Boolean,
+    onShowBreakdown: () -> Unit,
+    onShowFeesInfo: () -> Unit,
+) {
     val code = state.currency
     Column(
         modifier = Modifier
@@ -176,7 +194,7 @@ private fun ReviewCardBody(state: ReviewState, onShowBreakdown: () -> Unit, onSh
         if (state.isMixed) {
             CardRow(
                 label = stringResource(WithdrawalR.string.withdrawV2_review_amount),
-                modifier = Modifier.clickable(role = Role.Button, onClick = onShowBreakdown),
+                modifier = Modifier.clickable(enabled = enabled, role = Role.Button, onClick = onShowBreakdown),
             ) {
                 Text(
                     text = WithdrawReviewCopy.money(state.amountMicros, code),
@@ -200,7 +218,7 @@ private fun ReviewCardBody(state: ReviewState, onShowBreakdown: () -> Unit, onSh
                         tint = CodeTheme.colors.textSecondary,
                     )
                 },
-                modifier = Modifier.clickable(role = Role.Button, onClick = onShowFeesInfo),
+                modifier = Modifier.clickable(enabled = enabled, role = Role.Button, onClick = onShowFeesInfo),
             ) {
                 Text(
                     text = WithdrawReviewCopy.money(state.conversionFeeMicros, code),

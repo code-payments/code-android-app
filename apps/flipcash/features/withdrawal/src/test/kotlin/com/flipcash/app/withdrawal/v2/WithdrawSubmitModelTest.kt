@@ -1,5 +1,8 @@
 package com.flipcash.app.withdrawal.v2
 
+import com.flipcash.shared.payments.withdrawal.WithdrawalHolding
+import com.flipcash.shared.payments.withdrawal.WithdrawalScreen
+import com.flipcash.shared.payments.withdrawal.ExecutableStatus
 import com.flipcash.shared.payments.withdrawal.WithdrawalAuthorization
 import com.flipcash.shared.payments.withdrawal.WithdrawalError
 import com.flipcash.shared.payments.withdrawal.WithdrawalExecutor
@@ -8,6 +11,7 @@ import com.flipcash.shared.payments.withdrawal.WithdrawalOutcome
 import com.getcode.opencode.model.financial.CurrencyCode
 import io.mockk.coEvery
 import io.mockk.coVerify
+import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.advanceTimeBy
@@ -29,7 +33,10 @@ import kotlin.test.assertTrue
 class WithdrawSubmitModelTest {
     private val reviewed = inputs(flatFeeMicros = 250_000)
     private val fresh = inputs(flatFeeMicros = 500_000)
-    private val confirmation = ReviewConfirmation(mockk(relaxed = true), reviewed)
+    private val confirmation = confirm(reviewed)
+
+    private fun confirm(inputs: WithdrawalFundingInputs, amountMicros: Long = 3_000_000) =
+        ReviewConfirmation(mockk(relaxed = true) { every { this@mockk.amountMicros } returns amountMicros }, inputs)
 
     private fun inputs(flatFeeMicros: Long, poolBps: Int? = null) = WithdrawalFundingInputs(
         currency = CurrencyCode.USD,
@@ -43,7 +50,7 @@ class WithdrawSubmitModelTest {
     )
 
     private class Rig(
-        val gateway: WithdrawGateway,
+        val gateway: SplitGateway,
         val calls: MutableList<String>,
         val model: WithdrawSubmitModel,
     )
@@ -62,7 +69,7 @@ class WithdrawSubmitModelTest {
         test.backgroundScope.coroutineContext[kotlinx.coroutines.Job]!!.invokeOnCompletion { job.cancel() }
         val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.test.StandardTestDispatcher(test.testScheduler) + job)
         val calls = mutableListOf<String>()
-        val gateway = mockk<WithdrawGateway>(relaxed = true)
+        val gateway = splitGateway()
         coEvery { gateway.authorize(any(), any()) } answers { calls += "authorize"; authorize }
         coEvery { gateway.refresh(any()) } answers { calls += "refresh"; Result.success(refreshed) }
         val model = WithdrawSubmitModel(
@@ -105,7 +112,7 @@ class WithdrawSubmitModelTest {
         runCurrent()
         assertOnlyThreePointSix(rig)
         // The review is held after the shake and only then given the fresh terms.
-        assertEquals(listOf("authorize", "hold", "refresh", "fresh:500000"), rig.calls)
+        assertEquals(listOf("authorize", "refresh", "hold", "refresh", "fresh:500000"), rig.calls)
     }
 
     @Test
@@ -132,7 +139,7 @@ class WithdrawSubmitModelTest {
             Result.failure(WithdrawalError.ReviewOutdated("funding")),
             refreshed = after,
         )
-        rig.model.onConfirm(ReviewConfirmation(mockk(relaxed = true), before))
+        rig.model.onConfirm(confirm(before, 8_000_000))
         advanceUntilIdle()
 
         assertOnlyThreePointSix(rig)
@@ -141,7 +148,7 @@ class WithdrawSubmitModelTest {
     }
 
     @Test
-    fun `funding that changed for any other reason is not a fee change`() = runTest {
+    fun `a balance that fell ends on the balance tray, not on a fee change`() = runTest {
         // A balance that moved while the review was open: the funding changed, a pool fee did not.
         val before = inputs(250_000, poolBps = 100)
         val rig = rig(
@@ -150,11 +157,11 @@ class WithdrawSubmitModelTest {
             Result.failure(WithdrawalError.ReviewOutdated("funding")),
             refreshed = inputs(250_000, poolBps = 100).copy(balances = listOf(dollars(3_000_000), token("jeffy", 6_000_000))),
         )
-        rig.model.onConfirm(ReviewConfirmation(mockk(relaxed = true), before))
+        rig.model.onConfirm(confirm(before, 8_000_000))
         advanceUntilIdle()
 
         val s = rig.model.state.value
-        assertEquals(SubmitTray.RateUnavailable, s.tray)
+        assertEquals(SubmitTray.BalanceChanged, s.tray)
         assertFalse(s.retryNotice)
         coVerify(exactly = 0) { rig.gateway.submit(any(), any()) }
     }
@@ -170,7 +177,7 @@ class WithdrawSubmitModelTest {
         // The next swipe on fresh terms starts over: Submitting, with no retry line.
         coEvery { rig.gateway.authorize(any(), any()) } coAnswers { Result.success(mockk<WithdrawalAuthorization>(relaxed = true)) }
         coEvery { rig.gateway.submit(any(), any()) } coAnswers { kotlinx.coroutines.awaitCancellation() }
-        rig.model.onConfirm(ReviewConfirmation(mockk(relaxed = true), fresh))
+        rig.model.onConfirm(confirm(fresh))
         runCurrent()
         val s = rig.model.state.value
         assertEquals(SubmitPhase.Submitting, s.phase)
@@ -186,7 +193,7 @@ class WithdrawSubmitModelTest {
         advanceUntilIdle()
 
         // The review was held and never given terms, so it can't arm the swipe.
-        assertEquals(listOf("authorize", "hold", "refresh"), rig.calls)
+        assertEquals(listOf("authorize", "refresh", "hold", "refresh"), rig.calls)
         assertEquals(1, rig.calls.count { it == "authorize" })
     }
 
@@ -211,5 +218,92 @@ class WithdrawSubmitModelTest {
                 .onlyPoolFeesChangedFrom(before),
             "a balance moved too",
         )
+    }
+
+    /** The tray a swipe on [on] for [amountMicros] ends on when authorizing fails with [error] and the read says [now]. */
+    private fun kotlinx.coroutines.test.TestScope.refusal(
+        error: WithdrawalError,
+        now: WithdrawalFundingInputs,
+        on: WithdrawalFundingInputs = reviewed,
+        amountMicros: Long = 3_000_000,
+    ): SubmitState {
+        val rig = rig(this, { testScheduler.currentTime }, Result.failure(error), refreshed = now)
+        rig.model.onConfirm(confirm(on, amountMicros))
+        advanceUntilIdle()
+        coVerify(exactly = 0) { rig.gateway.submit(any(), any()) }
+        return rig.model.state.value
+    }
+
+    @Test
+    fun `a fee that grew past the amount opens 2_10 with the new fee`() = runTest {
+        val s = refusal(WithdrawalError.ReviewOutdated("fee"), now = inputs(3_500_000))
+        assertEquals(SubmitTray.FeeExceedsAmount, s.tray)
+        assertEquals(3_500_000, s.flatFeeMicros)
+        assertFalse(s.doneOnly, "Dollars 4.00 still covers a larger amount")
+    }
+
+    @Test
+    fun `a fee past everything held leaves only Done on 2_10`() = runTest {
+        val s = refusal(WithdrawalError.ReviewOutdated("fee"), now = inputs(4_000_000))
+        assertEquals(SubmitTray.FeeExceedsAmount, s.tray)
+        assertTrue(s.doneOnly)
+    }
+
+    @Test
+    fun `a plan under a minimum with the fee covered is not 2_10`() = runTest {
+        val s = refusal(WithdrawalError.Unplannable(ExecutableStatus.BelowMinimum, null), now = reviewed)
+        assertEquals(SubmitTray.RateUnavailable, s.tray)
+    }
+
+    @Test
+    fun `a plan over what is held is a changed balance`() = runTest {
+        val s = refusal(WithdrawalError.Unplannable(ExecutableStatus.OverCeiling, null), now = reviewed)
+        assertEquals(SubmitTray.BalanceChanged, s.tray)
+    }
+
+    @Test
+    fun `a pool that moved with every balance as it was is a rate, not a balance`() = runTest {
+        val before = inputs(250_000, poolBps = 100)
+        // The same tokens, now worth half: the pool moved under them.
+        val moved = WithdrawalHolding.token("jeffy", 6_000_000, LinearPricing(quarksPerMicro = 2))!!
+        val after = before.copy(balances = listOf(dollars(4_000_000), moved))
+        val s = refusal(WithdrawalError.ReviewOutdated("funding"), now = after, on = before, amountMicros = 6_000_000)
+        assertEquals(SubmitTray.RateUnavailable, s.tray)
+    }
+
+    @Test
+    fun `Review Again after a partial conversion plans the card again, once`() = runTest {
+        val replanned = mutableListOf<WithdrawalFundingInputs>()
+        val offered = mutableListOf<WithdrawalFundingInputs>()
+        val job = kotlinx.coroutines.Job()
+        val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.test.StandardTestDispatcher(testScheduler) + job)
+        val gateway = splitGateway()
+        val dollarsNow = inputs(250_000).copy(balances = listOf(dollars(9_000_000)))
+        coEvery { gateway.authorize(any(), any()) } returns Result.success(mockk<WithdrawalAuthorization>(relaxed = true))
+        coEvery { gateway.refresh(any()) } returns Result.success(dollarsNow)
+        coEvery { gateway.submit(any(), any()) } returns mockk<WithdrawalOutcome.Failed>(relaxed = true) {
+            every { screen } returns WithdrawalScreen.PartialConversion
+            every { completedSells } returns 1
+        }
+        val model = WithdrawSubmitModel(
+            scope = scope,
+            gateway = gateway,
+            currency = CurrencyCode.USD,
+            onHold = {},
+            onFresh = { offered += it },
+            onReplan = { replanned += it },
+            clock = { testScheduler.currentTime },
+        )
+        model.onConfirm(confirm(inputs(250_000, poolBps = 100), 8_000_000))
+        advanceUntilIdle()
+        assertEquals(SubmitTray.PartialConversion, model.state.value.tray)
+        assertTrue(replanned.isEmpty(), "the card keeps its kind until it is asked for")
+
+        model.onTryAgain()
+        advanceUntilIdle()
+        assertNull(model.state.value.tray)
+        assertEquals(listOf(dollarsNow), replanned)
+        coVerify(exactly = 1) { gateway.submit(any(), any()) }
+        job.cancel()
     }
 }
