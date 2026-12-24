@@ -60,12 +60,14 @@ class TransactionItemMapperTest {
     private fun feedMessage(
         metadata: MessageMetadata?,
         amountUsd: Double = 20.0,
+        mint: Mint = Mint.usdf,
     ): ActivityFeedMessage = ActivityFeedMessage(
         id = listOf(0x01, 0x02, 0x03).map { it.toByte() },
         text = "Tipped Sally The Streamer",
         amount = LocalFiat(
             usdf = Fiat(amountUsd, CurrencyCode.USD),
             nativeAmount = Fiat(amountUsd, CurrencyCode.USD),
+            mint = mint,
         ),
         timestamp = Instant.fromEpochSeconds(1700000000L),
         state = MessageState.COMPLETED,
@@ -637,28 +639,27 @@ class TransactionItemMapperTest {
         ),
     )
 
-    private fun leavesAsUsdc(metadata: MessageMetadata.WithdrewCrypto, token: Token?) =
-        mapper.map(ActivityFeedMessageWithToken(feedMessage(metadata), token = token) to cached).leavesAsUsdc
+    private fun leavesAsUsdc(metadata: MessageMetadata.WithdrewCrypto, amountMint: Mint = Mint.usdf) =
+        mapper.map(ActivityFeedMessageWithToken(feedMessage(metadata, mint = amountMint), token = null) to cached)
+            .leavesAsUsdc
 
     @Test
     fun `a withdrawal swapped to USDC leaves as USDC`() {
-        assertEquals(true, leavesAsUsdc(withdrawalLeaving(Mint.usdc), token = null))
+        assertEquals(true, leavesAsUsdc(withdrawalLeaving(Mint.usdc)))
     }
 
     @Test
-    fun `a withdrawal swapped to another mint does not leave as USDC, whatever the token`() {
-        assertEquals(false, leavesAsUsdc(withdrawalLeaving(OtherMint), token = usdfToken()))
+    fun `a withdrawal swapped to another mint does not leave as USDC, whatever it was paid in`() {
+        assertEquals(false, leavesAsUsdc(withdrawalLeaving(OtherMint), amountMint = Mint.usdf))
     }
 
     @Test
-    fun `a legacy dollar withdrawal leaves as USDC and one with no token makes no claim`() {
-        assertEquals(true, leavesAsUsdc(MessageMetadata.WithdrewCrypto(), token = usdfToken()))
-        assertEquals(false, leavesAsUsdc(MessageMetadata.WithdrewCrypto(), token = null))
+    fun `a legacy dollar withdrawal leaves as USDC without any resolved token`() {
+        assertEquals(true, leavesAsUsdc(MessageMetadata.WithdrewCrypto(), amountMint = Mint.usdf))
     }
 
     @Test
     fun `a legacy withdrawal of a non-dollar token does not leave as USDC`() {
-        val other = token(address = OtherMint, name = "Jeffy", symbol = "JEFFY")
-        assertEquals(false, leavesAsUsdc(MessageMetadata.WithdrewCrypto(), token = other))
+        assertEquals(false, leavesAsUsdc(MessageMetadata.WithdrewCrypto(), amountMint = OtherMint))
     }
 }

@@ -78,7 +78,7 @@ data class TransactionListItem(
     // other entry. Never a stand-in for [fee]: a non-null fee draws the row as a convert.
     val settlement: WithdrawalSettlement? = null,
     // Whether a withdrawal's money leaves as USDC, so its row may name "USDC on Solana". By the swap
-    // when the entry carries one, else because Dollars always leave as USDC; false for every other
-    // entry and for a withdrawal whose destination can't be told.
+    // when the entry carries one, else by the mint it was paid in (Dollars always leave as USDC);
+    // false for every other entry.
     val leavesAsUsdc: Boolean = false,
 )

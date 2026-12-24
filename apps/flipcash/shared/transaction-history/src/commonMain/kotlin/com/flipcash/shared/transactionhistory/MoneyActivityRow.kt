@@ -12,6 +12,11 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -26,6 +31,7 @@ import com.flipcash.core.resources.title_moneyRecentActivity
 import com.flipcash.services.models.chat.BlobAccessContext
 import com.flipcash.shared.common.ui.ContactAvatar
 import com.flipcash.shared.transactionhistory.generated.resources.Res as TxRes
+import com.flipcash.shared.transactionhistory.generated.resources.label_activity_justNow
 import com.flipcash.shared.transactionhistory.generated.resources.label_activity_processing
 import com.flipcash.shared.transactionhistory.generated.resources.label_activity_withdrawalDestination
 import com.flipcash.shared.transactionhistory.generated.resources.title_activity_withdrawal
@@ -33,11 +39,13 @@ import com.flipcash.shared.transactionhistory.generated.resources.title_activity
 import com.getcode.theme.CodeTheme
 import com.getcode.ui.core.addIf
 import com.getcode.util.formatLocalized
+import kotlinx.coroutines.delay
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
 import org.jetbrains.compose.resources.stringResource
 import kotlin.time.Clock
+import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 
 /**
@@ -170,14 +178,28 @@ fun MoneyActivityRow(
         WithdrawalSettlement.Failed -> stringResource(TxRes.string.title_activity_withdrawalFailed)
         else -> stringResource(TxRes.string.title_activity_withdrawal)
     }
+    // Only a settled-or-unreadable entry that leaves as USDC names its destination; a failed
+    // one, or one that left as another currency, shows the day alone.
+    val namesDestination = item.leavesAsUsdc &&
+        (settlement == WithdrawalSettlement.Completed || settlement == WithdrawalSettlement.Unknown)
+    // "Just now" for the first minute after it was sent, then once, when that minute ends, the day.
+    val justNowEnd = item.timestamp + JustNowDuration
+    var justNowOver by remember(justNowEnd) { mutableStateOf(false) }
+    val justNow = namesDestination && !justNowOver && now < justNowEnd
+    if (justNow) {
+        LaunchedEffect(justNowEnd) {
+            delay(justNowEnd - now)
+            justNowOver = true
+        }
+    }
     val subtitle = when {
         settlement == WithdrawalSettlement.Pending ->
             moneyActivitySubtitle(stringResource(TxRes.string.label_activity_processing), day)
-        // Only a settled-or-unreadable entry that leaves as USDC names its destination; a failed
-        // one, or one that left as another currency, shows the day alone.
-        (settlement == WithdrawalSettlement.Completed || settlement == WithdrawalSettlement.Unknown) &&
-            item.leavesAsUsdc ->
-            moneyActivitySubtitle(stringResource(TxRes.string.label_activity_withdrawalDestination), day)
+        namesDestination ->
+            moneyActivitySubtitle(
+                stringResource(TxRes.string.label_activity_withdrawalDestination),
+                if (justNow) stringResource(TxRes.string.label_activity_justNow) else day,
+            )
         else -> moneyActivitySubtitle(
             counterpartyName = item.counterpartyName.takeIf { groupName != null },
             day = day,
@@ -194,6 +216,9 @@ fun MoneyActivityRow(
         amount = { ActivityRowAmount(item) },
     )
 }
+
+/** How long after it was sent a withdrawal's row reads "Just now". */
+private val JustNowDuration = 60.seconds
 
 /** The slots every Money activity row lays out alike. */
 @Composable

@@ -12,6 +12,9 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.hours
+import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 
 /**
@@ -60,9 +63,18 @@ class MoneyWithdrawalRowTest {
         }
     }
 
-    private fun row(settlement: WithdrawalSettlement?, leavesAsUsdc: Boolean = false) = composeRule.setContent {
+    /** [age] is how long ago the entry was sent; an hour keeps it clear of the "Just now" minute. */
+    private fun row(
+        settlement: WithdrawalSettlement?,
+        leavesAsUsdc: Boolean = false,
+        age: Duration = 1.hours,
+    ) = composeRule.setContent {
         FlipcashPreview {
-            MoneyActivityRow(item(settlement, leavesAsUsdc = leavesAsUsdc), now = now, timeZone = TimeZone.UTC)
+            MoneyActivityRow(
+                item(settlement, leavesAsUsdc = leavesAsUsdc),
+                now = now + age,
+                timeZone = TimeZone.UTC,
+            )
         }
     }
 
@@ -96,6 +108,57 @@ class MoneyWithdrawalRowTest {
         composeRule.onNodeWithText("Withdrew USDF").assertDoesNotExist()
         composeRule.onNodeWithText("Processing · Today").assertDoesNotExist()
         composeRule.onNodeWithText("Withdrawal failed").assertDoesNotExist()
+    }
+
+    @Test
+    fun `a completed swap reads Just now at the moment it lands and 59 seconds on`() {
+        composeRule.mainClock.autoAdvance = false
+        row(WithdrawalSettlement.Completed, leavesAsUsdc = true, age = 59.seconds)
+
+        composeRule.onNodeWithText("USDC on Solana · Just now").assertExists()
+        composeRule.onNodeWithText("USDC on Solana · Today").assertDoesNotExist()
+    }
+
+    @Test
+    fun `a completed swap reads the day from 60 seconds on, not Just now`() {
+        composeRule.mainClock.autoAdvance = false
+        row(WithdrawalSettlement.Completed, leavesAsUsdc = true, age = 60.seconds)
+
+        composeRule.onNodeWithText("USDC on Solana · Today").assertExists()
+        composeRule.onNodeWithText("USDC on Solana · Just now").assertDoesNotExist()
+    }
+
+    @Test
+    fun `a row that reads Just now flips to the day once its minute ends, with no new data`() {
+        composeRule.mainClock.autoAdvance = false
+        row(WithdrawalSettlement.Completed, leavesAsUsdc = true, age = 0.seconds)
+        composeRule.onNodeWithText("USDC on Solana · Just now").assertExists()
+
+        composeRule.mainClock.advanceTimeBy(59_000)
+        composeRule.onNodeWithText("USDC on Solana · Just now").assertExists()
+
+        composeRule.mainClock.advanceTimeBy(1_500)
+        composeRule.onNodeWithText("USDC on Solana · Today").assertExists()
+        composeRule.onNodeWithText("USDC on Solana · Just now").assertDoesNotExist()
+    }
+
+    @Test
+    fun `a pending swap never reads Just now`() {
+        composeRule.mainClock.autoAdvance = false
+        row(WithdrawalSettlement.Pending, leavesAsUsdc = true, age = 0.seconds)
+
+        composeRule.onNodeWithText("Processing · Today").assertExists()
+        composeRule.onNodeWithText("USDC on Solana · Just now").assertDoesNotExist()
+    }
+
+    @Test
+    fun `a failed swap never reads Just now`() {
+        composeRule.mainClock.autoAdvance = false
+        row(WithdrawalSettlement.Failed, leavesAsUsdc = true, age = 0.seconds)
+
+        composeRule.onNodeWithText("Withdrawal failed").assertExists()
+        composeRule.onNodeWithText("Today").assertExists()
+        composeRule.onNodeWithText("USDC on Solana · Just now").assertDoesNotExist()
     }
 
     @Test

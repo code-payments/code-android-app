@@ -66,6 +66,8 @@
     <string name="label_activity_processing">Processing</string>
     <!-- Under a withdrawal's title once it has left: "USDC on Solana · Today". -->
     <string name="label_activity_withdrawalDestination">USDC on Solana</string>
+    <!-- Replaces the day for the minute after the entry's own time: "USDC on Solana · Just now". -->
+    <string name="label_activity_justNow">Just now</string>
 
     <!-- Transaction settlement states, as the Status row phrases them. -->
     <string name="label_txnDetails_status_pending">Pending</string>

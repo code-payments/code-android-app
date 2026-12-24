@@ -41,6 +41,9 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.io.File
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.hours
+import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 
 /**
@@ -113,9 +116,10 @@ class WithdrawalSettlementScreenshotTest {
         "legacy" to MessageMetadata.WithdrewCrypto(),
     )
 
-    private fun money(name: String) {
+    /** [age] is how long ago the entry landed; an hour keeps the row clear of its "Just now" minute. */
+    private fun money(name: String, age: Duration = 1.hours, file: String = "money_$name.png") {
         val item = itemMapper.map(feed(cases.getValue(name)))
-        shoot("money_$name.png") { MoneyActivityRow(item, now = at, timeZone = TimeZone.UTC) }
+        shoot(file) { MoneyActivityRow(item, now = at + age, timeZone = TimeZone.UTC) }
     }
 
     private fun details(name: String) {
@@ -127,6 +131,7 @@ class WithdrawalSettlementScreenshotTest {
     @Test fun moneyFailed() = money("failed")
     @Test fun moneyUnknown() = money("unknown")
     @Test fun moneyConfirmed() = money("confirmed")
+    @Test fun moneyConfirmedJustNow() = money("confirmed", age = 0.seconds, file = "money_confirmed_justnow.png")
     @Test fun moneyLegacy() = money("legacy")
     @Test fun moneyUnreadableLocalRecord() = shoot("money_unreadable_local.png") {
         MoneyActivitySection(

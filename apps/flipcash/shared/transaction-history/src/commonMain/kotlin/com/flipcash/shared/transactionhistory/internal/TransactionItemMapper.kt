@@ -87,7 +87,7 @@ internal class TransactionItemMapper @Inject constructor(
             settlement = (meta as? MessageMetadata.WithdrewCrypto)?.settlement(msg.state),
             leavesAsUsdc = (meta as? MessageMetadata.WithdrewCrypto)?.let { withdrawal ->
                 withdrawal.swapMetadata?.let { it.toMint == Mint.usdc }
-                    ?: (token?.address.let { it == Mint.usdc || it == Mint.usdf })
+                    ?: (msg.amount?.mint.let { it == Mint.usdc || it == Mint.usdf })
             } == true,
             canCancel = (meta as? MessageMetadata.IndirectlySentCrypto)?.canCancel == true,
             returnChatId = returnedPaymentOf(meta)?.chatId,
