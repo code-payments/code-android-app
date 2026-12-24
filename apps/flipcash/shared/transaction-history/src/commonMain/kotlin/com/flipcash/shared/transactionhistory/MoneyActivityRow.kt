@@ -48,6 +48,7 @@ import kotlin.time.Instant
  * @param seeMore The button under the last row that opens the full history. Drawn only once there
  *   are rows: the empty state has nothing to see more of. A slot because the button is Android-only.
  * @param onItemClick Opens one entry's details; null leaves the rows inert.
+ * @param processing A withdrawal in flight, drawn above the entries.
  */
 @Composable
 fun MoneyActivitySection(
@@ -56,6 +57,7 @@ fun MoneyActivitySection(
     modifier: Modifier = Modifier,
     onItemClick: ((TransactionListItem) -> Unit)? = null,
     seeMore: (@Composable () -> Unit)? = null,
+    processing: ProcessingWithdrawal? = null,
 ) {
     Column(modifier = modifier.fillMaxWidth()) {
         RecentActivityHeader(
@@ -63,8 +65,9 @@ fun MoneyActivitySection(
             modifier = Modifier.padding(top = CodeTheme.dimens.grid.x4, bottom = CodeTheme.dimens.grid.x1),
             showChevron = false,
         )
+        processing?.let { ProcessingWithdrawalRow(it) }
         if (transactions.isEmpty()) {
-            if (showEmpty) {
+            if (showEmpty && processing == null) {
                 // Centred in whatever height the section was given below its header; at its own
                 // height when there is none to spare.
                 Spacer(Modifier.weight(1f))
@@ -152,32 +155,49 @@ fun MoneyActivityRow(
     val groupName = item.chatName
     val day = activityDay(item.timestamp, now, timeZone).label(item.timestamp, now, timeZone)
 
-    Row(
+    MoneyActivityRowLayout(
+        title = groupName ?: item.title,
+        subtitle = moneyActivitySubtitle(
+            counterpartyName = item.counterpartyName.takeIf { groupName != null },
+            day = day,
+        ),
         modifier = modifier
             .fillMaxWidth()
-            .addIf(onClick != null) { Modifier.clickable(onClick = onClick!!) }
-            .padding(vertical = CodeTheme.dimens.grid.x2),
+            .addIf(onClick != null) { Modifier.clickable(onClick = onClick!!) },
+        avatar = { MoneyActivityAvatar(item = item, groupName = groupName) },
+        amount = { ActivityRowAmount(item) },
+    )
+}
+
+/** The slots every Money activity row lays out alike. */
+@Composable
+internal fun MoneyActivityRowLayout(
+    title: String,
+    subtitle: String,
+    modifier: Modifier = Modifier,
+    avatar: @Composable () -> Unit,
+    amount: @Composable () -> Unit,
+) {
+    Row(
+        modifier = modifier.padding(vertical = CodeTheme.dimens.grid.x2),
         horizontalArrangement = Arrangement.spacedBy(CodeTheme.dimens.grid.x2),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        MoneyActivityAvatar(item = item, groupName = groupName)
+        avatar()
 
         Column(
             modifier = Modifier.weight(1f),
             verticalArrangement = Arrangement.spacedBy(CodeTheme.dimens.grid.x1),
         ) {
             Text(
-                text = groupName ?: item.title,
+                text = title,
                 style = CodeTheme.typography.textMedium,
                 color = CodeTheme.colors.textMain,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
-                text = moneyActivitySubtitle(
-                    counterpartyName = item.counterpartyName.takeIf { groupName != null },
-                    day = day,
-                ),
+                text = subtitle,
                 style = CodeTheme.typography.textSmall,
                 color = CodeTheme.colors.textSecondary,
                 maxLines = 1,
@@ -185,7 +205,7 @@ fun MoneyActivityRow(
             )
         }
 
-        ActivityRowAmount(item)
+        amount()
     }
 }
 
@@ -194,7 +214,7 @@ fun MoneyActivityRow(
  * the date after that, the same ladder [formatActivityTimestamp] uses past today.
  */
 @Composable
-private fun ActivityDay.label(timestamp: Instant, now: Instant, timeZone: TimeZone): String = when (this) {
+internal fun ActivityDay.label(timestamp: Instant, now: Instant, timeZone: TimeZone): String = when (this) {
     ActivityDay.Today -> stringResource(CoreRes.string.label_chatSeparator_today)
     ActivityDay.Yesterday -> stringResource(CoreRes.string.label_chatReceipt_yesterday)
     is ActivityDay.OnDate -> {

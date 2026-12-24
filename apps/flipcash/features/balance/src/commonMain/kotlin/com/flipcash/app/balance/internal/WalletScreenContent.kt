@@ -295,10 +295,13 @@ private fun WalletBody(
                     currencyCount = tokenState.tokens?.size ?: 0,
                     rate = tokenState.rate,
                     balanceAlpha = { 1f - heroProgress() },
+                    // One withdrawal at a time.
+                    canWithdraw = balanceState.processingWithdrawal == null,
                     dispatchEvent = dispatchEvent,
                 )
                 MoneyActivitySection(
                     transactions = listedTransactions,
+                    processing = balanceState.processingWithdrawal,
                     // Until a fetch has answered, an empty feed is a cache that has not heard from
                     // the server, and an established account must not be told it has no activity.
                     showEmpty = balanceState.feedSyncState != FeedSyncState.Unknown,
@@ -494,6 +497,8 @@ private fun WalletBody(
                             text = stringResource(Res.string.action_withdrawDollars),
                             icon = painterResource(Res.drawable.ic_menu_withdraw),
                         ) {
+                            // One withdrawal at a time: inert until the last one has an end.
+                            if (balanceState.processingWithdrawal != null) return@TileButton
                             // No preselected mint: the flow opens on the currency picker, which lists
                             // every balance (Dollars included).
                             dispatchEvent(
@@ -524,6 +529,7 @@ private fun MoneyHeader(
     currencyCount: Int,
     rate: Rate,
     balanceAlpha: () -> Float,
+    canWithdraw: Boolean,
     dispatchEvent: (WalletViewModel.Event) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -597,6 +603,7 @@ private fun MoneyHeader(
                 text = stringResource(Res.string.action_withdraw),
                 primary = false,
                 modifier = Modifier.weight(1f),
+                enabled = canWithdraw,
             ) {
                 // No preselected mint, as from the wallet's tile: the flow opens on the currency picker.
                 dispatchEvent(WalletViewModel.Event.OpenScreen(AppRoute.Transfers.Withdrawal(preselectedMint = null)))

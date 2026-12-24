@@ -57,6 +57,10 @@
     <string name="label_txnDetails_status">Status</string>
     <string name="label_txnDetails_id">ID</string>
 
+    <!-- The Money tab's row for a withdrawal in flight: "Withdrawal" over "Processing · Today". -->
+    <string name="title_activity_withdrawal">Withdrawal</string>
+    <string name="label_activity_processing">Processing</string>
+
     <!-- Transaction settlement states, as the Status row phrases them. -->
     <string name="label_txnDetails_status_pending">Pending</string>
     <string name="label_txnDetails_status_completed">Completed</string>

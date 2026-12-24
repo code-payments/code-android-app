@@ -7,6 +7,7 @@ import com.flipcash.app.analytics.FlipcashAnalytics
 import com.flipcash.app.core.AppRoute
 import com.flipcash.shared.transactionhistory.ActivityFeedCoordinator
 import com.flipcash.shared.transactionhistory.FeedSyncState
+import com.flipcash.shared.transactionhistory.ProcessingWithdrawal
 import com.flipcash.shared.transactionhistory.TransactionListItem
 import com.flipcash.shared.transactionhistory.TransactionRouter
 import com.flipcash.app.funding.PurchaseMethodController
@@ -90,6 +91,8 @@ open class WalletViewModel @Inject constructor(
          * balance can roll up to the money that already landed rather than opening on it.
          */
         val reveal: WalletReveal? = null,
+        /** A withdrawal whose end isn't known yet. No other can start until it has one. */
+        val processingWithdrawal: ProcessingWithdrawal? = null,
     ) {
         val hasReceivedMoney: Boolean
             get() = receivedMoney == true
@@ -130,6 +133,7 @@ open class WalletViewModel @Inject constructor(
         data class OnFeedSyncStateChanged(val syncState: FeedSyncState) : Event
 
         data class OnRevealChanged(val reveal: WalletReveal?) : Event
+        data class OnProcessingWithdrawalChanged(val withdrawal: ProcessingWithdrawal?) : Event
 
         /** The screen has drawn [State.reveal]; starts the hold before the balance rolls up. */
         data object OnRevealDisplayed : Event
@@ -258,6 +262,9 @@ open class WalletViewModel @Inject constructor(
             when (event) {
                 Event.OpenCurrencySelection -> { state -> state }
                 is Event.OnRevealChanged -> { state -> state.copy(reveal = event.reveal) }
+                is Event.OnProcessingWithdrawalChanged -> { state ->
+                    state.copy(processingWithdrawal = event.withdrawal)
+                }
                 Event.OnRevealDisplayed -> { state -> state }
                 is Event.OnPreferredOnRampProviderChanged -> { state ->
                     state.copy(preferredOnRampProvider = event.provider)

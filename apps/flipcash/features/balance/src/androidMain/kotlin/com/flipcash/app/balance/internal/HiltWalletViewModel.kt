@@ -1,5 +1,6 @@
 package com.flipcash.app.balance.internal
 
+import androidx.lifecycle.viewModelScope
 import com.flipcash.app.analytics.FlipcashAnalytics
 import com.flipcash.app.funding.PurchaseMethodController
 import com.flipcash.app.tokens.TokenCoordinator
@@ -7,10 +8,17 @@ import com.flipcash.app.tokens.WalletRevealCoordinator
 import com.flipcash.app.userflags.UserFlagsCoordinator
 import com.flipcash.libs.coroutines.DispatcherProvider
 import com.flipcash.services.user.UserManager
+import com.flipcash.shared.payments.withdrawal.WithdrawSubmission
 import com.flipcash.shared.transactionhistory.ActivityFeedCoordinator
+import com.flipcash.shared.transactionhistory.ProcessingWithdrawal
 import com.flipcash.shared.transactionhistory.TransactionRouter
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.launchIn
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
 import javax.inject.Inject
+import kotlin.time.Instant
 
 /** Hilt entry point for the shared [WalletViewModel]. */
 @HiltViewModel
@@ -24,6 +32,7 @@ internal class HiltWalletViewModel @Inject constructor(
     tokenCoordinator: TokenCoordinator,
     walletReveal: WalletRevealCoordinator,
     transactionRouter: TransactionRouter,
+    withdrawals: WithdrawSubmission,
 ) : WalletViewModel(
     userManager = userManager,
     userFlags = userFlags,
@@ -34,4 +43,12 @@ internal class HiltWalletViewModel @Inject constructor(
     tokenCoordinator = tokenCoordinator,
     walletReveal = walletReveal,
     transactionRouter = transactionRouter,
-)
+) {
+    init {
+        withdrawals.unresolved
+            .map { it?.let { item -> ProcessingWithdrawal(item.amount, Instant.fromEpochMilliseconds(item.startedAtMillis)) } }
+            .flowOn(dispatchers.Default)
+            .onEach { dispatchEvent(Event.OnProcessingWithdrawalChanged(it)) }
+            .launchIn(viewModelScope)
+    }
+}
