@@ -43,12 +43,15 @@ class WithdrawalSettlementProofTest {
     private val store = InMemoryWithdrawalStore()
     private val attested = WithdrawalExecutor(transport, store, trust = { true })
 
-    /** Built as the app builds it. */
+    /** Built as the app builds it, with the trust the app provides and nothing overridden. */
     private val shipped = WithdrawalExecutor(
         transport,
         store,
         WithdrawalSettlementTrustModule.provideWithdrawalSettlementTrust(),
     )
+
+    /** A server nobody vouches for. The app never gets this trust. */
+    private val unattested = WithdrawalExecutor(transport, store, trust = WithdrawalSettlementTrust.Unattested)
 
     private suspend fun review(amount: Long): WithdrawalAuthorization {
         val authorizer = WithdrawalAuthorizer(transport)
@@ -107,16 +110,57 @@ class WithdrawalSettlementProofTest {
         assertEquals(emptyList(), requests.filter { it in setOf("sell", "withdraw", "fund") }, where)
     }
 
-    // region Paused, as shipped
+    // region As shipped
 
     @Test
-    fun `the app ships with withdrawals that need a sale paused`() {
+    fun `the app ships attested, so a withdrawal that needs a sale is available`() {
         assertSame(
-            WithdrawalSettlementTrust.Unattested,
+            WithdrawalSettlementTrust.Attested,
             WithdrawalSettlementTrustModule.provideWithdrawalSettlementTrust(),
         )
-        assertEquals(WithdrawalAvailability.DollarsOnly, shipped.availability())
-        assertEquals(WithdrawalAvailability.DollarsOnly, WithdrawalExecutor(transport, store).availability())
+        assertTrue(WithdrawalSettlementTrustModule.provideWithdrawalSettlementTrust().attested())
+        assertEquals(WithdrawalAvailability.All, shipped.availability())
+        assertEquals(WithdrawalAvailability.All, WithdrawalExecutor(transport, store).availability())
+    }
+
+    @Test
+    fun `as shipped, a mixed withdrawal is allowed and sends exactly once`() = runTest {
+        val authorization = reviewTwoSells()
+
+        assertIs<WithdrawalOutcome.Sent>(shipped.submit(authorization))
+
+        assertEquals(2, transport.sells.size)
+        assertEquals(1, transport.withdrawals.size)
+        assertEquals(8_000_000, transport.withdrawals.single().grossUsdMicros)
+        assertEquals(2, transport.events.count { it == "swap" }, "each sale is read back as final before it counts")
+
+        // The same review again, and a restart, send nothing more.
+        assertIs<WithdrawalOutcome.Sent>(shipped.submit(authorization))
+        assertIs<WithdrawalOutcome.Sent>(WithdrawalExecutor(transport, store).submit(authorization))
+        assertEquals(2, transport.sells.size)
+        assertEquals(1, transport.withdrawals.size)
+    }
+
+    @Test
+    fun `as shipped, a sale is still proven before it funds a send`() = runTest {
+        val authorization = reviewOneSell()
+        transport.onSell = { transport.vaultError = WithdrawalTransportError.UnusableAccounts("scripted") }
+
+        assertIs<WithdrawalOutcome.Pending>(shipped.submit(authorization))
+
+        assertEquals(1, transport.sells.size)
+        assertEquals(emptyList(), transport.withdrawals)
+        assertEquals(WithdrawalSellState.Finalized, store.attempts.getValue(account).sells.single().state)
+    }
+
+    // endregion
+
+    // region Paused, for a server nobody vouches for
+
+    @Test
+    fun `no trust vouched for leaves withdrawals that need a sale paused`() {
+        assertFalse(WithdrawalSettlementTrust.Unattested.attested())
+        assertEquals(WithdrawalAvailability.DollarsOnly, unattested.availability())
         assertEquals(WithdrawalAvailability.All, attested.availability())
     }
 
@@ -124,7 +168,7 @@ class WithdrawalSettlementProofTest {
     fun `a paused withdrawal stops before its first sale`() = runTest {
         val authorization = reviewTwoSells()
 
-        val failed = assertIs<WithdrawalOutcome.Failed>(shipped.submit(authorization))
+        val failed = assertIs<WithdrawalOutcome.Failed>(unattested.submit(authorization))
 
         assertIs<WithdrawalError.ConversionsPaused>(failed.cause)
         assertEquals(WithdrawalScreen.NothingSent, failed.screen)
@@ -143,7 +187,7 @@ class WithdrawalSettlementProofTest {
         val authorization = review(5_000_000)
         assertEquals(emptyList(), authorization.sells)
 
-        assertIs<WithdrawalOutcome.Sent>(shipped.submit(authorization))
+        assertIs<WithdrawalOutcome.Sent>(unattested.submit(authorization))
 
         assertFalse("vaults" in transport.events)
         assertEquals(emptyList(), transport.sells)
@@ -156,10 +200,10 @@ class WithdrawalSettlementProofTest {
         val authorization = review(5_000_000)
         transport.withdrawScripts += Submit.LeftCreated(SwapError.Timeout())
         transport.fundError = SwapError.Timeout()
-        assertIs<WithdrawalOutcome.Pending>(shipped.submit(authorization))
+        assertIs<WithdrawalOutcome.Pending>(unattested.submit(authorization))
         transport.fundError = null
 
-        assertIs<WithdrawalOutcome.Sent>(shipped.submit(authorization))
+        assertIs<WithdrawalOutcome.Sent>(unattested.submit(authorization))
 
         assertEquals(1, transport.funded.size)
         assertEquals(1, transport.withdrawals.size)
@@ -180,7 +224,7 @@ class WithdrawalSettlementProofTest {
             assertEquals(send, kept.withdrawal != null)
 
             repeat(2) {
-                val pending = assertIs<WithdrawalOutcome.Pending>(shipped.submit(authorization, SWIPE + 1 + it))
+                val pending = assertIs<WithdrawalOutcome.Pending>(unattested.submit(authorization, SWIPE + 1 + it))
                 assertIs<WithdrawalError.ConversionsPaused>(pending.cause)
                 assertEquals(SWIPE, pending.startedAtMillis)
             }
@@ -203,11 +247,11 @@ class WithdrawalSettlementProofTest {
         // Exactly the $4 the sale is owed, from somewhere else, and then the sale's own Dollars going.
         for (held in listOf(before, before + 4_000_000, before - 4_000_000, 0L)) {
             transport.serverDollars = held
-            val pending = assertIs<WithdrawalOutcome.Pending>(shipped.submit(authorization, SWIPE + 1), "$held")
+            val pending = assertIs<WithdrawalOutcome.Pending>(unattested.submit(authorization, SWIPE + 1), "$held")
             assertIs<WithdrawalError.ProceedsUnproven>(pending.cause, "$held")
             assertReadsOnly("$held") {
-                assertIs<WithdrawalOutcome.Pending>(shipped.status(owner, authorization.id), "$held")
-                assertIs<WithdrawalOutcome.Pending>(shipped.reconcile(owner), "$held")
+                assertIs<WithdrawalOutcome.Pending>(unattested.status(owner, authorization.id), "$held")
+                assertIs<WithdrawalOutcome.Pending>(unattested.reconcile(owner), "$held")
             }
             assertEquals(kept, store.attempts[account], "$held")
             assertOneSaleAndNoSend("$held")
@@ -221,8 +265,8 @@ class WithdrawalSettlementProofTest {
         store.attempts[account] =
             finalized.copy(sells = finalized.sells.map { it.copy(state = WithdrawalSellState.Settled) })
 
-        assertIs<WithdrawalOutcome.Pending>(shipped.submit(authorization))
-        assertIs<WithdrawalOutcome.Pending>(shipped.status(owner, authorization.id))
+        assertIs<WithdrawalOutcome.Pending>(unattested.submit(authorization))
+        assertIs<WithdrawalOutcome.Pending>(unattested.status(owner, authorization.id))
         assertOneSaleAndNoSend()
 
         val from = transport.events.size

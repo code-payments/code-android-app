@@ -14,8 +14,8 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /**
- * [ScriptedProcessState.isServingWithdrawal] is the one condition that lets a withdrawal reach the
- * flow and trust a settlement. Each condition is taken away alone to show it is required.
+ * [ScriptedProcessState.isServingWithdrawal] is the one condition that lets a scripted withdrawal
+ * reach the flow. Each condition is taken away alone to show it is required.
  */
 class ScriptedServingWithdrawalTest {
     private val dir = Files.createTempDirectory("serving").toFile()

@@ -235,13 +235,17 @@ sealed class WithdrawalError(message: String) : Exception(message) {
  *
  * A sell's Dollars count only once they are proven to be in the balance ([prove]). How far a balance moved
  * is never proof: a deposit of the same amount looks the same. The proof holds only on a server that
- * [WithdrawalSettlementTrust] vouches for, and the app can't vouch for the one it talks to. Until it can, a
- * withdrawal that needs a sell stops before the first one ([availability]), a sell or send left CREATED for
- * one isn't paid for, and an attempt with a finalised sell stays [WithdrawalOutcome.Pending] unless its send
- * finalised: letting go would let a new review, on Dollars from before the sale, sell again for what was
- * already converted. With every sell proven, an attempt that can't go on ends as a partial conversion, unless
- * its record can't say what a sell was charged ([WithdrawalError.SellFeeUnknown]). Proven Dollars don't tell, so
+ * [WithdrawalSettlementTrust] vouches for, and the app does. Under a trust that doesn't, a withdrawal that
+ * needs a sell stops before the first one ([availability]), a sell or send left CREATED for one isn't paid
+ * for, and an attempt with a finalised sell stays [WithdrawalOutcome.Pending] unless its send finalised:
+ * letting go would let a new review, on Dollars from before the sale, sell again for what was already
+ * converted. With every sell proven, an attempt that can't go on ends as a partial conversion, unless its
+ * record can't say what a sell was charged ([WithdrawalError.SellFeeUnknown]). Proven Dollars don't tell, so
  * that one stays pending under its ids too.
+ *
+ * Once a sell is proven, Dollars still short of what the next step needs are read again, up to
+ * [BALANCE_RECHECKS] times a [BALANCE_RECHECK_INTERVAL] apart, only where the balances alone can explain the
+ * shortage ([Check.Stop.waitsForBalance]). Waiting sells nothing, submits nothing and moves no price.
  *
  * Every swap id and funding intent id is kept in [WithdrawalStore] before its swap is submitted (Q2,
  * Q3), and a swap with a kept id is never started again: the server doesn't promise to refuse a second
@@ -257,7 +261,7 @@ sealed class WithdrawalError(message: String) : Exception(message) {
 class WithdrawalExecutor @Inject constructor(
     private val transport: WithdrawalTransport,
     private val store: WithdrawalStore,
-    private val trust: WithdrawalSettlementTrust = WithdrawalSettlementTrust.Unattested,
+    private val trust: WithdrawalSettlementTrust = WithdrawalSettlementTrust.Attested,
     private val pause: WithdrawalPause = WithdrawalPause.Delay,
 ) {
     private val submitting = AtomicBoolean(false)

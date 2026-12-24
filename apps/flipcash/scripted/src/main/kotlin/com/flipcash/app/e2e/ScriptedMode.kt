@@ -10,7 +10,6 @@ import com.flipcash.app.e2e.payment.releasePayment
 import com.getcode.opencode.inject.ChannelKind
 import com.getcode.opencode.inject.ManagedChannelOverride
 import com.getcode.utils.network.NetworkConnectivityListener
-import com.flipcash.shared.payments.withdrawal.WithdrawalSettlementTrustOverride
 import com.getcode.utils.network.NetworkObserverOverride
 import dagger.Module
 import dagger.Provides
@@ -113,8 +112,9 @@ object ScriptedMode {
 
     /**
      * True only for an armed, strict, non-manual, non-recording withdrawal run whose in-process server is
-     * running and whose channel is open. Read live, never cached: the strict withdrawal entry and its
-     * settlement proof both depend on this and on nothing else.
+     * running and whose channel is open. Read live, never cached: the strict withdrawal entry and the
+     * network observer depend on this. It no longer decides settlement trust, which the app now
+     * attests in every build.
      */
     val isServingWithdrawal: Boolean get() = process.isServingWithdrawal
 
@@ -253,15 +253,6 @@ internal object ScriptedModeModule {
     @Singleton
     fun provideNetworkObserverOverride(): NetworkObserverOverride =
         ScriptedNetworkObserverOverride(ScriptedMode.process)
-
-    /**
-     * Vouches for the in-process server, and only while a strict withdrawal run is being served: the
-     * predicate is read at each ask, so it ends with the run. Nothing else in a debug build is trusted.
-     */
-    @Provides
-    @Singleton
-    fun provideWithdrawalSettlementTrustOverride(): WithdrawalSettlementTrustOverride =
-        WithdrawalSettlementTrustOverride { ScriptedMode.isServingWithdrawal }
 }
 
 @Module
