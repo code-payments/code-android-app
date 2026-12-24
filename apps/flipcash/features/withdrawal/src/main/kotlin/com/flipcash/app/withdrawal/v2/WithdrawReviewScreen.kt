@@ -44,6 +44,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
 import com.flipcash.features.withdrawal.R as WithdrawalR
@@ -327,6 +328,7 @@ private fun QuoteStatus(state: ReviewState) {
             Row(
                 modifier = modifier
                     .testTag("withdraw-review-callout")
+                    .semantics(mergeDescendants = true) {}
                     .border(CodeTheme.dimens.border, CodeTheme.colors.warning, CodeTheme.shapes.medium)
                     .padding(16.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),

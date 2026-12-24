@@ -24,6 +24,7 @@ import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -39,6 +40,8 @@ import com.getcode.theme.CodeTheme
 import com.getcode.ui.components.button.FlipcashButton
 import com.getcode.ui.core.bottomEdgePadding
 import com.getcode.ui.theme.CodeScaffold
+import com.getcode.ui.utils.ConstraintMode
+import com.getcode.ui.utils.constrain
 import kotlinx.coroutines.awaitCancellation
 
 private sealed interface FlowStep {
@@ -403,16 +406,29 @@ internal fun WithdrawReceiptContent(receipt: WithdrawalReceipt, onDone: () -> Un
             verticalArrangement = Arrangement.Center,
         ) {
             Text(
-                modifier = Modifier.testTag("withdraw-receipt-title"),
+                modifier = Modifier.testTag("withdraw-receipt-title").semantics { heading() },
                 text = stringResource(WithdrawalR.string.withdrawV2_receipt_title),
                 style = CodeTheme.typography.displaySmall,
                 color = CodeTheme.colors.textMain,
                 textAlign = TextAlign.Center,
             )
+            // One line that shrinks to half the display size, like the iOS receipt (minimumScaleFactor 0.5).
+            val amountStyle = CodeTheme.typography.displayMedium
+            var amountSize by remember(amount, amountStyle) { mutableStateOf(amountStyle.fontSize) }
             Text(
-                modifier = Modifier.testTag("withdraw-receipt-amount").padding(top = CodeTheme.dimens.grid.x3),
+                modifier = Modifier
+                    .testTag("withdraw-receipt-amount")
+                    .padding(top = CodeTheme.dimens.grid.x3)
+                    .fillMaxWidth()
+                    .constrain(
+                        mode = ConstraintMode.AutoSize(minimum = amountStyle.copy(fontSize = amountStyle.fontSize * 0.5f)),
+                        text = amount,
+                        style = amountStyle,
+                    ) { amountSize = it },
                 text = amount,
-                style = CodeTheme.typography.displayMedium,
+                maxLines = 1,
+                softWrap = false,
+                style = amountStyle.copy(fontSize = amountSize),
                 color = CodeTheme.colors.textMain,
                 textAlign = TextAlign.Center,
             )
