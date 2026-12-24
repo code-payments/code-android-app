@@ -76,7 +76,7 @@ internal class ActivityFeedMessageMapper @Inject constructor(
                     )
                 }
                 Model.Notification.AdditionalMetadataCase.WITHDREW_CRYPTO -> NotificationMetadata.WithdrewCrypto(
-                    swapMetadata = from.withdrewCrypto.swapMetadataOrNull?.toDomain(),
+                    swapMetadata = from.withdrewCrypto.swapMetadataOrNull?.refusingUnreadableAmounts()?.toDomain(),
                     // Wire value 0 is "not set", which says nothing; any other value, including one
                     // this client does not recognise, is evidence of a state.
                     swapState = from.withdrewCrypto.swapStateValue
@@ -129,7 +129,38 @@ private fun Model.Notification.multiMintAmount(): LocalFiat? =
  * is either unset (usdf) or a full 32-byte key.
  */
 private fun Common.CryptoPaymentAmount.isUsableSource(): Boolean =
-    quarks > 0L && (mintOrNull == null || mint.value.size() == MintKeyBytes)
+    quarks > 0L && hasReadableNativeAmount() && (mintOrNull == null || mint.value.size() == MintKeyBytes)
+
+/**
+ * `Fiat(fiat: Double)` truncates `native * multiplier` to a Long: NaN reads as zero, +Inf as
+ * `Long.MAX_VALUE` and a negative stays negative, each a fabricated amount. Only a finite,
+ * non-negative native amount converts.
+ */
+private fun Double.isReadableNative(): Boolean = isFinite() && this >= 0.0
+
+private fun Common.CryptoPaymentAmount.hasReadableNativeAmount(): Boolean = nativeAmount.isReadableNative()
+
+/**
+ * The swap behind a withdrawal, with every amount whose native value cannot be read replaced by an
+ * empty one before anything is converted: the source and the executed amount by a zero-quark amount
+ * (the same shape an empty source already takes), the fee by zero. The destination mint, the state
+ * and every readable amount are untouched. Ordinary swap notifications do not pass through here.
+ */
+private fun Model.SwappedCryptoNotificationMetadata.refusingUnreadableAmounts(): Model.SwappedCryptoNotificationMetadata {
+    val sourceUnreadable = hasFrom() && !from.hasReadableNativeAmount()
+    val executedUnreadable =
+        toCase == Model.SwappedCryptoNotificationMetadata.ToCase.TO_AMOUNT && !toAmount.hasReadableNativeAmount()
+    val feeUnreadable = hasFee() && !fee.nativeAmount.isReadableNative()
+    if (!sourceUnreadable && !executedUnreadable && !feeUnreadable) return this
+    return toBuilder().apply {
+        if (sourceUnreadable) from = from.emptied()
+        if (executedUnreadable) toAmount = toAmount.emptied()
+        if (feeUnreadable) fee = fee.toBuilder().setNativeAmount(0.0).build()
+    }.build()
+}
+
+private fun Common.CryptoPaymentAmount.emptied(): Common.CryptoPaymentAmount =
+    toBuilder().setQuarks(0L).setNativeAmount(0.0).build()
 
 private const val MintKeyBytes = 32
 

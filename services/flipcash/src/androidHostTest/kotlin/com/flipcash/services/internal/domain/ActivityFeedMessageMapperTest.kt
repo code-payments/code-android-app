@@ -506,6 +506,8 @@ class ActivityFeedMessageMapperTest {
 
     private fun withdrawalWithSource(
         explicitPayment: Boolean = false,
+        feeNative: Double = 0.1,
+        executedTo: (com.codeinc.flipcash.gen.common.v1.CryptoPaymentAmountKt.Dsl.() -> Unit)? = null,
         source: (com.codeinc.flipcash.gen.common.v1.CryptoPaymentAmountKt.Dsl.() -> Unit)? = {
             currency = "EUR"
             nativeAmount = 4.6
@@ -524,10 +526,17 @@ class ActivityFeedMessageMapperTest {
             withdrewCrypto = withdrewCryptoNotificationMetadata {
                 swapMetadata = swappedCryptoNotificationMetadata {
                     if (source != null) from = cryptoPaymentAmount { source() }
-                    toMint = publicKey { value = ByteString.copyFrom(ByteArray(32) { 9 }) }
+                    if (executedTo != null) {
+                        toAmount = cryptoPaymentAmount {
+                            mint = publicKey { value = ByteString.copyFrom(ByteArray(32) { 9 }) }
+                            executedTo()
+                        }
+                    } else {
+                        toMint = publicKey { value = ByteString.copyFrom(ByteArray(32) { 9 }) }
+                    }
                     fee = fiatPaymentAmount {
                         currency = "USD"
-                        nativeAmount = 0.1
+                        nativeAmount = feeNative
                     }
                     swapState = Model.SwapState.SWAP_STATE_PENDING
                 }
@@ -623,6 +632,113 @@ class ActivityFeedMessageMapperTest {
             assertNotNull(swap)
             assertTrue(swap.from.rate.fx.isFinite(), "rate ${swap.from.rate.fx} must be finite")
         }
+    }
+
+    private val unreadableNativeAmounts = listOf(
+        "NaN" to Double.NaN,
+        "+Inf" to Double.POSITIVE_INFINITY,
+        "-Inf" to Double.NEGATIVE_INFINITY,
+        "negative" to -4.6,
+    )
+
+    @Test
+    fun `a withdrawal source with an unreadable native amount gives no amount and a refused nested source`() {
+        for ((name, native) in unreadableNativeAmounts) {
+            val result = withdrawalWithSource(source = {
+                currency = "EUR"
+                nativeAmount = native
+                quarks = 5_000_000L
+                mint = publicKey { value = ByteString.copyFrom(withdrawalSourceMint) }
+            })
+
+            assertNull(result.amount, "$name: top-level amount")
+            val swap = assertIs<NotificationMetadata.WithdrewCrypto>(result.metadata).swapMetadata
+            assertNotNull(swap, "$name: swap metadata stays")
+            assertEquals(0L, swap.from.underlyingTokenAmount.quarks, "$name: nested source is not fabricated")
+            assertEquals(0L, swap.from.nativeAmount.quarks, "$name: nested native amount")
+            assertTrue(swap.from.rate.fx.isFinite(), "$name: rate ${swap.from.rate.fx} must be finite")
+            assertEquals(SwapState.PENDING, swap.swapState, "$name: state still read")
+        }
+    }
+
+    @Test
+    fun `an unreadable usdf withdrawal source is refused the same way`() {
+        for ((name, native) in unreadableNativeAmounts) {
+            val result = withdrawalWithSource(source = {
+                currency = "USD"
+                nativeAmount = native
+                quarks = 5_000_000L
+            })
+
+            assertNull(result.amount, "$name: top-level amount")
+            val swap = assertIs<NotificationMetadata.WithdrewCrypto>(result.metadata).swapMetadata
+            assertNotNull(swap)
+            assertEquals(0L, swap.from.underlyingTokenAmount.quarks, "$name: nested source")
+        }
+    }
+
+    @Test
+    fun `an explicit payment amount survives an unreadable swap source`() {
+        for ((name, native) in unreadableNativeAmounts) {
+            val result = withdrawalWithSource(explicitPayment = true, source = {
+                currency = "EUR"
+                nativeAmount = native
+                quarks = 5_000_000L
+                mint = publicKey { value = ByteString.copyFrom(withdrawalSourceMint) }
+            })
+
+            val amount = assertNotNull(result.amount, "$name: explicit amount kept")
+            assertEquals(12_000_000L, amount.underlyingTokenAmount.quarks, "$name")
+            val swap = assertIs<NotificationMetadata.WithdrewCrypto>(result.metadata).swapMetadata
+            assertNotNull(swap)
+            assertEquals(0L, swap.from.underlyingTokenAmount.quarks, "$name: nested source")
+        }
+    }
+
+    @Test
+    fun `an unreadable fee or executed amount on a withdrawal swap reads as zero, not as a huge number`() {
+        for ((name, native) in unreadableNativeAmounts) {
+            val result = withdrawalWithSource(
+                feeNative = native,
+                executedTo = {
+                    currency = "USD"
+                    nativeAmount = native
+                    quarks = 4_900_000L
+                },
+            )
+
+            val swap = assertIs<NotificationMetadata.WithdrewCrypto>(result.metadata).swapMetadata
+            assertNotNull(swap)
+            assertEquals(0L, swap.fee.quarks, "$name: fee")
+            val to = assertNotNull(swap.toAmount, "$name: executed amount")
+            assertEquals(0L, to.underlyingTokenAmount.quarks, "$name: executed amount quarks")
+        }
+    }
+
+    @Test
+    fun `an ordinary swap keeps converting an unreadable native amount as it did`() {
+        // Only the withdrawal path refuses these: a plain SWAPPED_CRYPTO is not touched.
+        val result = mapper.map(
+            baseNotification {
+                swappedCrypto = swappedCryptoNotificationMetadata {
+                    from = cryptoPaymentAmount {
+                        currency = "USD"
+                        nativeAmount = Double.NaN
+                        quarks = 5_000_000L
+                    }
+                    toMint = publicKey { value = ByteString.copyFrom(ByteArray(32) { 9 }) }
+                    fee = fiatPaymentAmount {
+                        currency = "USD"
+                        nativeAmount = 0.1
+                    }
+                    swapState = Model.SwapState.SWAP_STATE_PENDING
+                }
+            },
+        )
+
+        val meta = assertIs<NotificationMetadata.SwappedCrypto>(result.metadata)
+        assertEquals(5_000_000L, meta.swap.from.underlyingTokenAmount.quarks)
+        assertEquals(5_000_000L, assertNotNull(result.amount).underlyingTokenAmount.quarks)
     }
 
     @Test
