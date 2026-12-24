@@ -2,6 +2,20 @@ package com.flipcash.app.withdrawal.v2
 
 import android.content.res.Resources
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.ContentTransform
+import androidx.compose.animation.EnterExitState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import com.getcode.ui.core.rememberAnimationScale
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -44,6 +58,10 @@ import com.getcode.ui.utils.ConstraintMode
 import com.getcode.ui.utils.constrain
 import kotlinx.coroutines.awaitCancellation
 
+internal const val REVIEW_SURFACE_TAG = "withdraw-surface-review"
+internal const val BREAKDOWN_SURFACE_TAG = "withdraw-surface-breakdown"
+internal const val RECEIPT_SURFACE_TAG = "withdraw-surface-receipt"
+
 private sealed interface FlowStep {
     data object Amount : FlowStep
     data class Address(val amount: WithdrawAmountResult) : FlowStep
@@ -74,32 +92,79 @@ internal fun WithdrawFlowScreen(
         LaunchedEffect(Unit) { onExit() }
         return
     }
-    when (val current = step) {
-        FlowStep.Amount -> amountStep(onExit) { step = FlowStep.Address(it) }
+    val reduceMotion = rememberAnimationScale().value == 0f
+    // One live copy per depth: a step is keyed by how far in it is, so a new address or review replaces its own
+    // copy and a collector or a swipe is never doubled. The step on its way out takes no taps.
+    AnimatedContent(
+        targetState = step,
+        modifier = Modifier.fillMaxSize(),
+        contentKey = { it.depth },
+        transitionSpec = { stepTransition(forward = targetState.depth > initialState.depth, reduceMotion) },
+        label = "withdraw-step",
+    ) { current ->
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(CodeTheme.colors.backgroundMain)
+                .inertWhen(transition.targetState == EnterExitState.PostExit),
+        ) {
+            when (current) {
+                FlowStep.Amount -> amountStep(onExit) { step = FlowStep.Address(it) }
 
-        is FlowStep.Address -> addressStep(
-            current.amount,
-            { step = FlowStep.Amount },
-            { step = FlowStep.Amount },
-            { step = FlowStep.Review(current.amount, it) },
-        )
+                is FlowStep.Address -> addressStep(
+                    current.amount,
+                    { step = FlowStep.Amount },
+                    { step = FlowStep.Amount },
+                    { step = FlowStep.Review(current.amount, it) },
+                )
 
-        is FlowStep.Review -> ReviewStep(
-            flow = flow,
-            address = current.address,
-            currencyCode = current.amount.currencyCode,
-            onBack = {
-                flow.close()
-                step = FlowStep.Address(current.amount)
-            },
-            onChangeAmount = {
-                flow.close()
-                step = FlowStep.Amount
-            },
-            onExit = onExit,
-        )
+                is FlowStep.Review -> ReviewStep(
+                    flow = flow,
+                    address = current.address,
+                    currencyCode = current.amount.currencyCode,
+                    onBack = {
+                        flow.close()
+                        step = FlowStep.Address(current.amount)
+                    },
+                    onChangeAmount = {
+                        flow.close()
+                        step = FlowStep.Amount
+                    },
+                    onExit = onExit,
+                )
+            }
+        }
     }
 }
+
+private val FlowStep.depth: Int
+    get() = when (this) {
+        FlowStep.Amount -> 0
+        is FlowStep.Address -> 1
+        is FlowStep.Review -> 2
+    }
+
+/**
+ * The app's own navigation motion: a step forward pushes in from the end, a step back mirrors it. With the
+ * system's animation scale at zero the steps fade instead (F8, D2.10); the scale itself is never overridden.
+ */
+private fun stepTransition(forward: Boolean, reduceMotion: Boolean): ContentTransform = when {
+    reduceMotion -> fadeIn(tween(300)) togetherWith fadeOut(tween(300))
+    forward -> slideInHorizontally(initialOffsetX = { it }) togetherWith slideOutHorizontally(targetOffsetX = { -it })
+    else -> slideInHorizontally(initialOffsetX = { -it }) togetherWith slideOutHorizontally(targetOffsetX = { it })
+}
+
+/** A surface on its way out takes no pointer input and is hidden from accessibility until it is gone. */
+private fun Modifier.inertWhen(inert: Boolean): Modifier =
+    if (!inert) this else this
+        .clearAndSetSemantics { }
+        .pointerInput(Unit) {
+            awaitPointerEventScope {
+                while (true) {
+                    awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() }
+                }
+            }
+        }
 
 @Composable
 private fun AmountStep(onBack: () -> Unit, onNext: (WithdrawAmountResult) -> Unit) {
@@ -231,36 +296,82 @@ private fun ReadyStep(
     )
 
     val receipt = submit.receipt
-    if (receipt != null) {
-        LaunchedEffect(receipt) { session.submit.onPresented() }
-        WithdrawReceiptContent(receipt = receipt, onDone = session.submit::onExit)
-        return
-    }
-
     // R.10: an idle card goes back to the address. A request in hand has its own back (locked, or 4.2's Done)
     // in WithdrawReviewContent, and the Breakdown below closes first. Handlers added later win.
     BackHandler(enabled = !submit.holdsQuote && !showBreakdown, onBack = onBack)
-    BackHandler(enabled = showBreakdown) { showBreakdown = false }
-    if (showBreakdown) {
-        val dollars = stringResource(WithdrawalR.string.withdrawV2_breakdown_dollars)
-        WithdrawBreakdownContent(
-            rows = WithdrawBreakdown.rows(state.legs) { flow.nameOf(it, dollars) },
-            currencyCode = state.currency,
-            onBack = { showBreakdown = false },
-        )
-        return
+    BackHandler(enabled = showBreakdown && receipt == null) { showBreakdown = false }
+    val surface = when {
+        receipt != null -> ReadySurface.Receipt
+        showBreakdown -> ReadySurface.Breakdown
+        else -> ReadySurface.Review
     }
-    WithdrawReviewContent(
-        state = state,
-        onConfirm = { generation -> session.review.onConfirm(generation) },
-        onAccept = session.review::onAccept,
-        onShowBreakdown = { showBreakdown = true },
-        onShowFeesInfo = { showConversionFeesTray(resources, state.conversionRateBps) },
-        onBack = onBack,
-        onLeave = session.submit::onExit,
-        submit = submit,
-    )
+    val reduceMotion = rememberAnimationScale().value == 0f
+    AnimatedContent(
+        targetState = surface,
+        modifier = Modifier.fillMaxSize(),
+        transitionSpec = {
+            if (targetState == ReadySurface.Receipt || initialState == ReadySurface.Receipt) {
+                // 4.4: the receipt cross-fades in whatever the animation scale is (D2.10).
+                fadeIn(tween(300)) togetherWith fadeOut(tween(300))
+            } else {
+                stepTransition(forward = targetState == ReadySurface.Breakdown, reduceMotion = reduceMotion)
+            }
+        },
+        label = "withdraw-ready-surface",
+    ) { shown ->
+        val outgoing = transition.targetState == EnterExitState.PostExit
+        when (shown) {
+            ReadySurface.Receipt -> Box(
+                Modifier
+                    .testTag(RECEIPT_SURFACE_TAG)
+                    .fillMaxSize()
+                    .background(CodeTheme.colors.backgroundMain)
+                    .inertWhen(outgoing),
+            ) {
+                receipt?.let {
+                    LaunchedEffect(it) { session.submit.onPresented() }
+                    WithdrawReceiptContent(receipt = it, onDone = session.submit::onExit)
+                }
+            }
+
+            ReadySurface.Breakdown -> Box(
+                Modifier
+                    .testTag(BREAKDOWN_SURFACE_TAG)
+                    .fillMaxSize()
+                    .background(CodeTheme.colors.backgroundMain)
+                    .inertWhen(outgoing),
+            ) {
+                val dollars = stringResource(WithdrawalR.string.withdrawV2_breakdown_dollars)
+                WithdrawBreakdownContent(
+                    rows = WithdrawBreakdown.rows(state.legs) { flow.nameOf(it, dollars) },
+                    currencyCode = state.currency,
+                    onBack = { showBreakdown = false },
+                )
+            }
+
+            ReadySurface.Review -> Box(
+                Modifier
+                    .testTag(REVIEW_SURFACE_TAG)
+                    .fillMaxSize()
+                    .background(CodeTheme.colors.backgroundMain)
+                    .inertWhen(outgoing),
+            ) {
+                WithdrawReviewContent(
+                    state = state,
+                    onConfirm = { generation -> session.review.onConfirm(generation) },
+                    onAccept = session.review::onAccept,
+                    onShowBreakdown = { showBreakdown = true },
+                    onShowFeesInfo = { showConversionFeesTray(resources, state.conversionRateBps) },
+                    onBack = onBack,
+                    onLeave = session.submit::onExit,
+                    submit = submit,
+                )
+            }
+        }
+    }
 }
+
+private enum class ReadySurface { Review, Breakdown, Receipt }
 
 /**
  * The trays over the review (4.2, 4.3a-d, 2.10). A tray's action closes it, so Check Status that finds nothing
