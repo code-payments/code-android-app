@@ -128,6 +128,23 @@ class WithdrawalSettlementScreenshotTest {
     @Test fun moneyUnknown() = money("unknown")
     @Test fun moneyConfirmed() = money("confirmed")
     @Test fun moneyLegacy() = money("legacy")
+    @Test fun moneyUnreadableLocalRecord() = shoot("money_unreadable_local.png") {
+        MoneyActivitySection(
+            transactions = emptyList(),
+            showEmpty = true,
+            processing = ProcessingWithdrawal(amount = null, startedAt = null),
+        )
+    }
+
+    /** No shared id links the two, so both show (see MoneyWithdrawalRowTest). */
+    @Test fun moneyLocalRecordAndPendingFeedEntry() = shoot("money_local_and_feed_pending.png") {
+        MoneyActivitySection(
+            transactions = listOf(itemMapper.map(feed(cases.getValue("pending")))),
+            showEmpty = true,
+            processing = ProcessingWithdrawal(amount = null, startedAt = null),
+        )
+    }
+
     @Test fun detailsPending() = details("pending")
     @Test fun detailsFailed() = details("failed")
     @Test fun detailsUnknown() = details("unknown")

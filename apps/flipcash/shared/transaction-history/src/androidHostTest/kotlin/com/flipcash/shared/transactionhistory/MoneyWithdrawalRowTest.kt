@@ -2,6 +2,8 @@ package com.flipcash.shared.transactionhistory
 
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import com.flipcash.app.theme.FlipcashPreview
 import kotlinx.datetime.TimeZone
@@ -25,10 +27,14 @@ class MoneyWithdrawalRowTest {
 
     private val now = Instant.fromEpochSeconds(1_700_000_000L)
 
-    private fun item(settlement: WithdrawalSettlement?) = TransactionListItem(
-        id = "0a0b",
+    private fun item(
+        settlement: WithdrawalSettlement?,
+        id: String = "0a0b",
+        title: String = "Withdrew USDF",
+    ) = TransactionListItem(
+        id = id,
         messageId = listOf<Byte>(10, 11),
-        title = "Withdrew USDF",
+        title = title,
         timestamp = now,
         avatar = TransactionAvatar.Generic(),
         signedAmountPrefix = "-",
@@ -38,13 +44,16 @@ class MoneyWithdrawalRowTest {
         settlement = settlement,
     )
 
-    private fun show(vararg entries: TransactionListItem) = composeRule.setContent {
+    private fun show(
+        vararg entries: TransactionListItem,
+        processing: ProcessingWithdrawal? = null,
+    ) = composeRule.setContent {
         FlipcashPreview {
             MoneyActivitySection(
                 transactions = entries.toList(),
                 showEmpty = true,
                 onItemClick = {},
-                processing = null,
+                processing = processing,
             )
         }
     }
@@ -105,6 +114,35 @@ class MoneyWithdrawalRowTest {
         show(item(WithdrawalSettlement.Failed))
 
         composeRule.onNodeWithText("Withdrawal failed").assertExists()
+        composeRule.onNodeWithText("No activity yet").assertDoesNotExist()
+    }
+
+    /**
+     * Pins today's behaviour, not the wanted one: a local unresolved withdrawal carries no id that
+     * the feed shares (its `authorization.id` names the client-side review, the feed's id is the
+     * server's notification id), so Money cannot tell that the two are one withdrawal. Matching on
+     * amount or time is the only way to merge them, and that is how an unrelated withdrawal of the
+     * same amount would get hidden. Both rows show, and an unrelated feed entry is never dropped.
+     */
+    @Test
+    fun `an unresolved local withdrawal and a pending feed entry both show, with an unrelated entry kept`() {
+        show(
+            item(WithdrawalSettlement.Pending),
+            item(null, id = "0c0d", title = "Cash received"),
+            processing = ProcessingWithdrawal(amount = null, startedAt = null),
+        )
+
+        // The section reads the real clock, so the feed row's day is a date, not "Today".
+        composeRule.onNodeWithText("Processing").assertExists()
+        composeRule.onAllNodesWithText("Processing · ", substring = true).assertCountEquals(1)
+        composeRule.onNodeWithText("Cash received").assertExists()
+    }
+
+    @Test
+    fun `an unresolved local withdrawal with no readable time shows no date`() {
+        show(processing = ProcessingWithdrawal(amount = null, startedAt = null))
+
+        composeRule.onNodeWithText("Processing").assertExists()
         composeRule.onNodeWithText("No activity yet").assertDoesNotExist()
     }
 }
