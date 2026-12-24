@@ -10,7 +10,7 @@ tags:
 - runFlow:
     file: ../../helpers/screenshot.yaml
     env:
-      SCREENSHOT_NAME: withdraw_entry_screen
+      SCREENSHOT_NAME: withdraw_amount
 
 # Step 2: Enter amount and advance to destination
 - tapOn: 
@@ -22,14 +22,15 @@ tags:
 - tapOn: Next
 - extendedWaitUntil:
     visible:
-      id: withdraw_destination_screen
+      id: withdraw_address_field
 - runFlow:
     file: ../../helpers/screenshot.yaml
     env:
-      SCREENSHOT_NAME: withdraw_destination_screen
+      SCREENSHOT_NAME: withdraw_address
 
 # Step 3: Enter a valid Solana address
-- tapOn: Enter address
+- tapOn:
+    id: withdraw_address_field
 - inputText: EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v
 - extendedWaitUntil:
     visible: Next
@@ -37,17 +38,16 @@ tags:
 - runFlow:
     file: ../../helpers/screenshot.yaml
     env:
-      SCREENSHOT_NAME: withdraw_destination_filled
+      SCREENSHOT_NAME: withdraw_address_filled
 
-# Step 4: Advance to confirmation (do NOT tap "Withdraw")
+# Step 4: Advance to Review (do NOT swipe to withdraw)
 - tapOn: Next
 - extendedWaitUntil:
-    visible:
-      id: withdraw_confirmation_screen
+    visible: "Withdrawals are irreversible once sent"
 - runFlow:
     file: ../../helpers/screenshot.yaml
     env:
-      SCREENSHOT_NAME: withdraw_confirmation_screen
+      SCREENSHOT_NAME: withdraw_review
 
 # Back out without submitting
 - back
