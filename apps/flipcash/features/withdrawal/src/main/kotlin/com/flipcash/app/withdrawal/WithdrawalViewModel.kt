@@ -18,6 +18,7 @@ import com.flipcash.app.userflags.UserFlagsCoordinator
 import com.flipcash.features.withdrawal.R
 import com.flipcash.libs.coroutines.DispatcherProvider
 import com.flipcash.services.user.UserManager
+import com.flipcash.shared.payments.withdrawal.LegacyWithdrawalGuard
 import com.flipcash.shared.amountentry.AmountEntryDelegate
 import com.flipcash.shared.amountentry.AmountEntryLabel
 import com.flipcash.shared.amountentry.AmountEntryStyle
@@ -25,6 +26,7 @@ import com.getcode.manager.BottomBarAction
 import com.getcode.manager.BottomBarManager
 import com.getcode.opencode.controllers.TransactionOperations
 import com.getcode.opencode.exchange.Exchange
+import com.getcode.opencode.internal.solana.model.SwapId
 import com.getcode.opencode.exchange.VerifiedFiat
 import com.getcode.opencode.exchange.VerifiedFiatCalculator
 import com.getcode.opencode.model.financial.Fiat
@@ -79,6 +81,7 @@ internal class WithdrawalViewModel @Inject constructor(
     activityFeedCoordinator: ActivityFeedCoordinator,
     analytics: FlipcashAnalytics,
     private val tokenCoordinator: TokenCoordinator,
+    private val withdrawalGuard: LegacyWithdrawalGuard,
     dispatchers: DispatcherProvider,
 ) : BaseViewModel<WithdrawalViewModel.State, WithdrawalViewModel.Event>(
     initialState = State(),
@@ -558,12 +561,23 @@ internal class WithdrawalViewModel @Inject constructor(
                     )
                 } ?: LocalFiat.fromUsd(0.00.toFiat(), rate = amount.localFiat.rate)
 
+                // A withdrawal already listed for this destination owner, from here or from the Money flow, blocks
+                // this one whatever its amount. Nothing is created, retried or adopted: once the listing clears
+                // the person confirms again. The list is only what awaits a client action, so this narrows the
+                // window between two withdrawals without closing it.
+                withdrawalGuard.check(owner, rawDestination).onFailure { error ->
+                    return@mapNotNull Result.failure<SwapId>(error)
+                }
+
                 transactionController.withdrawUsdf(
                     amount = amount,
                     owner = owner,
                     destination = resolvedDestination,
                     destinationOwner = rawDestination,
                     fee = fee,
+                    // The session this confirmation started under, by instance: funding stops if it ends,
+                    // even when the same account signs in again.
+                    mayFund = { userManager.accountCluster === owner },
                 )
             }.onResult(
                 onSuccess = {
