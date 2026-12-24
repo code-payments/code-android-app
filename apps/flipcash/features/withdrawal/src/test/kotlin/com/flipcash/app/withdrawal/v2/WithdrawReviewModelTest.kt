@@ -541,4 +541,29 @@ class WithdrawReviewModelTest {
         assertEquals(inputs(flat = 500_000), rig.confirmations.single().inputs)
         stop(rig)
     }
+
+    @Test
+    fun `replanning after a conversion turns a mixed card into a Dollars-only one with nothing left to sell`() = runTest {
+        val rig = Rig(this, inputs(), 6_000_000)
+        val sold = inputs().copy(balances = listOf(dollars(9_000_000)))
+        rig.model.hold()
+        rig.model.replan(sold)
+        assertEquals(ReviewCard.DollarsOnly, rig.state.card)
+        assertEquals(ReviewPhase.Ready, rig.state.phase)
+        assertEquals(QuotePill.None, rig.state.pill)
+        assertEquals(0L, rig.state.conversionFeeMicros)
+        assertTrue(rig.state.canSwipe)
+        assertTrue(rig.model.onConfirm(rig.state.generation))
+        assertEquals(sold, rig.confirmations.single().inputs)
+        stop(rig)
+    }
+
+    @Test
+    fun `replanning onto less than the amount leaves the swipe off`() = runTest {
+        val rig = Rig(this, inputs(), 6_000_000)
+        rig.model.replan(inputs().copy(balances = listOf(dollars(5_000_000))))
+        assertEquals(ReviewPhase.Unavailable, rig.state.phase)
+        assertFalse(rig.state.canSwipe)
+        stop(rig)
+    }
 }

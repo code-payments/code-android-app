@@ -195,6 +195,27 @@ internal class WithdrawReviewModel(
         _state.value = s.copy(phase = ReviewPhase.Unavailable, pill = QuotePill.None, rollFromUsdcCents = null, generation = s.generation + 1)
     }
 
+    /**
+     * Review Again after some of the currencies were converted (4.3d): the user asked for this card, so it is
+     * planned from [inputs] as a new one, of whichever kind they need. A live emission never changes the kind.
+     */
+    fun replan(inputs: WithdrawalFundingInputs) {
+        cancelRefresh()
+        val s = _state.value
+        val plan = inputs.plan(amountMicros)
+        val next = stateFor(s.address, plan, inputs)
+        if (inputs.currency != currency || next == null || !plan.isOk()) {
+            _state.value = s.copy(phase = ReviewPhase.Unavailable, pill = QuotePill.None, rollFromUsdcCents = null)
+            return
+        }
+        shown = inputs
+        held = false
+        locked = false
+        baselineCents = next.receiveUsdcCents
+        target = next
+        _state.value = next.copy(phase = ReviewPhase.Ready, generation = s.generation + 1)
+    }
+
     /** "Accept New Amount" on 3.5c: back to 3.4 with the new estimate and a swipe at rest. */
     fun onAccept() {
         val s = _state.value
