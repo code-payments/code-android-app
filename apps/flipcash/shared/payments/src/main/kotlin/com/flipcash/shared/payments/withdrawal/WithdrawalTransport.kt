@@ -252,6 +252,9 @@ sealed class WithdrawalTransportError(message: String) : Exception(message) {
 
     /** The last check before a request stopped it, for [cause], so it wasn't sent. */
     class NotDispatched(override val cause: Throwable) : WithdrawalTransportError("stopped at dispatch: $cause")
+
+    /** The server listed a pending swap that can't be told from a withdrawal, or from a swap that isn't one: [reason]. */
+    class UnreadablePendingSwap(reason: String) : WithdrawalTransportError("pending swap unreadable: $reason")
 }
 
 /** What one account response says an account holds, in quarks. A mint the server left out isn't held. */
@@ -590,10 +593,21 @@ internal class OpenCodeWithdrawalTransport @Inject constructor(
     override suspend fun swap(owner: AccountCluster, swapId: SwapId): Result<SwapView> =
         bounded("getSwap") { swaps.getSwap(swapId, owner.authority.keyPair) }.map { it.view() }
 
-    override suspend fun pendingSwaps(owner: AccountCluster): Result<List<SwapView>> =
+    /**
+     * What the server lists for [owner], for the check that another withdrawal to the same owner blocks this one.
+     * An entry that can't be told from a withdrawal fails the whole read, and so does one the mapper throws on,
+     * since each would otherwise be listed as someone else's swap, or not at all, and let a send go out.
+     */
+    override suspend fun pendingSwaps(owner: AccountCluster): Result<List<SwapView>> = try {
         bounded("getPendingSwaps") { swaps.getPendingSwaps(owner.authority.keyPair) }
-            .map { list -> list.map { it.view() } }
+            .mapCatching { list -> list.map { it.pendingView() } }
             .recoverCatching { error -> if (error is GetPendingSwapsError.NotFound) emptyList() else throw error }
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (unreadable: Exception) {
+        // The shipped mapper throws on an id that isn't 32 bytes, from inside the call's own result handling.
+        Result.failure(unreadable)
+    }
 
     override suspend fun fund(
         owner: AccountCluster,
@@ -793,6 +807,34 @@ internal fun List<AccountInfo>.trackedVaults(owner: AccountCluster, addresses: M
 
 /** The server may leave a key out, which reaches here as one with no bytes. */
 private fun PublicKey?.isProvided(): Boolean = this != null && bytes.isNotEmpty()
+
+/**
+ * [view] for the pending list. The mapper doesn't check key lengths, so a stablecoin entry whose mints aren't 32
+ * bytes could be a withdrawal that reads as something else, and a USDF to USDC one whose destination owner isn't 32
+ * bytes would match no destination. Either fails the read, so the block fails closed. Reserve entries and the other
+ * direction keep reading as before: they can't be withdrawals.
+ */
+private fun SwapMetadata.pendingView(): SwapView {
+    val stable = verifiedMetadata as? VerifiedSwapMetadata.StableCoin
+    if (stable != null) {
+        if (stable.fromMint.bytes.size != KEY_BYTES) {
+            throw WithdrawalTransportError.UnreadablePendingSwap("from mint is ${stable.fromMint.bytes.size} bytes")
+        }
+        if (stable.toMint.bytes.size != KEY_BYTES) {
+            throw WithdrawalTransportError.UnreadablePendingSwap("to mint is ${stable.toMint.bytes.size} bytes")
+        }
+        if (stable.fromMint == Mint.usdf && stable.toMint == Mint.usdc &&
+            stable.destinationOwner.bytes.size != KEY_BYTES
+        ) {
+            throw WithdrawalTransportError.UnreadablePendingSwap(
+                "destination owner is ${stable.destinationOwner.bytes.size} bytes",
+            )
+        }
+    }
+    return view()
+}
+
+private const val KEY_BYTES = 32
 
 internal fun SwapMetadata.view(): SwapView {
     val stable = verifiedMetadata as? VerifiedSwapMetadata.StableCoin
