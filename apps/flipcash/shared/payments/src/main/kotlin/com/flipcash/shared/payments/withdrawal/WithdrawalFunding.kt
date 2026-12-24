@@ -44,6 +44,16 @@ data class WithdrawalFundingInputs(
 
     private val ceilingUsdMicros: Long by lazy { WithdrawalPricing.ceilingUsdMicros(balances, minorDigits, usdRate) }
 
+    /**
+     * These inputs with only the balances a new withdrawal may draw on, to size an amount and draw a card from.
+     * The payment's own checks read every balance and never this.
+     */
+    fun spendable(availability: WithdrawalAvailability): WithdrawalFundingInputs = when (availability) {
+        WithdrawalAvailability.All -> this
+        WithdrawalAvailability.DollarsOnly ->
+            copy(balances = balances.filter { it.id == dollarsId }, unpriced = emptyList())
+    }
+
     /** [fiatMicros] of the display currency as whole USDC cents at [usdRate], half up. Null past 64 bits. */
     fun usdcCents(fiatMicros: Long): Long? = WithdrawalUsdc.cents(fiatMicros, usdRate)
 
