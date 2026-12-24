@@ -14,6 +14,7 @@ import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
@@ -78,6 +79,7 @@ class WithdrawSubmitModelTest {
             currency = CurrencyCode.USD,
             onHold = { calls += "hold" },
             onFresh = { calls += "fresh:${it.flatFeeMicros}" },
+            onRearm = { calls += "rearm:${it.flatFeeMicros}" },
             clock = clock,
         )
         return Rig(gateway, calls, model)
@@ -122,11 +124,75 @@ class WithdrawSubmitModelTest {
         advanceUntilIdle()
 
         assertOnlyThreePointSix(rig)
-        // Nothing says the terms moved, so the reviewed terms come back armed; no refresh gates them.
-        assertEquals(listOf("authorize", "hold", "fresh:250000"), rig.calls)
+        // Nothing says the terms moved, so the reviewed terms come back armed as a rearm, never as a refresh.
+        assertEquals(listOf("authorize", "hold", "rearm:250000"), rig.calls)
         assertTrue(rig.model.state.value.retryNotice)
         assertFalse(rig.model.state.value.showsSubmitting)
         assertEquals(null, rig.model.state.value.tray)
+    }
+
+    /** A real review wired to the submit model the way the flow wires it, with [rearmed] choosing how reviewed terms return. */
+    private class Wired(
+        val review: WithdrawReviewModel,
+        val calls: MutableList<String>,
+        val model: WithdrawSubmitModel,
+        val seen: MutableList<ReviewState>,
+    )
+
+    private fun wire(test: kotlinx.coroutines.test.TestScope, viaRefresh: Boolean): Wired {
+        val job = kotlinx.coroutines.Job()
+        test.backgroundScope.coroutineContext[kotlinx.coroutines.Job]!!.invokeOnCompletion { job.cancel() }
+        val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.test.StandardTestDispatcher(test.testScheduler) + job)
+        val feed = kotlinx.coroutines.flow.MutableSharedFlow<WithdrawalFundingInputs?>(extraBufferCapacity = 4)
+        val start = inputs(250_000, poolBps = 100)
+        val review = WithdrawReviewModel(scope, "ADDRESS", 8_000_000, start, feed)
+        val calls = mutableListOf<String>()
+        val gateway = splitGateway()
+        coEvery { gateway.authorize(any(), any()) } answers { calls += "authorize"; Result.failure(WithdrawalError.FeeUnavailable()) }
+        val model = WithdrawSubmitModel(
+            scope = scope,
+            gateway = gateway,
+            currency = CurrencyCode.USD,
+            onHold = review::hold,
+            onFresh = { feed.tryEmit(it) },
+            onRearm = if (viaRefresh) ({ feed.tryEmit(it); Unit }) else review::rearm,
+            clock = { test.testScheduler.currentTime },
+        )
+        val seen = mutableListOf<ReviewState>()
+        scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { review.state.collect { seen += it } }
+        return Wired(review, calls, model, seen)
+    }
+
+    @Test
+    fun `R2-2 an unreadable fee re-arms the same terms with no Updating or Updated pill, and the next swipe asks again`() = runTest {
+        val w = wire(this, viaRefresh = false)
+        val reviewedInputs = inputs(250_000, poolBps = 100)
+        assertTrue(w.review.onConfirm(w.review.state.value.generation))
+        w.model.onConfirm(ReviewConfirmation(w.review.state.value, reviewedInputs))
+        advanceUntilIdle()
+        advanceTimeBy(WithdrawReviewModel.DEFAULT_REFRESH_MILLIS + WithdrawReviewModel.UPDATED_PILL_MILLIS + 1)
+        runCurrent()
+
+        assertTrue(w.seen.none { it.pill != QuotePill.None }, "no pill: ${w.seen.map { it.pill }}")
+        assertTrue(w.seen.none { it.phase == ReviewPhase.Refreshing })
+        assertTrue(w.model.state.value.retryNotice, "3.6")
+        assertEquals(ReviewPhase.Ready, w.review.state.value.phase)
+        // A new gesture reads the fee again before anything is signed.
+        assertTrue(w.review.onConfirm(w.review.state.value.generation))
+        w.model.onConfirm(ReviewConfirmation(w.review.state.value, reviewedInputs))
+        advanceUntilIdle()
+        assertEquals(2, w.calls.count { it == "authorize" })
+    }
+
+    @Test
+    fun `R2-2 control - the reviewed terms returned as a refresh do show Updating`() = runTest {
+        val w = wire(this, viaRefresh = true)
+        w.review.onConfirm(w.review.state.value.generation)
+        w.model.onConfirm(ReviewConfirmation(w.review.state.value, inputs(250_000, poolBps = 100)))
+        advanceUntilIdle()
+        advanceTimeBy(WithdrawReviewModel.DEFAULT_REFRESH_MILLIS + WithdrawReviewModel.UPDATED_PILL_MILLIS + 1)
+        runCurrent()
+        assertTrue(w.seen.any { it.pill == QuotePill.Updating }, "the old path shows the pill")
     }
 
     @Test
@@ -232,6 +298,51 @@ class WithdrawSubmitModelTest {
         advanceUntilIdle()
         coVerify(exactly = 0) { rig.gateway.submit(any(), any()) }
         return rig.model.state.value
+    }
+
+    private fun tenDollars(flatFeeMicros: Long, dollarsMicros: Long = 10_000_000) =
+        inputs(flatFeeMicros).copy(balances = listOf(dollars(dollarsMicros)))
+
+    @Test
+    fun `R2-1 a fee that rose while Dollars fell from 10 to 5 ends on the balance tray, not a stranded 3_6`() = runTest {
+        // Review $10 with $10 Dollars and a $0.25 fee. Before the swipe: fee $0.50, Dollars $5.00.
+        val s = refusal(
+            WithdrawalError.ReviewOutdated("fee"),
+            now = tenDollars(flatFeeMicros = 500_000, dollarsMicros = 5_000_000),
+            on = tenDollars(flatFeeMicros = 250_000),
+            amountMicros = 10_000_000,
+        )
+        assertEquals(SubmitTray.BalanceChanged, s.tray)
+        assertFalse(s.retryNotice, "4.3b, not the 3.6 retry line")
+    }
+
+    @Test
+    fun `R2-1 a fee that rose alone with the amount at the full balance stays on 3_6`() = runTest {
+        // The discriminating row: the flat fee is taken out of the amount, so it never lowers the ceiling.
+        val rig = rig(
+            this,
+            { testScheduler.currentTime },
+            Result.failure(WithdrawalError.ReviewOutdated("fee")),
+            refreshed = tenDollars(flatFeeMicros = 500_000),
+        )
+        rig.model.onConfirm(confirm(tenDollars(flatFeeMicros = 250_000), 10_000_000))
+        advanceUntilIdle()
+        assertOnlyThreePointSix(rig)
+    }
+
+    @Test
+    fun `R2-1 a fee refusal with Dollars down from 10 to 9 is a changed balance, though the amount is still funded`() = runTest {
+        val rig = rig(
+            this,
+            { testScheduler.currentTime },
+            Result.failure(WithdrawalError.ReviewOutdated("fee")),
+            refreshed = tenDollars(flatFeeMicros = 500_000, dollarsMicros = 9_000_000),
+        )
+        rig.model.onConfirm(confirm(tenDollars(flatFeeMicros = 250_000), 3_000_000))
+        advanceUntilIdle()
+        // Less is held of what the plan spends, so this is a changed balance and not 3.6.
+        assertEquals(SubmitTray.BalanceChanged, rig.model.state.value.tray)
+        coVerify(exactly = 0) { rig.gateway.submit(any(), any()) }
     }
 
     @Test

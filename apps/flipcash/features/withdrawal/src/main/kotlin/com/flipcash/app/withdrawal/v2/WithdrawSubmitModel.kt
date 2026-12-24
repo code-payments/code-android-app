@@ -139,6 +139,11 @@ internal class WithdrawSubmitModel(
     private val onFresh: (WithdrawalFundingInputs) -> Unit,
     /** Fresh verified inputs after Review Again: the card is planned again from them (4.3d). */
     private val onReplan: (WithdrawalFundingInputs) -> Unit = onFresh,
+    /**
+     * The reviewed terms come back armed after a fee that couldn't be read. Nothing moved, so this is not a
+     * refresh: no "Updating quote…", no "Updated" ([WithdrawReviewModel.rearm]).
+     */
+    private val onRearm: (WithdrawalFundingInputs) -> Unit = onFresh,
     private val clock: () -> Long = System::currentTimeMillis,
     private val successHoldMillis: Long = SUCCESS_HOLD_MILLIS,
     private val shakeMillis: Long = SHAKE_MILLIS,
@@ -242,9 +247,13 @@ internal class WithdrawSubmitModel(
         val now = if (readable) gateway.refresh(currency).getOrNull() else null
         when {
             now != null && now.feeTakesAll(amountMicros) -> showFeeExceeds(now, amountMicros)
+            // A balance that fell outranks a fee that moved: the authorizer names the fee first, but a refresh
+            // that cannot fund the amount would leave 3.6 with a swipe that never comes back.
+            now != null && (now.plan(amountMicros).status == ExecutableStatus.OverCeiling ||
+                now.fundsFellFrom(reviewed, amountMicros)) -> showTray(SubmitTray.BalanceChanged)
             feeOnly || now?.onlyPoolFeesChangedFrom(reviewed) == true -> shakeAndRefresh()
-            error is WithdrawalError.Unplannable && error.status == ExecutableStatus.OverCeiling ||
-                now?.fundsFellFrom(reviewed, amountMicros) == true -> showTray(SubmitTray.BalanceChanged)
+            error is WithdrawalError.Unplannable && error.status == ExecutableStatus.OverCeiling ->
+                showTray(SubmitTray.BalanceChanged)
             else -> showTray(SubmitTray.RateUnavailable)
         }
     }
@@ -332,7 +341,7 @@ internal class WithdrawSubmitModel(
     private suspend fun shakeAndRearm(reviewed: WithdrawalFundingInputs) {
         shake()
         awaitingFresh = false
-        onFresh(reviewed)
+        onRearm(reviewed)
     }
 
     private suspend fun shake() {

@@ -196,6 +196,24 @@ internal class WithdrawReviewModel(
     }
 
     /**
+     * The swipe was refused and nothing is known to have moved (the fee could not be read): the [inputs] the
+     * card was drawn from arm again on a new generation, as a new gesture from rest. It is not a refresh, so
+     * there is no "Updating quote…" and no "Updated". A lock (3.5c) or a card these inputs no longer fit
+     * stays off, as [hold] left it: only [onAccept] or fresh valid inputs from [funding] lift those.
+     */
+    fun rearm(inputs: WithdrawalFundingInputs) {
+        cancelRefresh()
+        val s = _state.value
+        val plan = inputs.plan(amountMicros)
+        val next = stateFor(s.address, plan, inputs)
+        if (locked || inputs.currency != currency || next == null || !plan.isOk() || plan.card() != s.card) return
+        shown = inputs
+        held = false
+        target = next
+        _state.value = next.copy(phase = ReviewPhase.Ready, pill = QuotePill.None, generation = s.generation + 1)
+    }
+
+    /**
      * Review Again after some of the currencies were converted (4.3d): the user asked for this card, so it is
      * planned from [inputs] as a new one, of whichever kind they need. A live emission never changes the kind.
      */

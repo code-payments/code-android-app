@@ -566,4 +566,52 @@ class WithdrawReviewModelTest {
         assertFalse(rig.state.canSwipe)
         stop(rig)
     }
+
+    @Test
+    fun `R2-2 a rearm after a hold re-arms a mixed card with no Updating or Updated pill`() = runTest {
+        val rig = tenDollarRig(this)
+        val reviewed = ten(250_000)
+        val seen = mutableListOf<ReviewState>()
+        rig.scope.launch { rig.model.state.collect { seen += it } }
+        val before = rig.state
+        rig.model.hold()
+        assertFalse(rig.state.canSwipe)
+        val held = rig.state.generation
+
+        rig.model.rearm(reviewed)
+        advanceTimeBy(WithdrawReviewModel.DEFAULT_REFRESH_MILLIS + WithdrawReviewModel.UPDATED_PILL_MILLIS + 1)
+
+        assertEquals(ReviewPhase.Ready, rig.state.phase)
+        assertTrue(rig.state.canSwipe)
+        assertTrue(rig.state.generation > held, "a new gesture from rest")
+        assertEquals(before.receiveMicros, rig.state.receiveMicros)
+        assertTrue(seen.none { it.pill != QuotePill.None }, "no pill was ever emitted: ${seen.map { it.pill }}")
+        assertTrue(seen.none { it.phase == ReviewPhase.Refreshing })
+        assertTrue(rig.model.onConfirm(rig.state.generation))
+        stop(rig)
+    }
+
+    @Test
+    fun `R2-2 a rearm never lifts a 3_5c lock`() = runTest {
+        val rig = tenDollarRig(this)
+        rig.emit(ten(445_000))
+        advanceTimeBy(WithdrawReviewModel.DEFAULT_REFRESH_MILLIS + 1)
+        assertEquals(ReviewPhase.Dropped, rig.state.phase)
+        rig.model.hold()
+        rig.model.rearm(ten(445_000))
+        assertFalse(rig.state.canSwipe)
+        assertFalse(rig.model.onConfirm(rig.state.generation))
+        stop(rig)
+    }
+
+    @Test
+    fun `R2-2 a rearm with inputs that no longer fit the card leaves the swipe off`() = runTest {
+        val rig = tenDollarRig(this)
+        rig.model.hold()
+        // Dollars alone cannot fund a mixed amount: the card would change kind.
+        rig.model.rearm(ten(250_000).copy(balances = listOf(dollars(1_000_000))))
+        assertFalse(rig.state.canSwipe)
+        assertEquals(ReviewPhase.Unavailable, rig.state.phase)
+        stop(rig)
+    }
 }
