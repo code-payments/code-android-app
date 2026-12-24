@@ -2,10 +2,6 @@
 
     <uses-permission android:name="com.getcode.dev.READ_ACCOUNT" />
     <application>
-        <!-- Strict entry only: finishes at once unless a scripted withdrawal run is serving. -->
-        <activity
-            android:name="com.flipcash.app.debug.WithdrawFlowDebugActivity"
-            android:exported="true" />
         <receiver
             android:name="com.flipcash.app.debug.ReactionAlertDebugReceiver"
             android:exported="true">

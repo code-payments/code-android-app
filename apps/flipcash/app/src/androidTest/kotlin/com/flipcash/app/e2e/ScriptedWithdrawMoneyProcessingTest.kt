@@ -1,8 +1,5 @@
 package com.flipcash.app.e2e
 
-import androidx.compose.ui.test.hasClickAction
-import androidx.compose.ui.test.isEnabled
-import androidx.compose.ui.test.isNotEnabled
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -23,8 +20,8 @@ class ScriptedWithdrawMoneyProcessingTest : ScriptedWithdrawTest("withdraw-pendi
         assertEquals("the send must go out once", 1, ScriptedMode.loggedCalls(SEND))
 
         click("withdraw-processing-done", "Done")
-        awaitFlowClosed()
-        click("nav_wallet", "Money tab")
+        // Done lands on Money by itself. Nothing is tapped between the exit and the Processing row.
+        awaitMoneyAfterExit()
         await("the Processing row") { hasTag(ROW) }
         await("Withdraw held") { withdrawButton(enabled = false) }
         saveScreenshot("withdraw-money-processing.png")
@@ -44,12 +41,7 @@ class ScriptedWithdrawMoneyProcessingTest : ScriptedWithdrawTest("withdraw-pendi
         assertOffline()
     }
 
-    private fun withdrawButton(enabled: Boolean): Boolean =
-        compose.onAllNodes(LABEL and hasClickAction() and (if (enabled) isEnabled() else isNotEnabled()))
-            .fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
-
     private companion object {
-        val LABEL = androidx.compose.ui.test.hasText("Withdraw")
         const val ROW = "money_processing_withdrawal"
         const val SEND = "ocp.transaction.v1.Transaction/SubmitIntentSendFunding"
     }

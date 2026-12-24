@@ -1,7 +1,6 @@
 package com.flipcash.app.e2e
 
 import android.content.Context
-import android.content.Intent
 import android.net.ConnectivityManager
 import android.os.ParcelFileDescriptor
 import android.util.Log
@@ -9,10 +8,12 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.isEnabled
+import androidx.compose.ui.test.isNotEnabled
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
@@ -22,32 +23,24 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeRight
 import androidx.test.platform.app.InstrumentationRegistry
 import com.flipcash.app.FlipcashApp
-import com.flipcash.app.debug.WithdrawFlowDebugActivity
 import com.getcode.opencode.model.financial.Currency
 import kotlinx.coroutines.runBlocking
-import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 
 /**
- * Drives the production Withdraw v2 flow against the strict in-process server, through the debug
- * entry that only opens for an armed withdrawal run. One subclass per scenario, because the
- * scenario is an instrumentation argument and a wrong one must skip as a whole class.
+ * Drives the production Withdraw v2 flow against the strict in-process server, entered the way a person
+ * enters it: the Money tab and its Withdraw button. One subclass per scenario, because the scenario is an
+ * instrumentation argument and a wrong one must skip as a whole class.
  *
  * Every step is a matched tag or text, never a coordinate. The swipe replays a finger sequence.
  */
 @OptIn(ExperimentalTestApi::class)
 abstract class ScriptedWithdrawTest(scenario: String) : ScriptedUiTest(scenario) {
-    private var flow: android.app.Activity? = null
     private var moneyCallsBeforeSwipe: Int? = null
 
     private val instrumentation get() = InstrumentationRegistry.getInstrumentation()
-
-    @After
-    fun closeFlow() {
-        flow?.let { instrumentation.runOnMainSync(it::finish) }
-    }
 
     /** Held so a screen can be captured from outside; nothing is clicked meanwhile. */
     protected fun hold(what: String) {
@@ -82,7 +75,10 @@ abstract class ScriptedWithdrawTest(scenario: String) : ScriptedUiTest(scenario)
         assertNull("the device has a network; run this on an offline device", manager.activeNetwork)
     }
 
-    /** Signs in, opens the flow and enters [digits] and the scenario's address, ending on Review. */
+    /**
+     * Signs in, opens Withdraw from Money's own button and enters [digits] and the scenario's address,
+     * ending on Review. Money's Withdraw is the only way in: no debug entry, no deep link.
+     */
     protected fun openReview(digits: String, currency: Pair<String, String>? = null) {
         goOffline()
         assertOffline()
@@ -91,10 +87,10 @@ abstract class ScriptedWithdrawTest(scenario: String) : ScriptedUiTest(scenario)
         await("Money tab") { hasTag("nav_wallet") }
         currency?.let { (code, name) -> choosePreferredCurrency(code, name) }
 
-        flow = instrumentation.startActivitySync(
-            Intent().setClass(instrumentation.targetContext, WithdrawFlowDebugActivity::class.java)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-        )
+        click("nav_wallet", "Money tab")
+        await("Money") { hasTag(MONEY_BALANCE) }
+        await("Money's Withdraw") { withdrawButton(enabled = true) }
+        compose.onAllNodes(WITHDRAW and hasClickAction() and isEnabled())[0].performClick()
         await("amount entry") { hasTag("keypad_0") }
         for (digit in digits) click("keypad_$digit", "keypad $digit")
         saveScreenshot("withdraw-amount.png")
@@ -156,12 +152,24 @@ abstract class ScriptedWithdrawTest(scenario: String) : ScriptedUiTest(scenario)
         saveScreenshot("withdraw-receipt.png")
         hold("receipt")
         compose.onNode(hasTestTag("withdraw-receipt-done"), useUnmergedTree = true).performClick()
-        awaitFlowClosed()
+        awaitMoneyAfterExit()
         assertOffline()
     }
 
-    protected fun awaitFlowClosed() =
-        await("the flow to close") { flow?.isFinishing == true || flow?.isDestroyed == true }
+    /** Whether Money's Withdraw button is on screen and [enabled]. Exact text: the tile reads "Withdraw Dollars". */
+    protected fun withdrawButton(enabled: Boolean): Boolean =
+        compose.onAllNodes(WITHDRAW and hasClickAction() and (if (enabled) isEnabled() else isNotEnabled()))
+            .fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
+
+    /**
+     * Leaving Withdraw lands on Money by itself. Nothing is tapped here: this waits for Money's balance, so a
+     * test that taps the tab afterwards would be proving the tab, not the exit. The flow's own nodes are gone.
+     */
+    protected fun awaitMoneyAfterExit() {
+        await("Money, with the flow gone, after leaving Withdraw") {
+            hasTag(MONEY_BALANCE) && FLOW_TAGS.none { hasTag(it) } && !hasText("Still Processing")
+        }
+    }
 
     /**
      * 3.6, after a swipe that did not go through: the retry line sits above the irreversible
@@ -191,6 +199,12 @@ abstract class ScriptedWithdrawTest(scenario: String) : ScriptedUiTest(scenario)
         const val ADDRESS = "9Rue1JwJedqLRxVNnBa9xQMopvGMjBNJPwbfdnV3b36d"
         const val WARNING = "Withdrawals are irreversible once sent"
         const val SWIPE = "Swipe to Withdraw"
+        const val MONEY_BALANCE = "money_balance"
+        val WITHDRAW = androidx.compose.ui.test.hasText("Withdraw")
+        val FLOW_TAGS = listOf(
+            "keypad_0", ADDRESS_FIELD, "withdraw-submitting", "withdraw-receipt-title", "withdraw-receipt-done",
+            "withdraw-processing-done",
+        )
         const val RETRY = "Swipe didn't go through. Swipe again to retry."
     }
 }
