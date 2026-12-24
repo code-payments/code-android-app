@@ -34,7 +34,8 @@ class WithdrawalAuthorizer @Inject constructor(
      * The withdrawal of [amountMicros] that [reviewed] describes, for [owner] to sign. Fails with
      * [WithdrawalError.ReviewOutdated] when the rate or fee on the card isn't the current one, or its legs
      * no longer cover the amount without costing more than it shows, and with another
-     * [WithdrawalError] or a pricing error when the balances can't fund it. Reads only.
+     * [WithdrawalError] or a pricing error when the balances can't fund it. Reads only, and nothing more once
+     * the session [owner] came from is over, which fails with [WithdrawalError.AccountChanged].
      */
     suspend fun authorize(
         owner: AccountCluster,
@@ -43,14 +44,22 @@ class WithdrawalAuthorizer @Inject constructor(
         destination: PublicKey,
         destinationOwner: PublicKey,
     ): Result<WithdrawalAuthorization> {
-        val account = owner.withdrawalAccount
-        if (transport.activeAccount() != account) return Result.failure(WithdrawalError.AccountChanged())
-        val rate = transport.rate(reviewed.currency) ?: return Result.failure(WithdrawalError.NoRate())
+        fun ended() = !transport.isSignedIn(owner)
+        if (ended()) return accountChanged()
+        val rate = transport.rate(reviewed.currency)
+        if (ended()) return accountChanged()
+        if (rate == null) return Result.failure(WithdrawalError.NoRate())
         if (rate.fx != reviewed.rate.fx) return outdated("rate")
-        val fee = transport.feeUsdMicros() ?: return Result.failure(WithdrawalError.FeeUnavailable())
+        val fee = transport.feeUsdMicros()
+        if (ended()) return accountChanged()
+        if (fee == null) return Result.failure(WithdrawalError.FeeUnavailable())
         if (fee != reviewed.flatFeeUsdMicros) return outdated("fee")
-        val holdings = transport.holdings(owner).getOrElse { return Result.failure(it) }
-        val current = transport.valued(holdings, rate, fee) ?: return Result.failure(WithdrawalError.NoRate())
+        val listed = transport.holdings(owner)
+        if (ended()) return accountChanged()
+        val holdings = listed.getOrElse { return Result.failure(it) }
+        val valued = transport.valued(holdings, rate, fee)
+        if (ended()) return accountChanged()
+        val current = valued ?: return Result.failure(WithdrawalError.NoRate())
         val now = current.plan(amountMicros)
         val plan = reviewed.plan(amountMicros)
         val gross = current.signedGrossUsdMicros(amountMicros)
@@ -79,19 +88,18 @@ class WithdrawalAuthorizer @Inject constructor(
         if (holdings.dollarsUsdMicros < dollars || sells.any { holdings.heldQuarks(it.from) < it.quarks }) {
             return outdated("funding")
         }
-        val prices = transport.priceSells(sells.associate { it.from to it.quarks }, rate)
-            .mapValues { (_, price) -> price.getOrElse { return Result.failure(it) } }
+        val priced = transport.priceSells(sells.associate { it.from to it.quarks }, rate)
+        if (ended()) return accountChanged()
+        val prices = priced.mapValues { (_, price) -> price.getOrElse { return Result.failure(it) } }
         when (val mismatch = ApprovedSell.next(sells, rate = rate, feeUsdMicros = fee)?.mismatch(prices)) {
             null -> Unit
             is WithdrawalError.SellBelowMinimum -> return Result.failure(mismatch)
             else -> return outdated("funding")
         }
-        // Last, after every read: someone else may have signed in meanwhile.
-        if (transport.activeAccount() != account) return Result.failure(WithdrawalError.AccountChanged())
         return Result.success(
             WithdrawalAuthorization(
                 id = UUID.randomUUID().toString(),
-                account = account,
+                account = owner.withdrawalAccount,
                 currency = current.currency,
                 amountMicros = amountMicros,
                 fx = rate.fx,
@@ -104,6 +112,8 @@ class WithdrawalAuthorizer @Inject constructor(
             ),
         )
     }
+
+    private fun accountChanged(): Result<Nothing> = Result.failure(WithdrawalError.AccountChanged())
 
     private fun outdated(what: String): Result<Nothing> = Result.failure(WithdrawalError.ReviewOutdated(what))
 }

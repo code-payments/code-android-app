@@ -37,6 +37,7 @@ import com.getcode.solana.keys.Mint
 import com.getcode.solana.keys.PublicKey
 import com.getcode.solana.keys.base58
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -46,6 +47,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import java.math.BigDecimal
 import java.math.MathContext
 import javax.inject.Inject
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
@@ -293,7 +295,8 @@ interface WithdrawalTransport {
 
     /**
      * Reloads [owner]'s balances from the server and returns that answer, never a cached balance. Fails
-     * when the reload does, when it runs out of time, or when the answer isn't one to spend from.
+     * when the reload does, when it runs out of time, or when the answer isn't one to spend from. Asks for
+     * nothing once the session [owner] came from is over.
      */
     suspend fun holdings(owner: AccountCluster): Result<WithdrawalHoldings>
 
@@ -450,6 +453,7 @@ internal class OpenCodeWithdrawalTransport @Inject constructor(
     }
 
     override suspend fun holdings(owner: AccountCluster): Result<WithdrawalHoldings> {
+        if (!isSignedIn(owner)) return Result.failure(WithdrawalTransportError.AccountChanged())
         // The wallet reloads too, so the screens show what was checked. Its balances aren't read: it keeps
         // the old one for an account the server left out.
         if (withTimeoutOrNull(PAY_PATH_DEADLINE) { tokenCoordinator.refresh() } != true) {
@@ -604,8 +608,24 @@ internal class OpenCodeWithdrawalTransport @Inject constructor(
 
     override suspend fun awaitFinalized(owner: AccountCluster, swapId: SwapId): Result<SwapView> =
         bounded("polling a swap", POLL_BUDGET + PAY_PATH_DEADLINE) {
-            transactions.pollSwapForState(swapId, owner, SwapState.FINALIZED)
+            whileSignedIn(owner) { transactions.pollSwapForState(swapId, owner, SwapState.FINALIZED) }
         }.map { it.view() }
+
+    /**
+     * The answer to [call], which is dropped once the session [owner] came from is over. This looks at who is signed
+     * in rather than listening: [UserManager.state] skips a state equal to its last one, as the same account signing
+     * back in makes.
+     */
+    private suspend fun <T> whileSignedIn(owner: AccountCluster, call: suspend () -> Result<T>): Result<T> =
+        coroutineScope {
+            val answer = async(start = CoroutineStart.LAZY) { call() }
+            while (isSignedIn(owner)) {
+                withTimeoutOrNull(SESSION_CHECK) { answer.join() } ?: continue
+                return@coroutineScope answer.await()
+            }
+            answer.cancel()
+            Result.failure(WithdrawalTransportError.AccountChanged())
+        }
 
     /** What is about to be signed: a [sale] and its [amount], or the Dollars send with its [fee]. */
     private class Signing(
@@ -713,6 +733,9 @@ internal class OpenCodeWithdrawalTransport @Inject constructor(
 
         /** [TransactionOperations.pollSwapForState]'s default attempts times its interval. */
         val POLL_BUDGET = 90.seconds
+
+        /** How long a poll can outlive its session. Shorter than the poll's own interval. */
+        val SESSION_CHECK = 100.milliseconds
     }
 }
 

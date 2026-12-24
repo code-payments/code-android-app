@@ -30,6 +30,7 @@ import com.getcode.opencode.model.financial.usdc
 import com.getcode.opencode.model.financial.usdf
 import com.getcode.opencode.model.transactions.SwapFundingSource
 import com.getcode.opencode.model.transactions.SwapState
+import com.getcode.opencode.repositories.SwapRepository
 import com.getcode.opencode.repositories.TransactionRepository
 import com.getcode.solana.keys.Mint
 import com.getcode.solana.keys.PublicKey
@@ -83,9 +84,10 @@ class WithdrawSessionFundingTest {
 
     /**
      * One process. Its network runs ahead of everything else in it, as another thread can: a request is out
-     * as soon as it is asked for, and only what reaches the server is held.
+     * as soon as it is asked for, and only what reaches the server is held. With [polls], it waits for a swap to
+     * settle as the app does, looking at it on the server every second.
      */
-    private inner class Process(test: TestScope) {
+    private inner class Process(test: TestScope, polls: Boolean = false) {
         private val network = CoroutineScope(UnconfinedTestDispatcher(test.testScheduler) + SupervisorJob())
         val requests = Requests(transactionController(server.api, network) { accountRefreshes++ })
         val transport = SignedWithdrawalTransport(
@@ -94,6 +96,7 @@ class WithdrawSessionFundingTest {
             network = requests,
             session = { session.value.cluster },
             resolving = network,
+            polls = polls,
         )
         private val authorizer = WithdrawalAuthorizer(transport)
         val submission = WithdrawSubmission(
@@ -103,10 +106,20 @@ class WithdrawSessionFundingTest {
             CoroutineScope(StandardTestDispatcher(test.testScheduler) + SupervisorJob()),
         )
 
-        suspend fun swipe(): Result<WithdrawalOutcome> =
-            submission.withdraw(owner, Fiat(AMOUNT, CurrencyCode.USD), SWIPE) {
-                val inputs = authorizer.review(owner, CurrencyCode.USD).getOrThrow()
-                authorizer.authorize(owner, inputs, AMOUNT, PublicKey(List(32) { 22 }), PublicKey(List(32) { 21 }))
+        suspend fun review(): WithdrawalFundingInputs = authorizer.review(owner, CurrencyCode.USD).getOrThrow()
+
+        /** A swipe on [reviewed], or on a review made as it is authorized. */
+        suspend fun swipe(
+            reviewed: WithdrawalFundingInputs? = null,
+            by: AccountCluster = owner,
+            at: Long = SWIPE,
+            afterAuthorize: () -> Unit = {},
+            onAuthorized: (String) -> Unit = {},
+        ): Result<WithdrawalOutcome> =
+            submission.withdraw(by, Fiat(AMOUNT, CurrencyCode.USD), at, onAuthorized) {
+                val inputs = reviewed ?: review()
+                authorizer.authorize(by, inputs, AMOUNT, PublicKey(List(32) { 22 }), PublicKey(List(32) { 21 }))
+                    .also { afterAuthorize() }
             }
     }
 
@@ -155,6 +168,7 @@ class WithdrawSessionFundingTest {
         val created: List<SwapServer.Created>,
         val opened: List<List<Byte>>,
         val paid: List<List<Byte>>,
+        val looks: List<SwapId>,
         val walletReloads: Int,
         val accountRefreshes: Int,
         val reads: List<String>,
@@ -164,6 +178,7 @@ class WithdrawSessionFundingTest {
         created = server.created.toList(),
         opened = server.opened.toList(),
         paid = server.paid.toList(),
+        looks = server.looks.toList(),
         walletReloads = process.transport.reads.count { it == SignedWithdrawalTransport.WALLET_RELOAD },
         accountRefreshes = accountRefreshes,
         reads = process.transport.reads.toList(),
@@ -499,7 +514,288 @@ class WithdrawSessionFundingTest {
     @Test fun `Dollars - leaving the screen still pays once`() = paysOnce(Swipe.Dollars, leave = true)
     @Test fun `sale - leaving the screen still pays once`() = paysOnce(Swipe.Sale, leave = true)
 
+    // region An old run whose account signed back in, with nothing in between for it to see
+
+    /** Signs [owner]'s account in again at once, and returns the new session's cluster. */
+    private fun signBackIn(): AccountCluster {
+        end(End.SignBackIn)
+        return assertNotNull(session.value.cluster)
+    }
+
+    /** Swipes, and returns once the swap it paid for has been looked at [LOOKS] times and hasn't settled. */
+    private fun TestScope.swipeUntilPolling(swipe: Swipe): Pair<Process, Deferred<Result<WithdrawalOutcome>>> {
+        swipe.hold(fake)
+        val process = Process(this, polls = true)
+        val screen = screen(process)
+        runCurrent()
+        assertEquals(server.created.single().fundingIntentId, server.paid.single())
+        advanceTimeBy((LOOKS - 1) * 1_000L + 500)
+        assertEquals(List(LOOKS) { server.created.single().id }, server.looks)
+        return process to screen
+    }
+
+    private fun endsWhilePolling(swipe: Swipe, how: End) = runTest {
+        val (process, screen) = swipeUntilPolling(swipe)
+        val paid = server.created.single()
+
+        val before = end(how, process)
+        advanceTimeBy(60_000)
+        runCurrent()
+        assertEquals(LOOKS, server.looks.size, "looks at the swap, all of them made before the session ended")
+        assertTrue(screen.isCompleted, "the swipe is over")
+        assertStopped(process, screen, before)
+        assertKept(paid)
+    }
+
+    @Test fun `Dollars - signing back in ends the poll`() = endsWhilePolling(Swipe.Dollars, End.SignBackIn)
+    @Test fun `Dollars - logout ends the poll`() = endsWhilePolling(Swipe.Dollars, End.Logout)
+    @Test fun `Dollars - switch ends the poll`() = endsWhilePolling(Swipe.Dollars, End.Switch)
+    @Test fun `sale - signing back in ends the poll`() = endsWhilePolling(Swipe.Sale, End.SignBackIn)
+    @Test fun `sale - logout ends the poll`() = endsWhilePolling(Swipe.Sale, End.Logout)
+    @Test fun `sale - switch ends the poll`() = endsWhilePolling(Swipe.Sale, End.Switch)
+
+    /** The old run let go of its lock, so the new session gets an answer. The answer is still no. */
+    private fun swipeAfterTeardown(swipe: Swipe) = runTest {
+        val (process, screen) = swipeUntilPolling(swipe)
+        val paid = server.created.single()
+        val again = signBackIn()
+        advanceTimeBy(1_000)
+        assertTrue(screen.isCompleted, "the swipe is over")
+
+        assertEquals(true, process.submission.blocks(again))
+        val authorized = mutableListOf<String>()
+        val second = process.swipe(by = again, at = SWIPE + 1) { authorized += it }
+        assertIs<WithdrawalError.EarlierUnresolved>(second.exceptionOrNull())
+        assertEquals(emptyList(), authorized)
+        assertEquals(listOf(paid), server.created)
+        assertEquals(listOf(paid.fundingIntentId), server.opened)
+        assertEquals(listOf(paid.fundingIntentId), server.paid)
+        assertKept(paid)
+        assertEquals(emptyList(), events)
+
+        if (swipe == Swipe.Dollars) {
+            fake.finalize(paid.id)
+            assertIs<WithdrawalOutcome.Sent>(process.submission.reconcile(again))
+            assertEquals(1, events.size)
+        }
+        assertReopeningSendsNothing(process, paid)
+    }
+
+    @Test fun `Dollars - a swipe after signing back in waits for the unresolved one`() =
+        swipeAfterTeardown(Swipe.Dollars)
+    @Test fun `sale - a swipe after signing back in waits for the unresolved one`() = swipeAfterTeardown(Swipe.Sale)
+
+    private fun pollsUntilSettled(swipe: Swipe, leave: Boolean) = runTest {
+        val (_, screen) = swipeUntilPolling(swipe)
+        if (leave) screen.cancel()
+        // The same session with something else about it changed.
+        session.value = session.value.copy(pushToken = "token")
+        server.settlesAt = LOOKS + 2
+        advanceTimeBy(60_000)
+        runCurrent()
+
+        val swaps = if (swipe == Swipe.Sale) 2 else 1
+        assertEquals(swaps, server.created.size)
+        assertEquals(server.created.map { it.fundingIntentId }, server.paid)
+        server.created.forEach { swap -> assertEquals(LOOKS + 2, server.looks.count { it == swap.id }) }
+        if (!leave) assertIs<WithdrawalOutcome.Sent>(screen.await().getOrThrow())
+        assertEquals(1, events.size)
+    }
+
+    @Test fun `Dollars - the active session polls until its swap settles`() =
+        pollsUntilSettled(Swipe.Dollars, leave = false)
+    @Test fun `sale - the active session polls until its swaps settle`() =
+        pollsUntilSettled(Swipe.Sale, leave = false)
+    @Test fun `Dollars - leaving the screen keeps polling`() = pollsUntilSettled(Swipe.Dollars, leave = true)
+    @Test fun `sale - leaving the screen keeps polling`() = pollsUntilSettled(Swipe.Sale, leave = true)
+
+    /** What authorizing a swipe on a finished review reads, in order. */
+    private fun readsToAuthorize(swipe: Swipe): List<String> {
+        val reads = mutableListOf<String>()
+        runTest {
+            swipe.hold(fake)
+            val process = Process(this)
+            val reviewed = process.review()
+            process.transport.onRead = { reads += it }
+            process.swipe(reviewed) { process.transport.onRead = {} }
+        }
+        return reads
+    }
+
+    /** The account signs back in while the read at [index] of the authorization is unanswered. */
+    private fun signsBackInDuring(read: String, index: Int, swipe: Swipe) = runTest {
+        swipe.hold(fake)
+        val process = Process(this)
+        val reviewed = process.review()
+        val answer = CompletableDeferred<Unit>()
+        var reads = 0
+        process.transport.onRead = { if (reads++ == index) answer.await() }
+        val authorized = mutableListOf<String>()
+        val screen = async(SupervisorJob()) { process.swipe(reviewed) { authorized += it } }
+        runCurrent()
+        assertEquals(read, process.transport.reads.last())
+
+        val before = traffic(process)
+        signBackIn()
+        answer.complete(Unit)
+        advanceTimeBy(60_000)
+        runCurrent()
+        val during = "during read $index, $read"
+        assertEquals(before, traffic(process), "asked for after the session ended $during")
+        assertEquals(emptyList(), authorized, "authorized $during")
+        assertIs<WithdrawalError.AccountChanged>(screen.await().exceptionOrNull(), during)
+        assertEquals(emptyList(), server.created)
+        assertEquals(emptyMap(), store.attempts)
+        assertEquals(emptyList(), events)
+    }
+
+    private fun signsBackInDuringTheFirst(read: String, swipe: Swipe) {
+        val index = WithdrawSessionFundingTest().readsToAuthorize(swipe).indexOf(read)
+        assertTrue(index >= 0, "authorizing doesn't read the $read")
+        signsBackInDuring(read, index, swipe)
+    }
+
+    @Test fun `Dollars - signing back in during the rate read authorizes nothing`() =
+        signsBackInDuringTheFirst("rate", Swipe.Dollars)
+    @Test fun `sale - signing back in during the rate read authorizes nothing`() =
+        signsBackInDuringTheFirst("rate", Swipe.Sale)
+    @Test fun `Dollars - signing back in during the fee read authorizes nothing`() =
+        signsBackInDuringTheFirst("fee", Swipe.Dollars)
+    @Test fun `sale - signing back in during the fee read authorizes nothing`() =
+        signsBackInDuringTheFirst("fee", Swipe.Sale)
+
+    @Test
+    fun `signing back in during any read authorizes nothing`() {
+        for (swipe in Swipe.entries) {
+            val reads = WithdrawSessionFundingTest().readsToAuthorize(swipe)
+            assertTrue(SignedWithdrawalTransport.WALLET_RELOAD in reads, "$reads")
+            reads.forEachIndexed { index, read -> WithdrawSessionFundingTest().signsBackInDuring(read, index, swipe) }
+        }
+    }
+
+    /** The new session differs from the old one in more than its cluster, so watching the state is enough. */
+    @Test
+    fun `a read that never answers ends once the new session is seen`() = runTest {
+        Swipe.Dollars.hold(fake)
+        val process = Process(this)
+        val reviewed = process.review()
+        process.transport.onRead = { CompletableDeferred<Unit>().await() }
+        val screen = async(SupervisorJob()) { process.swipe(reviewed) }
+        runCurrent()
+
+        signBackIn()
+        session.value = session.value.copy(pushToken = "token")
+        runCurrent()
+        assertTrue(screen.isCompleted, "the swipe is over")
+        assertEquals(emptyList(), server.created)
+        assertEquals(emptyList(), events)
+    }
+
+    /** The review can outlive its session, and so can the swipe on it. */
+    @Test
+    fun `a swipe with the last session's cluster sends nothing and keeps nothing`() = runTest {
+        Swipe.Dollars.hold(fake)
+        val process = Process(this)
+        val reviewed = process.review()
+        val before = traffic(process)
+        signBackIn()
+
+        assertIs<WithdrawalError.AccountChanged>(process.swipe(reviewed).exceptionOrNull())
+        assertEquals(before, traffic(process))
+        assertEquals(emptyMap(), store.attempts)
+    }
+
+    @Test
+    fun `signing back in as the authorization is returned tells the screen nothing`() = runTest {
+        Swipe.Dollars.hold(fake)
+        val process = Process(this)
+        val authorized = mutableListOf<String>()
+
+        val result = process.swipe(afterAuthorize = { signBackIn() }) { authorized += it }
+
+        assertIs<WithdrawalError.AccountChanged>(result.exceptionOrNull())
+        assertEquals(emptyList(), authorized)
+        assertEquals(emptyMap(), store.attempts)
+    }
+
+    /** A swipe looks for an earlier withdrawal first. What it finds after its session ended is the next one's to report. */
+    @Test
+    fun `an earlier withdrawal found after signing back in is reported by the new session`() = runTest {
+        val (process, _) = swipeUntilPolling(Swipe.Dollars)
+        val paid = server.created.single()
+        val second = signBackIn()
+        advanceTimeBy(1_000)
+        fake.finalize(paid.id)
+        val answer = CompletableDeferred<Unit>()
+        process.transport.onRead = { answer.await() }
+        val authorized = mutableListOf<String>()
+        val screen = async(SupervisorJob()) { process.swipe(by = second, at = SWIPE + 1) { authorized += it } }
+        runCurrent()
+
+        val third = signBackIn()
+        answer.complete(Unit)
+        advanceTimeBy(60_000)
+        runCurrent()
+        assertIs<WithdrawalError.AccountChanged>(screen.await().exceptionOrNull())
+        assertEquals(emptyList(), authorized)
+        assertEquals(emptyList(), events, "reported by the ended session")
+        assertEquals(listOf(paid), server.created)
+
+        assertIs<WithdrawalOutcome.Sent>(process.submission.reconcile(third))
+        assertEquals(1, events.size)
+    }
+
+    /** A swipe that ends an earlier one keeps two results, and the session ends as the [write]th is kept. */
+    private fun signsBackInWhileReplacing(write: Int) = runTest {
+        val (process, _) = swipeUntilPolling(Swipe.Dollars)
+        val paid = server.created.single()
+        val second = signBackIn()
+        advanceTimeBy(1_000)
+        fake.finalize(paid.id)
+        val earlier = store.attempts.getValue(owner.withdrawalAccount).authorization
+        var writes = 0
+        store.afterFinish = { if (++writes == write) signBackIn() }
+
+        val stopped = process.submission.submit(earlier.copy(id = "another"), second, SWIPE + 1)
+        assertIs<WithdrawalError.AccountChanged>(assertIs<WithdrawalOutcome.Pending>(stopped).cause)
+        assertEquals(2, writes)
+        assertEquals(emptyList(), events, "reported by the ended session")
+        assertEquals(listOf(paid), server.created)
+
+        val third = assertNotNull(session.value.cluster)
+        val sent = assertIs<WithdrawalOutcome.Sent>(process.submission.reconcile(third))
+        assertEquals(earlier.id, sent.receipt.authorizationId)
+        assertEquals(1, events.size)
+        process.submission.seen(third, sent)
+        val refused = assertIs<WithdrawalOutcome.Failed>(process.submission.reconcile(third))
+        assertEquals("another", refused.authorizationId)
+        assertEquals(2, events.size)
+        process.submission.seen(third, refused)
+        assertIs<WithdrawalOutcome.Idle>(process.submission.reconcile(third))
+        assertEquals(listOf(paid), server.created)
+    }
+
+    @Test fun `signing back in as the earlier result is kept reports nothing`() = signsBackInWhileReplacing(1)
+    @Test fun `signing back in as the refused swipe's result is kept reports nothing`() = signsBackInWhileReplacing(2)
+
+    @Test
+    fun `signing back in as the attempt fails to be kept reports nothing`() = runTest {
+        Swipe.Dollars.hold(fake)
+        val process = Process(this)
+        val reviewed = process.review()
+        store.failWrites = true
+        store.onReplace = { signBackIn() }
+
+        val stopped = assertIs<WithdrawalOutcome.Failed>(process.swipe(reviewed).getOrThrow())
+        assertIs<WithdrawalError.AccountChanged>(stopped.cause)
+        assertEquals(emptyList(), events)
+        assertEquals(emptyList(), server.created)
+    }
+
+    // endregion
+
     private companion object {
+        const val LOOKS = 4
         const val SWIPE = 1_000L
         const val AMOUNT = 5_000_000L
         val token = Mint(List(32) { 7 })
@@ -566,6 +862,11 @@ private class SwapServer(private val fake: FakeWithdrawalTransport) {
     val opened = mutableListOf<List<Byte>>()
     val paid = mutableListOf<List<Byte>>()
 
+    /** Every look a poll took at a swap. A paid one settles at its look number [settlesAt], and until then it doesn't. */
+    val looks = mutableListOf<SwapId>()
+    var settlesAt = Int.MAX_VALUE
+    private val terms = mutableMapOf<SwapId, OcpTransactionService.VerifiedSwapMetadata>()
+
     /** Runs once the swap exists, before the client hears of it. */
     var beforeCreatedReply: suspend () -> Unit = {}
 
@@ -575,6 +876,20 @@ private class SwapServer(private val fake: FakeWithdrawalTransport) {
     val api = mockk<TransactionApi> {
         every { swap(any()) } answers { open(firstArg<Flow<StatefulSwapRequest>>()) }
         every { submitIntent(any()) } answers { fund(firstArg<Flow<SubmitIntentRequest>>()) }
+        coEvery { getSwap(any(), any()) } answers { look(firstArg()) }
+    }
+
+    private fun look(id: SwapId): OcpTransactionService.GetSwapResponse {
+        looks += id
+        val swap = fake.swaps.getValue(id)
+        if (swap.view.state == SwapState.FUNDED && looks.count { it == id } >= settlesAt) fake.finalize(id)
+        return OcpTransactionService.GetSwapResponse.newBuilder()
+            .setResult(OcpTransactionService.GetSwapResponse.Result.OK)
+            .setSwap(
+                OcpTransactionService.SwapMetadata.newBuilder()
+                    .setVerifiedMetadata(terms.getValue(id))
+                    .setStateValue(swap.view.state.ordinal),
+            ).build()
     }
 
     private fun open(requests: Flow<StatefulSwapRequest>): Flow<StatefulSwapResponse> = channelFlow {
@@ -614,6 +929,18 @@ private class SwapServer(private val fake: FakeWithdrawalTransport) {
         }
         check(fake.swaps.put(swap.view.id, swap) == null) { "swap created twice" }
         created += Created(swap.view.id, swap.view.fundingIntentId!!)
+        terms[swap.view.id] = OcpTransactionService.VerifiedSwapMetadata.newBuilder().apply {
+            if (initiate.hasReserve()) {
+                setReserve(
+                    OcpTransactionService.VerifiedReserveSwapMetadata.newBuilder().setClientParameters(initiate.reserve),
+                )
+            } else {
+                setStablecoin(
+                    OcpTransactionService.VerifiedCoinbaseStableSwapperSwapMetadata.newBuilder()
+                        .setClientParameters(initiate.stablecoin),
+                )
+            }
+        }.build()
     }
 
     private fun fund(requests: Flow<SubmitIntentRequest>): Flow<SubmitIntentResponse> = channelFlow {
@@ -674,10 +1001,15 @@ private fun transactionController(
         internal("domain.mapping.TransactionMetadataMapper"),
         internal("network.funding.SwapFunding", api),
     )
+    val swaps = internal("network.services.SwapService", api, internal("domain.mapping.SwapMetadataMapper"))
     val accounts = mockk<AccountController> { coEvery { refreshAccountState() } answers { onRefresh() } }
     val controller = TransactionController(
         internal("domain.repositories.InternalTransactionRepository", service) as TransactionRepository,
-        mockk(),
+        internal(
+            "domain.repositories.InternalSwapRepository",
+            swaps,
+            internal("network.pollers.SwapPoller", swaps),
+        ) as SwapRepository,
         accounts,
     )
     TransactionController::class.java.getDeclaredField("scope").apply { isAccessible = true }.set(controller, network)

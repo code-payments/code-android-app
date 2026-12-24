@@ -43,8 +43,8 @@ data class UnresolvedWithdrawal(val account: String, val amount: Fiat?, val star
  * cancelled or killed first is reported by the next call that returns it. A pending outcome reports nothing.
  *
  * A swipe runs in the app's scope and not its screen's, so leaving Still Processing doesn't stop it. It ends
- * early only with the process or when its account is no longer the signed-in one. [withdraw] is the one
- * way to send; everything else here reads.
+ * early only with the process or its session: signing the same account back in ends it too. [withdraw] is the
+ * one way to send; everything else here reads.
  */
 @Singleton
 class WithdrawSubmission @Inject constructor(
@@ -64,7 +64,8 @@ class WithdrawSubmission @Inject constructor(
     /**
      * The swipe: authorizes, then submits that authorization once, for [owner] only. [onAuthorized] gets
      * the id to look it up by. A failure means nothing was sent: [authorize]'s own, or
-     * [WithdrawalError.EarlierUnresolved] while an earlier withdrawal of this account has no end yet.
+     * [WithdrawalError.EarlierUnresolved] while an earlier withdrawal of this account has no end yet, or
+     * [WithdrawalError.AccountChanged] once the session [owner] came from is over.
      *
      * Cancelling the caller leaves the withdrawal running. Its outcome then has no screen, so it counts as
      * [seen] once it is reported.
@@ -76,6 +77,7 @@ class WithdrawSubmission @Inject constructor(
         onAuthorized: (String) -> Unit = {},
         authorize: suspend () -> Result<WithdrawalAuthorization>,
     ): Result<WithdrawalOutcome> {
+        if (!signedIn(owner)) return Result.failure(WithdrawalError.AccountChanged())
         val account = owner.withdrawalAccount
         val claim = Held(UnresolvedWithdrawal(account, amount, swipedAtMillis), running = true)
         val before = held.getAndUpdate { if (it.of(account)?.running == true) it else claim }.of(account)
@@ -84,9 +86,11 @@ class WithdrawSubmission @Inject constructor(
         // Until the earlier withdrawal is known to have ended, it is what stays if this one stops.
         var left: Held? = before
         val run = scope.async(start = CoroutineStart.LAZY) {
-            val earlier = attempting({ executor.reconcile(owner).also { report(owner, it) } }) {
+            val earlier = attempting({ executor.reconcile(owner).also { if (signedIn(owner)) report(owner, it) } }) {
                 return@async Result.failure(it)
             }
+            // What was found is left as it was, for the session that is signed in now to report.
+            if (!signedIn(owner)) return@async Result.failure(WithdrawalError.AccountChanged())
             if (earlier.isUnresolved) {
                 if (earlier.accountChanged) return@async Result.failure(WithdrawalError.AccountChanged())
                 left = before ?: keptItem(owner)?.let { Held(it, running = false) }
@@ -95,6 +99,7 @@ class WithdrawSubmission @Inject constructor(
             left = null
             val authorization = attempting({ authorize() }) { Result.failure(it) }
                 .getOrElse { return@async Result.failure(it) }
+            if (!signedIn(owner)) return@async Result.failure(WithdrawalError.AccountChanged())
             onAuthorized(authorization.id)
             // Nothing in an exception from here on says the send didn't go out.
             val outcome = attempting({ submit(authorization, owner, swipedAtMillis) }) {
@@ -104,7 +109,9 @@ class WithdrawSubmission @Inject constructor(
             Result.success(outcome)
         }
         val guard = scope.launch {
-            userManager.state.first { it.cluster?.withdrawalAccount != account }
+            // Misses the same account signing back in when nothing else about the state changed, since the two are
+            // equal. Whatever the run does next asks for itself.
+            userManager.state.first { it.cluster !== owner }
             run.cancel()
         }
         run.invokeOnCompletion {
@@ -122,6 +129,9 @@ class WithdrawSubmission @Inject constructor(
             }
         }
     }
+
+    /** Whether the session [owner] came from is still the signed-in one. A new one of the same account isn't. */
+    private fun signedIn(owner: AccountCluster): Boolean = userManager.state.value.cluster === owner
 
     private fun seenUnattended(owner: AccountCluster, run: Deferred<Result<WithdrawalOutcome>>) {
         scope.launch { run.await().getOrNull()?.let { seen(owner, it) } }

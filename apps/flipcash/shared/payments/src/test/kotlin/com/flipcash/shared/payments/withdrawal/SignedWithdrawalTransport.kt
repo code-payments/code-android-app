@@ -42,7 +42,7 @@ import kotlin.time.Instant
  * With [network], a sell, send or funding goes there instead, whatever is behind it moves [fake]'s swaps, and
  * nothing is kept here. Balances are then read as the shipped transport reads them, the wallet's reload included.
  * [session] is who is signed in, and [resolving] where the calculator fetches proofs, which is otherwise a real
- * thread.
+ * thread. With [polls], a settlement is waited for on [network] too, one look at a time.
  */
 class SignedWithdrawalTransport(
     val fake: FakeWithdrawalTransport,
@@ -50,6 +50,7 @@ class SignedWithdrawalTransport(
     private val network: TransactionOperations? = null,
     session: () -> AccountCluster? = { owner.takeIf { fake.account == it.withdrawalAccount } },
     resolving: CoroutineScope? = null,
+    private val polls: Boolean = false,
 ) : WithdrawalTransport by fake {
 
     val signedSells = mutableListOf<VerifiedFiat>()
@@ -202,7 +203,7 @@ class SignedWithdrawalTransport(
 
     override suspend fun awaitFinalized(owner: AccountCluster, swapId: SwapId): Result<SwapView> {
         read("settlement")
-        return fake.awaitFinalized(owner, swapId)
+        return if (polls) shipped.awaitFinalized(owner, swapId) else fake.awaitFinalized(owner, swapId)
     }
 
     override suspend fun priceSell(from: Mint, quarks: Long, rate: Rate): Result<PricedSell> {

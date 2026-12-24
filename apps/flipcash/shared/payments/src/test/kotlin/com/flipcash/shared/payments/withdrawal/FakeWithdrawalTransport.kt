@@ -446,6 +446,9 @@ class InMemoryWithdrawalStore : WithdrawalStore {
     var onReplace: suspend (WithdrawalAttempt) -> Unit = {}
     var afterReplace: suspend (WithdrawalAttempt) -> Unit = {}
 
+    /** Runs once a result is kept, before whoever finished it hears so. */
+    var afterFinish: suspend (WithdrawalResult) -> Unit = {}
+
     override suspend fun read(account: String): StoredWithdrawal =
         unreadable?.let { StoredWithdrawal.Unreadable(it) }
             ?: StoredWithdrawal.Available(attempts[account], results[account].orEmpty())
@@ -473,6 +476,7 @@ class InMemoryWithdrawalStore : WithdrawalStore {
         if (!StoredWithdrawal.Available(attempts[account], kept).accepts(expected, result)) return false
         attempts -= account
         results[account] = kept + result
+        afterFinish(result)
         return true
     }
 

@@ -313,6 +313,16 @@ class OpenCodeWithdrawalTransportTest {
     }
 
     @Test
+    fun `the wallet isn't reloaded once the session ended`() = runTest {
+        coEvery { tokens.refresh() } returns true
+        signBackIn()
+
+        assertIs<WithdrawalTransportError.AccountChanged>(transport.holdings(owner).exceptionOrNull())
+        coVerify(exactly = 0) { tokens.refresh() }
+        coVerify(exactly = 0) { tokenController.fetchPrimaryAccounts(any()) }
+    }
+
+    @Test
     fun `balances aren't read once the session ended during the wallet reload`() = runTest {
         coEvery { tokens.refresh() } coAnswers {
             signBackIn()

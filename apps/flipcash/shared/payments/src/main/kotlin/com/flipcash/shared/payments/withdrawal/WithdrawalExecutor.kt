@@ -328,6 +328,7 @@ class WithdrawalExecutor @Inject constructor(
         if (!resumes) stored.result(authorization.id, swipedAtMillis)?.let { return replay(it) }
         if (kept != null) return if (resumes) run(kept, owner) else replaceKept(kept, fresh, owner)
         if (!store.replace(account, expected = null, next = fresh)) {
+            if (ended(owner)) return unsent.outcome(WithdrawalError.AccountChanged(), firstReport = false)
             return unsent.outcome(WithdrawalError.NotKept(), firstReport = true)
         }
         return run(fresh, owner)
@@ -487,6 +488,8 @@ class WithdrawalExecutor @Inject constructor(
             return WithdrawalOutcome.Pending(kept.startedAtMillis, WithdrawalError.NotKept())
         }
         store.finish(account, expected = null, result = new)
+        // Both results are kept unreported, so the session signed in now delivers them.
+        if (ended(owner)) return WithdrawalOutcome.Pending(fresh.startedAtMillis, WithdrawalError.AccountChanged())
         return new.outcome(WithdrawalError.StaleAttempt(), firstReport = true)
     }
 
