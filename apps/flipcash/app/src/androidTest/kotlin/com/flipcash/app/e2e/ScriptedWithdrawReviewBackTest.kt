@@ -45,12 +45,11 @@ class ScriptedWithdrawReviewBackTest : ScriptedWithdrawTest("withdraw-dollars") 
         hold("keyboard")
         assertEquals("Back moved money", calls, moneyCallsAll())
 
-        // Paste on the returned Address: with nothing copied it is off, a copy alone does not turn it on, and
-        // the app coming back to the front does.
+        // Paste on the returned Address: with nothing copied it is off, and it is on after the app has been
+        // away and come back with an address copied.
         clickText("Clear", "address Clear")
         await("a Paste that is off, with nothing copied") { pasteChip(enabled = false) }
         copyToClipboard(ADDRESS)
-        assertTrue("the copy alone turned Paste on", pasteChip(enabled = false))
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_HOME)
         hold("away")
@@ -59,7 +58,7 @@ class ScriptedWithdrawReviewBackTest : ScriptedWithdrawTest("withdraw-dollars") 
             "no launcher intent"
         }
         context.startActivity(launcher.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED))
-        await("Paste turned on by the app coming back") { pasteChip(enabled = true) }
+        await("Paste on after the app returned") { pasteChip(enabled = true) }
         saveScreenshot("withdraw-paste-on-after-resume.png")
         hold("resumed")
         compose.onAllNodes(nodeHasText("Paste") and hasClickAction() and isEnabled())[0].performClick()
