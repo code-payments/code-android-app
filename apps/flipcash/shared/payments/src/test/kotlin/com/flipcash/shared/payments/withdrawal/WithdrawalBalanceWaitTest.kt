@@ -29,9 +29,11 @@ import kotlin.io.path.createTempDirectory
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
@@ -667,6 +669,62 @@ class WithdrawalBalanceWaitTest {
 
         nowMillis += 1
         assertEquals(1, authorize(5_000_000).getOrThrow().sells.size)
+    }
+
+    @Test
+    fun `a clock that steps back a few milliseconds after the result was kept does not drop the hold`() = runTest {
+        endedAfterTheSaleWithDollarsMissing()
+
+        nowMillis -= 5
+        assertIs<WithdrawalError.ReviewOutdated>(authorize(5_000_000).exceptionOrNull())
+        assertEquals(1, fake.sells.size)
+    }
+
+    @Test
+    fun `a clock that steps back 59 seconds keeps the hold, and up to the minute itself`() = runTest {
+        endedAfterTheSaleWithDollarsMissing()
+
+        nowMillis -= 59_000
+        assertIs<WithdrawalError.ReviewOutdated>(authorize(5_000_000).exceptionOrNull())
+
+        nowMillis -= 1_000 // exactly a minute behind the write: still inside the window
+        assertIs<WithdrawalError.ReviewOutdated>(authorize(5_000_000).exceptionOrNull())
+        assertEquals(1, fake.sells.size)
+    }
+
+    @Test
+    fun `a clock that steps back more than a minute is taken as the account's, as on iOS`() = runTest {
+        endedAfterTheSaleWithDollarsMissing()
+
+        nowMillis -= WithdrawalAuthorizer.HOLD_MILLIS + 1
+        assertEquals(1, authorize(5_000_000).getOrThrow().sells.size)
+    }
+
+    @Test
+    fun `a clock a minute or more ahead of the write ends the hold`() = runTest {
+        endedAfterTheSaleWithDollarsMissing()
+
+        nowMillis += WithdrawalAuthorizer.HOLD_MILLIS + 60_000
+        assertEquals(1, authorize(5_000_000).getOrThrow().sells.size)
+    }
+
+    @Test
+    fun `the age of a held sale is bounded on both sides and never wraps`() {
+        val minute = WithdrawalAuthorizer.HOLD_MILLIS
+        val written = 1_700_000_000_000L
+        fun holds(now: Long, at: Long = written) = WithdrawalAuthorizer.holds(now, at)
+
+        assertTrue(holds(written))
+        assertTrue(holds(written + minute - 1))
+        assertFalse(holds(written + minute))
+        assertTrue(holds(written - 1))
+        assertTrue(holds(written - minute))
+        assertFalse(holds(written - minute - 1))
+        // A stored time this far from the clock is a corrupt record, not one that wrapped into the window.
+        assertFalse(holds(now = Long.MIN_VALUE, at = Long.MAX_VALUE))
+        assertFalse(holds(now = Long.MAX_VALUE, at = Long.MIN_VALUE))
+        assertFalse(holds(now = 0, at = Long.MIN_VALUE))
+        assertFalse(holds(now = 0, at = Long.MAX_VALUE))
     }
 
     @Test

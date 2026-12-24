@@ -131,7 +131,7 @@ class WithdrawalAuthorizer @Inject constructor(
         val now = clock.nowMillis()
         return stored.results.any { result ->
             val held = result.heldSales ?: return@any false
-            now - held.releasedAtMillis in 0 until HOLD_MILLIS &&
+            holds(now, held.releasedAtMillis) &&
                 (holdings.dollarsUsdMicros in held.dollarsBeforeUsdMicros ||
                     held.soldTokens.any { holdings.heldQuarks(it.from) >= it.heldQuarks })
         }
@@ -144,5 +144,22 @@ class WithdrawalAuthorizer @Inject constructor(
     companion object {
         /** The longest a released sale's missing proceeds stop a review from selling again. */
         const val HOLD_MILLIS: Long = 60_000
+
+        /**
+         * Whether a result written at [releasedAtMillis] still holds a review at [now]: its age is under
+         * [HOLD_MILLIS], and no more than [HOLD_MILLIS] behind it. The wall clock can step back after the write (a
+         * network time sync, a manual change), which makes the age negative, and that must not drop the hold,
+         * since a re-review over balances that haven't caught up would sell the same token again. A stored time
+         * further off than that in either direction is taken as the account's, the way a clock that is a minute
+         * ahead is. The age is computed exactly: a corrupt stored time can't wrap into the window.
+         */
+        internal fun holds(now: Long, releasedAtMillis: Long): Boolean {
+            val age = try {
+                Math.subtractExact(now, releasedAtMillis)
+            } catch (_: ArithmeticException) {
+                return false
+            }
+            return age >= -HOLD_MILLIS && age < HOLD_MILLIS
+        }
     }
 }

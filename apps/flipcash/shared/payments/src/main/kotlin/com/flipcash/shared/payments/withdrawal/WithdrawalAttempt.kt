@@ -170,7 +170,7 @@ data class WithdrawalAttempt(
  * and a withdrawal that ends first has no attempt left to remind anyone. [dollarsBeforeUsdMicros] are the Dollars
  * each of those sales was made over, [soldTokens] are the tokens they sold and how much of each was held just
  * before, and [releasedAtMillis] is when the result was written. While the Dollars still equal one of them, or a
- * sold token still shows at least what it was held at, [WithdrawalAuthorizer.HOLD_MILLIS] at most after that, the
+ * sold token still shows at least what it was held at, within [WithdrawalAuthorizer.HOLD_MILLIS] of that time on either side (the clock can step back), the
  * proceeds are taken as not there yet and a review that would sell again is outdated. A record written before
  * [soldTokens] were kept has none, and is held by the Dollars alone.
  */
