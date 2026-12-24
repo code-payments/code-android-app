@@ -44,6 +44,7 @@ import io.mockk.mockk
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNotSame
 import kotlin.test.assertTrue
@@ -521,31 +522,48 @@ class WithdrawSessionFundingTest {
      * reopening the screen, reconciling and a restarted process still pay nothing: only the next swipe does,
      * once.
      */
-    @Test fun `a pending withdrawal blocks the swipe, and only a fresh swipe pays once after it clears`() = runTest {
+    private fun foreignWithdrawal(state: SwapState) = SwapView(
+        id = SwapId(List(32) { 3 }),
+        state = state,
+        withdrawalTo = PublicKey(List(32) { 21 }),
+        from = Mint.usdf,
+        to = Mint.usdc,
+        swapQuarks = 4_500_000L,
+        feeQuarks = 500_000L,
+    )
+
+    private fun pendingBlocksTheSwipe(listed: SwapState) = runTest {
         Swipe.Dollars.hold(fake)
-        val other = SwapView(
-            id = SwapId(List(32) { 3 }),
-            state = SwapState.FUNDED,
-            withdrawalTo = PublicKey(List(32) { 21 }),
-            from = Mint.usdf,
-            to = Mint.usdc,
-            swapQuarks = 4_500_000L,
-            feeQuarks = 500_000L,
-        )
-        fake.foreignPending += other
+        fake.foreignPending += foreignWithdrawal(listed)
         val process = Process(this)
 
-        val blocked = async { process.swipe(at = SWIPE) }
+        var blockedAuthorization: String? = null
+        val blocked = async { process.swipe(at = SWIPE, onAuthorized = { blockedAuthorization = it }) }
         runCurrent()
         advanceTimeBy(60_000)
         runCurrent()
-        assertTrue(blocked.await().getOrNull() !is WithdrawalOutcome.Sent)
+        val authorization = assertNotNull(blockedAuthorization, "the swipe was authorized")
+        val failed = assertIs<WithdrawalOutcome.Failed>(blocked.await().getOrThrow())
+        assertEquals(authorization, failed.authorizationId)
+        assertEquals(WithdrawalFailure.PreSend, failed.failure)
+        assertIs<WithdrawalError.OtherWithdrawalPending>(failed.cause)
+        assertEquals(WithdrawalScreen.NothingSent, failed.screen)
+        assertEquals(0, failed.completedSells)
+        assertEquals(SWIPE, failed.startedAtMillis)
         assertEquals(emptyList(), server.created)
+        assertEquals(emptyList(), server.opened)
         assertEquals(emptyList(), server.paid)
+        assertEquals(emptyList(), server.looks)
+        assertEquals(emptyMap(), fake.swaps)
+        assertTrue(fake.pendingReaders.isNotEmpty(), "the list was read")
+        assertEquals(listOf(owner.withdrawalAccount), fake.pendingReaders.distinct())
 
         fake.foreignPending.clear()
         for (opened in listOf(process, Process(this))) {
-            opened.submission.reconcile(owner)
+            // A kept result is replayed without its cause, and with the same screen.
+            val replayed = assertIs<WithdrawalOutcome.Failed>(opened.submission.reconcile(owner))
+            assertEquals(authorization, replayed.authorizationId)
+            assertEquals(WithdrawalScreen.NothingSent, replayed.screen)
             advanceTimeBy(60_000)
             runCurrent()
         }
@@ -553,13 +571,166 @@ class WithdrawSessionFundingTest {
         assertEquals(emptyList(), server.opened)
         assertEquals(emptyList(), server.paid)
 
-        val fresh = async { process.swipe(at = SWIPE + 1) }
+        var freshAuthorization: String? = null
+        val fresh = async { process.swipe(at = SWIPE + 1, onAuthorized = { freshAuthorization = it }) }
         runCurrent()
         advanceTimeBy(60_000)
         runCurrent()
-        assertIs<WithdrawalOutcome.Sent>(fresh.await().getOrThrow())
+        val sent = assertIs<WithdrawalOutcome.Sent>(fresh.await().getOrThrow())
+        assertEquals(freshAuthorization, sent.receipt.authorizationId)
+        assertNotEquals(authorization, freshAuthorization)
         assertEquals(1, server.created.size)
+        assertEquals(server.created.map { it.fundingIntentId }, server.opened)
         assertEquals(server.created.map { it.fundingIntentId }, server.paid)
+    }
+
+    @Test fun `a funded withdrawal to the same owner blocks the swipe, and only a fresh swipe pays once after it clears`() =
+        pendingBlocksTheSwipe(SwapState.FUNDED)
+
+    /** A listed CREATED one is as much a withdrawal in flight as a FUNDED one: the server has accepted it. */
+    @Test fun `a created withdrawal to the same owner blocks the swipe, and only a fresh swipe pays once after it clears`() =
+        pendingBlocksTheSwipe(SwapState.CREATED)
+
+    /**
+     * The block holds for a sale-first swipe too: nothing is sold or sent while another withdrawal to the owner
+     * is listed, so the screen is NothingSent, not a partial conversion.
+     */
+    @Test fun `a pending withdrawal blocks a swipe that needs a sale first, before anything is sold`() = runTest {
+        Swipe.Sale.hold(fake)
+        fake.foreignPending += foreignWithdrawal(SwapState.CREATED)
+        val process = Process(this)
+
+        val blocked = async { process.swipe(at = SWIPE) }
+        runCurrent()
+        advanceTimeBy(60_000)
+        runCurrent()
+        val failed = assertIs<WithdrawalOutcome.Failed>(blocked.await().getOrThrow())
+        assertEquals(WithdrawalFailure.PreSend, failed.failure)
+        assertIs<WithdrawalError.OtherWithdrawalPending>(failed.cause)
+        assertEquals(WithdrawalScreen.NothingSent, failed.screen)
+        assertEquals(0, failed.completedSells)
+        assertEquals(emptyList(), server.created)
+        assertEquals(emptyList(), server.opened)
+        assertEquals(emptyList(), server.paid)
+    }
+
+    /**
+     * What a CREATED send of this account's own does once another withdrawal to the owner is listed after the
+     * server accepted it, through the entry points the app has: [WithdrawSubmission.withdraw], `checkStatus` and
+     * `reconcile`, with a new authorization for each swipe and a new [Process] for a relaunch.
+     *
+     * The send is created and not funded, so it is kept and the swipe is Pending with
+     * [WithdrawalError.OtherWithdrawalPending]. The block is the swipe's own: clearing the other listing does not
+     * fund it. Funding a recorded send takes the same authorization submitted again, which no entry point does:
+     * a later swipe is refused as [WithdrawalError.EarlierUnresolved] before it is authorized, and status and
+     * reconcile only read. So the hold ends when the server settles the swap, which it does by timing out or
+     * cancelling a swap that was never funded; only then does a fresh swipe pay, once.
+     */
+    @Test fun `a created send held by a pending withdrawal stays held after it clears, until the swap ends`() = runTest {
+        Swipe.Dollars.hold(fake)
+        // The other withdrawal is listed once the server has accepted this one, so the check before the send passed.
+        // The reply is lost, so the swipe finds its own swap CREATED and goes to fund it, which checks again.
+        var firstReply = true
+        server.beforeCreatedReply = {
+            if (firstReply) {
+                firstReply = false
+                fake.foreignPending += foreignWithdrawal(SwapState.CREATED)
+                throw StatusException(Status.UNAVAILABLE)
+            }
+        }
+        val process = Process(this)
+
+        var firstAuthorization: String? = null
+        val held = async { process.swipe(at = SWIPE, onAuthorized = { firstAuthorization = it }) }
+        runCurrent()
+        advanceTimeBy(60_000)
+        runCurrent()
+        val authorization = assertNotNull(firstAuthorization, "the swipe was authorized")
+        val pending = assertIs<WithdrawalOutcome.Pending>(held.await().getOrThrow())
+        assertIs<WithdrawalError.OtherWithdrawalPending>(pending.cause)
+        assertEquals(SWIPE, pending.startedAtMillis)
+        val created = server.created.single()
+        assertEquals(emptyList(), server.opened)
+        assertEquals(emptyList(), server.paid)
+        assertEquals(SwapState.CREATED, fake.swaps.getValue(created.id).view.state)
+        assertKept(created)
+
+        // The other withdrawal clears. Nothing has any reason to fund this one now, and nothing does.
+        fake.foreignPending.clear()
+        suspend fun assertStillHeld(opened: Process) {
+            assertIs<WithdrawalOutcome.Pending>(opened.submission.reconcile(owner))
+            assertIs<WithdrawalOutcome.Pending>(opened.submission.checkStatus(owner, authorization))
+            assertEquals(true, opened.submission.blocks(owner))
+            advanceTimeBy(60_000)
+            runCurrent()
+            assertEquals(listOf(created), server.created)
+            assertEquals(emptyList(), server.opened)
+            assertEquals(emptyList(), server.paid)
+            assertEquals(SwapState.CREATED, fake.swaps.getValue(created.id).view.state)
+            assertKept(created)
+        }
+        assertStillHeld(process)
+
+        var secondAuthorization: String? = null
+        val refused = async { process.swipe(at = SWIPE + 1, onAuthorized = { secondAuthorization = it }) }
+        runCurrent()
+        advanceTimeBy(60_000)
+        runCurrent()
+        assertIs<WithdrawalError.EarlierUnresolved>(refused.await().exceptionOrNull())
+        assertEquals(null, secondAuthorization, "the refused swipe was never authorized")
+        assertStillHeld(process)
+
+        val relaunched = Process(this)
+        assertStillHeld(relaunched)
+        val refusedAgain = async { relaunched.swipe(at = SWIPE + 2, onAuthorized = { secondAuthorization = it }) }
+        runCurrent()
+        advanceTimeBy(60_000)
+        runCurrent()
+        assertIs<WithdrawalError.EarlierUnresolved>(refusedAgain.await().exceptionOrNull())
+        assertEquals(null, secondAuthorization, "the swipe after a relaunch was never authorized")
+        assertStillHeld(relaunched)
+
+        // The server gives up on the swap it was never paid for. That is what ends the hold.
+        fake.swaps.getValue(created.id).view = fake.swaps.getValue(created.id).view.copy(state = SwapState.CANCELLED)
+        val ended = assertIs<WithdrawalOutcome.Failed>(relaunched.submission.reconcile(owner))
+        assertEquals(authorization, ended.authorizationId)
+        assertEquals(WithdrawalFailure.PostSend, ended.failure)
+        assertIs<WithdrawalError.SendEnded>(ended.cause)
+        assertEquals(emptyList(), server.paid)
+        advanceTimeBy(60_000)
+        runCurrent()
+
+        val fresh = async { relaunched.swipe(at = SWIPE + 3, onAuthorized = { secondAuthorization = it }) }
+        runCurrent()
+        advanceTimeBy(60_000)
+        runCurrent()
+        val sent = assertIs<WithdrawalOutcome.Sent>(fresh.await().getOrThrow())
+        assertEquals(secondAuthorization, sent.receipt.authorizationId)
+        assertNotEquals(authorization, secondAuthorization)
+        assertEquals(2, server.created.size)
+        val second = server.created.last()
+        assertEquals(listOf(second.fundingIntentId), server.opened)
+        assertEquals(listOf(second.fundingIntentId), server.paid)
+    }
+
+    /** The list can't be read, so nothing is known about what is pending: the swipe pays nothing. */
+    @Test fun `an unreadable pending list blocks the swipe, before anything is created`() = runTest {
+        Swipe.Dollars.hold(fake)
+        fake.pendingLookupError = IllegalStateException("list unreadable")
+        val process = Process(this)
+
+        val blocked = async { process.swipe(at = SWIPE) }
+        runCurrent()
+        advanceTimeBy(60_000)
+        runCurrent()
+        val failed = assertIs<WithdrawalOutcome.Failed>(blocked.await().getOrThrow())
+        assertEquals(WithdrawalFailure.PreSend, failed.failure)
+        assertEquals("list unreadable", failed.cause?.message)
+        assertEquals(WithdrawalScreen.NothingSent, failed.screen)
+        assertEquals(emptyList(), server.created)
+        assertEquals(emptyList(), server.opened)
+        assertEquals(emptyList(), server.paid)
+        assertTrue(fake.pendingReaders.isNotEmpty(), "the list was read")
     }
 
     // endregion

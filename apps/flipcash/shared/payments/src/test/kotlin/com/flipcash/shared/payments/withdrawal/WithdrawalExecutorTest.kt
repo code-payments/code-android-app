@@ -209,9 +209,10 @@ class WithdrawalExecutorTest {
         id: Byte = 3,
         net: Long = 4_500_000L,
         to: PublicKey = destinationOwner,
+        state: SwapState = SwapState.FUNDED,
     ) = SwapView(
         id = SwapId(List(32) { id }),
-        state = SwapState.FUNDED,
+        state = state,
         withdrawalTo = to,
         from = Mint.usdf,
         to = Mint.usdc,
@@ -221,11 +222,11 @@ class WithdrawalExecutorTest {
 
     private fun pendingReads() = transport.events.count { it == "pending" }
 
-    @Test
-    fun `a pending withdrawal to the same owner blocks a send of any amount, with no local record of it`() = runTest {
+    /** Listed as the server lists a withdrawal it has accepted, CREATED or FUNDED. Both are in flight. */
+    private fun anyAmountIsBlockedWhileListed(listed: SwapState) = runTest {
         listOf(4_500_000L, 1_000_000L, 9_000_000L).forEachIndexed { index, net ->
             transport.foreignPending.clear()
-            transport.foreignPending += foreignWithdrawal(id = (3 + index).toByte(), net = net)
+            transport.foreignPending += foreignWithdrawal(id = (3 + index).toByte(), net = net, state = listed)
             transport.events.clear()
             assertEquals(null, store.attempts[account])
 
@@ -235,11 +236,19 @@ class WithdrawalExecutorTest {
                 WithdrawalScreen.NothingSent,
             )
 
-            assertIs<WithdrawalError.OtherWithdrawalPending>(failed.cause, "listed for $net")
+            assertIs<WithdrawalError.OtherWithdrawalPending>(failed.cause, "$listed for $net")
             assertNothingStarted()
-            assertEquals(1, pendingReads(), "listed for $net")
+            assertEquals(1, pendingReads(), "$listed for $net")
         }
     }
+
+    @Test
+    fun `a funded withdrawal to the same owner blocks a send of any amount, with no local record of it`() =
+        anyAmountIsBlockedWhileListed(SwapState.FUNDED)
+
+    @Test
+    fun `a created withdrawal to the same owner blocks a send of any amount, with no local record of it`() =
+        anyAmountIsBlockedWhileListed(SwapState.CREATED)
 
     @Test
     fun `a withdrawal pending to another address, a swap that isn't a withdrawal and another account's withdrawal don't block`() = runTest {
@@ -345,6 +354,12 @@ class WithdrawalExecutorTest {
         assertEquals(0, transport.withdrawals.size)
     }
 
+    /**
+     * Executor level only. The last step submits the same authorization again, which is how the executor funds a
+     * recorded send, and no entry point in the app does: each swipe authorizes anew, and [WithdrawSubmission]
+     * refuses it while this send is unresolved. What the app does is in
+     * `WithdrawSessionFundingTest`, "a created send held by a pending withdrawal stays held after it clears".
+     */
     @Test
     fun `a recovered created send isn't funded while another withdrawal is pending, nor after it clears until the swipe is delivered again`() = runTest {
         val authorization = leaveSendCreated()
