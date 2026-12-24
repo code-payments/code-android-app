@@ -161,6 +161,9 @@ class FakeWithdrawalTransport(var account: String?) : WithdrawalTransport {
     var onPriceSell: suspend () -> Unit = {}
     var onAwait: suspend () -> Unit = {}
 
+    /** Runs as a status read of one swap goes out, before the server answers it. */
+    var onSwapRead: suspend () -> Unit = {}
+
     /** Runs as a vault request goes out, before the server reads anything for it. */
     var onVaults: suspend () -> Unit = {}
 
@@ -354,6 +357,7 @@ class FakeWithdrawalTransport(var account: String?) : WithdrawalTransport {
 
     override suspend fun swap(owner: AccountCluster, swapId: SwapId): Result<SwapView> {
         events += "swap"
+        onSwapRead()
         swapLookupError?.let { return Result.failure(it) }
         val found = swaps[swapId]?.view?.takeUnless { getSwapMissing }
         return found?.let { Result.success(it) } ?: Result.failure(GetSwapError.NotFound())
