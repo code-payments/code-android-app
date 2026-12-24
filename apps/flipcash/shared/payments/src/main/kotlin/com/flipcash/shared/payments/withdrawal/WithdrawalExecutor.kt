@@ -25,6 +25,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 
 /** The Q43 class of a withdrawal that ended without sending, by when and why it stopped. */
 enum class WithdrawalFailure {
@@ -257,6 +258,7 @@ class WithdrawalExecutor @Inject constructor(
     private val transport: WithdrawalTransport,
     private val store: WithdrawalStore,
     private val trust: WithdrawalSettlementTrust = WithdrawalSettlementTrust.Unattested,
+    private val pause: WithdrawalPause = WithdrawalPause.Delay,
 ) {
     private val submitting = AtomicBoolean(false)
 
@@ -583,7 +585,7 @@ class WithdrawalExecutor @Inject constructor(
     }
 
     private suspend fun startSell(attempt: WithdrawalAttempt, owner: AccountCluster): Step {
-        val ready = when (val check = check(attempt, owner)) {
+        val ready = when (val check = checkAfterSales(attempt, owner)) {
             is Check.Ready -> check
             is Check.Stop -> return check.end(attempt)
             is Check.Hold -> return Step.Wait(check.cause)
@@ -616,7 +618,7 @@ class WithdrawalExecutor @Inject constructor(
     }
 
     private suspend fun startSend(attempt: WithdrawalAttempt, owner: AccountCluster): Step {
-        val ready = when (val check = check(attempt, owner)) {
+        val ready = when (val check = checkAfterSales(attempt, owner)) {
             is Check.Ready -> check
             is Check.Stop -> return check.end(attempt)
             is Check.Hold -> return Step.Wait(check.cause)
@@ -874,7 +876,7 @@ class WithdrawalExecutor @Inject constructor(
         fun unresolved(cause: Throwable) = Landing(attempt, null, cause)
         if (attempt.isMixed && !trust.attested()) return unresolved(WithdrawalError.ConversionsPaused())
         if (attempt.firstUnproven >= 0) return unresolved(WithdrawalError.ProceedsUnproven())
-        val ready = when (val check = check(attempt, owner)) {
+        val ready = when (val check = checkAfterSales(attempt, owner)) {
             is Check.Ready -> check
             is Check.Stop -> return unresolved(check.cause)
             is Check.Hold -> return unresolved(check.cause)
@@ -946,6 +948,11 @@ class WithdrawalExecutor @Inject constructor(
             val failure: WithdrawalFailure,
             val cause: Throwable,
             val balanceAtOrBelowFee: Boolean = false,
+            /**
+             * The Dollars are short after a sale, and nothing else changed: no fee, rate, quote, holding or price,
+             * which stop earlier. A wallet that is behind the sale can still make this up.
+             */
+            val waitsForBalance: Boolean = false,
         ) : Check {
             fun end(attempt: WithdrawalAttempt) = Step.End(attempt, failure, cause, balanceAtOrBelowFee)
         }
@@ -1035,7 +1042,10 @@ class WithdrawalExecutor @Inject constructor(
                 return Check.Stop(WithdrawalFailure.StaleRate, ComputeVerifiedFiatError.StaleRate())
             }
             val cause = WithdrawalError.Unplannable(plan.status, plan.failure)
-            return Check.Stop(WithdrawalFailure.FeeExceedsAmount, cause, balanceAtOrBelowFee = true)
+            // With a sale done and the fee and rate as reviewed, only the balances can have left this at or below
+            // the fee: a vault that still shows the Dollars from before the sale does that when they were all sold.
+            val behind = done > 0 && fee == terms.feeUsdMicros && rate.fx == terms.fx
+            return Check.Stop(WithdrawalFailure.FeeExceedsAmount, cause, balanceAtOrBelowFee = true, waitsForBalance = behind)
         }
         if (fee != terms.feeUsdMicros) {
             val failure = if (fee >= terms.grossUsdMicros) WithdrawalFailure.FeeExceedsAmount else WithdrawalFailure.StaleRate
@@ -1084,9 +1094,29 @@ class WithdrawalExecutor @Inject constructor(
         val available = (if (done == 0) terms.dollarsUsdMicros else dollars) + remaining.sumOf { it.proceedsUsdMicros }
         if (available < terms.grossUsdMicros) {
             val failure = if (sell == null) WithdrawalFailure.BalanceChanged else WithdrawalFailure.StaleRate
-            return Check.Stop(failure, WithdrawalError.DollarsShort(terms.grossUsdMicros, available))
+            val cause = WithdrawalError.DollarsShort(terms.grossUsdMicros, available)
+            return Check.Stop(failure, cause, waitsForBalance = done > 0)
         }
         return Check.Ready(rate, sell, dollars)
+    }
+
+    /**
+     * [check] for a step that comes after a sale. Every sale is proven final by then ([prove] runs first), but the
+     * Dollars it paid may not show in the vaults yet, so a balance that is short only now is read again, up to
+     * [BALANCE_RECHECKS] more times, [BALANCE_RECHECK_INTERVAL] apart, before it ends as it always has. Each read is
+     * the whole [check]: the session, fee, rate, quote and prices are looked at again, and anything but the same
+     * shortage ends or holds the swipe at once. It never starts a sale or a send and makes no ids, so waiting can't
+     * sell again or submit twice. A rise in the balance proves nothing: only [prove] counts a sale.
+     */
+    private suspend fun checkAfterSales(attempt: WithdrawalAttempt, owner: AccountCluster): Check {
+        var latest = check(attempt, owner)
+        var rechecks = 0
+        while (latest is Check.Stop && latest.waitsForBalance && rechecks < BALANCE_RECHECKS) {
+            pause.pause(BALANCE_RECHECK_INTERVAL)
+            rechecks++
+            latest = check(attempt, owner)
+        }
+        return latest
     }
 
     // endregion
@@ -1162,6 +1192,10 @@ class WithdrawalExecutor @Inject constructor(
         private const val MAX_RECHECKS = 2
 
         private val STATUS_RETRY = 50.milliseconds
+
+        /** How many more times a balance that is short after a sale is read: the first look, then 20 at 1 s. */
+        internal const val BALANCE_RECHECKS = 20
+        internal val BALANCE_RECHECK_INTERVAL = 1.seconds
 
         /** Whether Still Processing is due for an attempt started at [startedAtMillis]. */
         fun stillProcessing(startedAtMillis: Long, nowMillis: Long): Boolean =

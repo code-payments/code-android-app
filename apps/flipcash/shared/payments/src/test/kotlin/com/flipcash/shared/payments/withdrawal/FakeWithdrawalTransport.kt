@@ -128,6 +128,30 @@ class FakeWithdrawalTransport(var account: String?) : WithdrawalTransport {
     var lagAfterSale = 0
     var lag = 0
 
+    /**
+     * How many vault reads after a sale settles still show the Dollars from before it. Unlike [lagAfterSale], which
+     * only delays the account list, this delays the read the executor proves and re-checks a sale by. Every
+     * [vaults] call counts, including the one that proves the sale.
+     */
+    var vaultLagAfterSale = 0
+    private var vaultLag = 0
+    private var vaultDollars = 0L
+
+    /** How many times the vaults were read. */
+    var vaultReads = 0
+        private set
+
+    /** The vaults catch up: the next read shows the server's Dollars. */
+    fun settleVaults() {
+        vaultLag = 0
+    }
+
+    /** The next [reads] vault reads show [usdMicros] in Dollars, whatever the server holds. */
+    fun staleVaults(usdMicros: Long, reads: Int) {
+        vaultDollars = usdMicros
+        vaultLag = reads
+    }
+
     /** What a sale pays above or below its quote. */
     var proceedsDelta = 0L
 
@@ -224,7 +248,13 @@ class FakeWithdrawalTransport(var account: String?) : WithdrawalTransport {
         onVaults()
         events += "vaults"
         vaultError?.let { return Result.failure(it) }
-        val held = serverTokens + (Mint.usdf to serverDollars) - omitted
+        vaultReads++
+        if (vaultLag > 0) {
+            if (vaultLag != Int.MAX_VALUE) vaultLag--
+        } else {
+            vaultDollars = serverDollars
+        }
+        val held = serverTokens + (Mint.usdf to vaultDollars) - omitted
         (mints - held.keys).firstOrNull()?.let {
             return Result.failure(WithdrawalTransportError.UnusableAccounts("$it isn't listed"))
         }
@@ -431,6 +461,11 @@ class FakeWithdrawalTransport(var account: String?) : WithdrawalTransport {
             serverDollars -= swap.view.swapQuarks + swap.view.feeQuarks
         } else {
             serverTokens[from] = serverTokens.getValue(from) - swap.view.swapQuarks
+            if (vaultLagAfterSale > 0) {
+                // What the vaults show until the lag runs out: the Dollars from before this sale.
+                vaultDollars = serverDollars
+                vaultLag = vaultLagAfterSale
+            }
             serverDollars += swap.netUsdMicros + proceedsDelta
             lag = lagAfterSale
         }

@@ -16,4 +16,7 @@ internal abstract class WithdrawalExecutionModule {
 
     @Binds
     abstract fun bindWithdrawalTransport(impl: OpenCodeWithdrawalTransport): WithdrawalTransport
+
+    @Binds
+    abstract fun bindWithdrawalPause(impl: DelayingWithdrawalPause): WithdrawalPause
 }
