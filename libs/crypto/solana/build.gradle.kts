@@ -23,9 +23,9 @@ dependencies {
     implementation(libs.okhttp)
     implementation(libs.okhttp.logging.interceptor)
 
-    api("com.solanamobile:web3-solana:0.2.5")
-    api("com.solanamobile:rpc-core:0.2.9")
-    implementation("com.solanamobile:rpc-okiodriver:0.2.9")
+    api("com.solanamobile:web3-solana:0.3.1")
+    api("com.solanamobile:rpc-core:0.2.11")
+    implementation("com.solanamobile:rpc-okiodriver:0.2.11")
 
     implementation(libs.bundles.hilt)
     ksp(libs.bundles.hilt.compiler)
