@@ -21,6 +21,9 @@
 
     <!-- Nav bar title of the transaction details screen. -->
     <string name="title_txnDetails">Details</string>
+    <string name="title_txnDetails_withdrawalDetails">Withdrawal Details</string>
+    <string name="label_txnDetails_withdrawalAmount">Withdrawal amount</string>
+    <string name="label_txnDetails_amountSent">Amount sent</string>
 
     <!-- Transaction details headings: what the entry was, stated in the user's own voice. -->
     <string name="title_txnDetails_youTipped">You tipped</string>
@@ -61,6 +64,8 @@
     <string name="title_activity_withdrawal">Withdrawal</string>
     <string name="title_activity_withdrawalFailed">Withdrawal failed</string>
     <string name="label_activity_processing">Processing</string>
+    <!-- Under a withdrawal's title once it has left: "USDC on Solana · Today". -->
+    <string name="label_activity_withdrawalDestination">USDC on Solana</string>
 
     <!-- Transaction settlement states, as the Status row phrases them. -->
     <string name="label_txnDetails_status_pending">Pending</string>

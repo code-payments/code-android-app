@@ -27,6 +27,8 @@ import com.flipcash.services.models.chat.BlobAccessContext
 import com.flipcash.shared.common.ui.ContactAvatar
 import com.flipcash.shared.transactionhistory.generated.resources.Res as TxRes
 import com.flipcash.shared.transactionhistory.generated.resources.label_activity_processing
+import com.flipcash.shared.transactionhistory.generated.resources.label_activity_withdrawalDestination
+import com.flipcash.shared.transactionhistory.generated.resources.title_activity_withdrawal
 import com.flipcash.shared.transactionhistory.generated.resources.title_activity_withdrawalFailed
 import com.getcode.theme.CodeTheme
 import com.getcode.ui.core.addIf
@@ -161,13 +163,21 @@ fun MoneyActivityRow(
     // A withdrawal's own settlement speaks for the row: the server's text for it was written when
     // the debit landed, before the swap behind it had settled or failed.
     val settlement = item.settlement
+    // The server's own text ("Withdrew") names the debit, not the withdrawal: the row reads
+    // "Withdrawal" over where it went, or "Processing" while it is on its way.
     val title = when (settlement) {
+        null -> groupName ?: item.title
         WithdrawalSettlement.Failed -> stringResource(TxRes.string.title_activity_withdrawalFailed)
-        else -> groupName ?: item.title
+        else -> stringResource(TxRes.string.title_activity_withdrawal)
     }
-    val subtitle = when (settlement) {
-        WithdrawalSettlement.Pending ->
+    val subtitle = when {
+        settlement == WithdrawalSettlement.Pending ->
             moneyActivitySubtitle(stringResource(TxRes.string.label_activity_processing), day)
+        // Only a settled-or-unreadable entry that leaves as USDC names its destination; a failed
+        // one, or one that left as another currency, shows the day alone.
+        (settlement == WithdrawalSettlement.Completed || settlement == WithdrawalSettlement.Unknown) &&
+            item.leavesAsUsdc ->
+            moneyActivitySubtitle(stringResource(TxRes.string.label_activity_withdrawalDestination), day)
         else -> moneyActivitySubtitle(
             counterpartyName = item.counterpartyName.takeIf { groupName != null },
             day = day,

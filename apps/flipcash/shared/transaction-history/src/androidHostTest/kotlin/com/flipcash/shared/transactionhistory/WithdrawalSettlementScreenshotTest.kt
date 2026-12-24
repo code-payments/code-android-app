@@ -30,7 +30,7 @@ import com.getcode.opencode.compose.LocalExchange
 import com.getcode.opencode.model.financial.CurrencyCode
 import com.getcode.opencode.model.financial.Fiat
 import com.getcode.opencode.model.financial.LocalFiat
-import com.getcode.solana.keys.PublicKey
+import com.getcode.solana.keys.Mint
 import com.getcode.util.resources.FakeResourceHelper
 import kotlinx.datetime.TimeZone
 import org.junit.Before
@@ -60,7 +60,7 @@ class WithdrawalSettlementScreenshotTest {
     private val resources = FakeResourceHelper()
     private val detailsMapper = TransactionDetailsMapper(resources)
     private val itemMapper = TransactionItemMapper(resources)
-    private val destination = PublicKey.fromBase58("11111111111111111111111111111111")
+    private val destination = Mint.usdc
     private val at = Instant.fromEpochSeconds(1_700_000_000L)
 
     private fun fiat(v: Double) =

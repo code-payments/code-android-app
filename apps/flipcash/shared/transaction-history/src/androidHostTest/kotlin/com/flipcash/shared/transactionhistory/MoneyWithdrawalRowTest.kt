@@ -31,6 +31,7 @@ class MoneyWithdrawalRowTest {
         settlement: WithdrawalSettlement?,
         id: String = "0a0b",
         title: String = "Withdrew USDF",
+        leavesAsUsdc: Boolean = false,
     ) = TransactionListItem(
         id = id,
         messageId = listOf<Byte>(10, 11),
@@ -42,6 +43,7 @@ class MoneyWithdrawalRowTest {
         fee = null,
         canCancel = false,
         settlement = settlement,
+        leavesAsUsdc = leavesAsUsdc,
     )
 
     private fun show(
@@ -58,53 +60,69 @@ class MoneyWithdrawalRowTest {
         }
     }
 
-    private fun row(settlement: WithdrawalSettlement?) = composeRule.setContent {
-        FlipcashPreview { MoneyActivityRow(item(settlement), now = now, timeZone = TimeZone.UTC) }
+    private fun row(settlement: WithdrawalSettlement?, leavesAsUsdc: Boolean = false) = composeRule.setContent {
+        FlipcashPreview {
+            MoneyActivityRow(item(settlement, leavesAsUsdc = leavesAsUsdc), now = now, timeZone = TimeZone.UTC)
+        }
     }
 
     @Test
-    fun `a pending swap reads Processing under the day, though the outer entry completed`() {
-        row(WithdrawalSettlement.Pending)
+    fun `a pending swap reads Withdrawal over Processing, though the outer entry completed`() {
+        row(WithdrawalSettlement.Pending, leavesAsUsdc = true)
 
+        composeRule.onNodeWithText("Withdrawal").assertExists()
         composeRule.onNodeWithText("Processing · Today").assertExists()
+        composeRule.onNodeWithText("USDC on Solana · Today").assertDoesNotExist()
         composeRule.onNodeWithText("Withdrawal failed").assertDoesNotExist()
+        composeRule.onNodeWithText("Withdrew USDF").assertDoesNotExist()
     }
 
     @Test
     fun `a failed swap reads Withdrawal failed`() {
-        row(WithdrawalSettlement.Failed)
+        row(WithdrawalSettlement.Failed, leavesAsUsdc = true)
 
         composeRule.onNodeWithText("Withdrawal failed").assertExists()
         composeRule.onNodeWithText("Withdrew USDF").assertDoesNotExist()
         composeRule.onNodeWithText("Processing · Today").assertDoesNotExist()
+        composeRule.onNodeWithText("USDC on Solana · Today").assertDoesNotExist()
     }
 
     @Test
-    fun `a completed swap keeps the entry's own title and the day alone`() {
-        row(WithdrawalSettlement.Completed)
+    fun `a completed swap that leaves as USDC reads Withdrawal over USDC on Solana`() {
+        row(WithdrawalSettlement.Completed, leavesAsUsdc = true)
 
-        composeRule.onNodeWithText("Withdrew USDF").assertExists()
-        composeRule.onNodeWithText("Today").assertExists()
+        composeRule.onNodeWithText("Withdrawal").assertExists()
+        composeRule.onNodeWithText("USDC on Solana · Today").assertExists()
+        composeRule.onNodeWithText("Withdrew USDF").assertDoesNotExist()
         composeRule.onNodeWithText("Processing · Today").assertDoesNotExist()
         composeRule.onNodeWithText("Withdrawal failed").assertDoesNotExist()
+    }
+
+    @Test
+    fun `a completed swap that left as another currency does not claim USDC`() {
+        row(WithdrawalSettlement.Completed, leavesAsUsdc = false)
+
+        composeRule.onNodeWithText("Withdrawal").assertExists()
+        composeRule.onNodeWithText("Today").assertExists()
+        composeRule.onNodeWithText("USDC on Solana · Today").assertDoesNotExist()
     }
 
     @Test
     fun `an unknown swap is neither Processing nor failed`() {
-        row(WithdrawalSettlement.Unknown)
+        row(WithdrawalSettlement.Unknown, leavesAsUsdc = true)
 
-        composeRule.onNodeWithText("Withdrew USDF").assertExists()
-        composeRule.onNodeWithText("Today").assertExists()
+        composeRule.onNodeWithText("Withdrawal").assertExists()
         composeRule.onNodeWithText("Processing · Today").assertDoesNotExist()
         composeRule.onNodeWithText("Withdrawal failed").assertDoesNotExist()
     }
 
     @Test
-    fun `a legacy withdrawal with no swap keeps today's row`() {
+    fun `an entry that is not a withdrawal keeps its own title and the day alone`() {
         row(null)
 
         composeRule.onNodeWithText("Withdrew USDF").assertExists()
         composeRule.onNodeWithText("Today").assertExists()
+        composeRule.onNodeWithText("Withdrawal").assertDoesNotExist()
         composeRule.onNodeWithText("Processing · Today").assertDoesNotExist()
         composeRule.onNodeWithText("Withdrawal failed").assertDoesNotExist()
     }
@@ -135,6 +153,8 @@ class MoneyWithdrawalRowTest {
         // The section reads the real clock, so the feed row's day is a date, not "Today".
         composeRule.onNodeWithText("Processing").assertExists()
         composeRule.onAllNodesWithText("Processing · ", substring = true).assertCountEquals(1)
+        // The local record and the feed entry each read "Withdrawal".
+        composeRule.onAllNodesWithText("Withdrawal").assertCountEquals(2)
         composeRule.onNodeWithText("Cash received").assertExists()
     }
 

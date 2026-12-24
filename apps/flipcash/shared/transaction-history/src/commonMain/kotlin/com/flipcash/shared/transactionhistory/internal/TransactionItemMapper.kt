@@ -8,6 +8,7 @@ import com.flipcash.shared.transactionhistory.generated.resources.title_activity
 import com.flipcash.shared.transactionhistory.generated.resources.title_activity_sentBackTo
 import com.flipcash.shared.transactionhistory.generated.resources.title_activity_tipFrom
 import com.flipcash.app.core.feed.ActivityFeedMessageWithToken
+import com.getcode.solana.keys.Mint
 import com.flipcash.app.core.feed.MessageMetadata
 import com.flipcash.app.core.feed.MessageSubstitution
 import com.flipcash.services.models.BoostedReaction
@@ -84,6 +85,10 @@ internal class TransactionItemMapper @Inject constructor(
             amount = msg.amount,
             fee = convert?.fee,
             settlement = (meta as? MessageMetadata.WithdrewCrypto)?.settlement(msg.state),
+            leavesAsUsdc = (meta as? MessageMetadata.WithdrewCrypto)?.let { withdrawal ->
+                withdrawal.swapMetadata?.let { it.toMint == Mint.usdc }
+                    ?: (token?.address.let { it == Mint.usdc || it == Mint.usdf })
+            } == true,
             canCancel = (meta as? MessageMetadata.IndirectlySentCrypto)?.canCancel == true,
             returnChatId = returnedPaymentOf(meta)?.chatId,
             chatId = chatId,

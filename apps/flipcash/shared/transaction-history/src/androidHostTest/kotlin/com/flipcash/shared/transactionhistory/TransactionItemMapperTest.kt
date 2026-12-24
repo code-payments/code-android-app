@@ -624,4 +624,41 @@ class TransactionItemMapperTest {
             TransactionRouter.forChats { error("no chat lookup expected") }.routeFor(item),
         )
     }
+
+    private val OtherMint = Mint("11111111111111111111111111111111")
+
+    private fun withdrawalLeaving(toMint: Mint) = MessageMetadata.WithdrewCrypto(
+        SwappedCryptoMetadata(
+            from = LocalFiat(Fiat(20.0, CurrencyCode.USD), Fiat(20.0, CurrencyCode.USD)),
+            toMint = toMint,
+            toAmount = null,
+            fee = Fiat(0.5, CurrencyCode.USD),
+            swapState = SwapState.SUCCEEDED,
+        ),
+    )
+
+    private fun leavesAsUsdc(metadata: MessageMetadata.WithdrewCrypto, token: Token?) =
+        mapper.map(ActivityFeedMessageWithToken(feedMessage(metadata), token = token) to cached).leavesAsUsdc
+
+    @Test
+    fun `a withdrawal swapped to USDC leaves as USDC`() {
+        assertEquals(true, leavesAsUsdc(withdrawalLeaving(Mint.usdc), token = null))
+    }
+
+    @Test
+    fun `a withdrawal swapped to another mint does not leave as USDC, whatever the token`() {
+        assertEquals(false, leavesAsUsdc(withdrawalLeaving(OtherMint), token = usdfToken()))
+    }
+
+    @Test
+    fun `a legacy dollar withdrawal leaves as USDC and one with no token makes no claim`() {
+        assertEquals(true, leavesAsUsdc(MessageMetadata.WithdrewCrypto(), token = usdfToken()))
+        assertEquals(false, leavesAsUsdc(MessageMetadata.WithdrewCrypto(), token = null))
+    }
+
+    @Test
+    fun `a legacy withdrawal of a non-dollar token does not leave as USDC`() {
+        val other = token(address = OtherMint, name = "Jeffy", symbol = "JEFFY")
+        assertEquals(false, leavesAsUsdc(MessageMetadata.WithdrewCrypto(), token = other))
+    }
 }
