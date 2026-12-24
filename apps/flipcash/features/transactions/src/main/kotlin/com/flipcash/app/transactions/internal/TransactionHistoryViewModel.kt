@@ -1,7 +1,9 @@
 package com.flipcash.app.transactions.internal
 
 import androidx.lifecycle.viewModelScope
+import com.flipcash.app.core.feed.ActivityFeedMessageWithToken
 import com.flipcash.shared.transactionhistory.ActivityFeedCoordinator
+import com.flipcash.shared.transactionhistory.TransactionListItem
 import com.flipcash.app.core.extensions.onResult
 import com.flipcash.app.core.feed.ActivityFeedMessage
 import com.flipcash.app.core.feed.MessageMetadata
@@ -35,7 +37,7 @@ import javax.inject.Inject
 @HiltViewModel
 class TransactionHistoryViewModel @Inject constructor(
     tokenCoordinator: TokenCoordinator,
-    feedCoordinator: ActivityFeedCoordinator,
+    private val feedCoordinator: ActivityFeedCoordinator,
     transactionController: TransactionOperations,
     featureFlags: FeatureFlagController,
     userManager: UserManager,
@@ -132,6 +134,10 @@ class TransactionHistoryViewModel @Inject constructor(
                 }
             ).launchIn(viewModelScope)
     }
+
+    /** The withdrawal row for [item], read as Money reads it; null for any other entry. */
+    fun withdrawalRowOf(item: ActivityFeedMessageWithToken): TransactionListItem? =
+        feedCoordinator.withdrawalRowOf(item)
 
     val transactions = stateFlow.mapNotNull { it.mint }
         .distinctUntilChanged()
