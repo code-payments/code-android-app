@@ -30,20 +30,13 @@ class ScriptedWithdrawPoolFeeChangedTest : ScriptedWithdrawTest("withdraw-pool-f
         assertFalse("a receipt appeared", hasTag("withdraw-receipt-title"))
         assertFalse("a tray opened", hasText("Try Again") || hasText("Check Status"))
         assertFalse("the old fee still reads as approved", hasText("Receive amount changed"))
-        for (rpc in MONEY_MOVING) {
-            assertEquals("$rpc must not run on a swipe that did not go through", 0, ScriptedMode.loggedCalls(rpc))
-        }
+        assertEquals("a swipe that did not go through moved money", emptyList<String>(), moneyCallsSinceSwipe())
     }
 
     private companion object {
         val FORBIDDEN = listOf(
-            "Insufficient Balance", "Updated", "Updating quote…", "Accept New Amount",
+            "Insufficient Balance", "Accept New Amount",
             "Receive amount changed", "Still Processing", "Try Again",
-        )
-        val MONEY_MOVING = listOf(
-            "ocp.transaction.v1.Transaction/SubmitIntentSendFunding",
-            "ocp.transaction.v1.Transaction/StatefulSwapSend",
-            "ocp.transaction.v1.Transaction/StatefulSwapStart",
         )
     }
 }

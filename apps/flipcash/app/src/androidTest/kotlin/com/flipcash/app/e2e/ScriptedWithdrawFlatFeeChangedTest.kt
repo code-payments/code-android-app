@@ -43,20 +43,13 @@ class ScriptedWithdrawFlatFeeChangedTest : ScriptedWithdrawTest("withdraw-flat-f
             compose.onAllNodes(hasContentDescription(SWIPE) and isEnabled())
                 .fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
         }
-        for (rpc in MONEY_MOVING) {
-            assertEquals("$rpc must not run on a fee-only change", 0, ScriptedMode.loggedCalls(rpc))
-        }
+        assertEquals("money moved without a new swipe", emptyList<String>(), moneyCallsSinceSwipe())
     }
 
     private companion object {
         val FORBIDDEN = listOf(
             "Insufficient Balance", "Updated", "Updating quote…", "Accept New Amount",
             "Receive amount changed", "Still Processing", "Try Again",
-        )
-        val MONEY_MOVING = listOf(
-            "ocp.transaction.v1.Transaction/SubmitIntentSendFunding",
-            "ocp.transaction.v1.Transaction/StatefulSwapSend",
-            "ocp.transaction.v1.Transaction/StatefulSwapStart",
         )
     }
 }

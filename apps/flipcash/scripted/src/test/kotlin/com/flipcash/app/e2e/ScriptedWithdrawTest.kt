@@ -170,6 +170,8 @@ class ScriptedWithdrawTest {
             val out = Replies().also { run.server.handle(STATEFUL_SWAP, it) }
             assertEquals(Status.Code.FAILED_PRECONDITION, out.status, id)
             assertEquals("$STATEFUL_SWAP violation", run.lines.last(), id)
+            // The device tests count money calls this way, so a raw call no alias names must be in it.
+            assertEquals(listOf("$STATEFUL_SWAP violation"), run.armed.log.moneyCalls(), id)
             assertEquals(1, run.violations.size, id)
         }
     }

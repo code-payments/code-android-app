@@ -27,21 +27,13 @@ class ScriptedWithdrawFlatFeeUnavailableTest : ScriptedWithdrawTest("withdraw-fl
         assertTrue("shown after a swipe that did not go through: $seen", seen.isEmpty())
         assertFalse("a receipt appeared", hasTag("withdraw-receipt-title"))
         assertFalse("a tray opened", hasText("Try Again") || hasText("Check Status"))
-
-        for (rpc in MONEY_MOVING) {
-            assertEquals("$rpc must not run on a swipe that did not go through", 0, ScriptedMode.loggedCalls(rpc))
-        }
+        assertEquals("a swipe that did not go through moved money", emptyList<String>(), moneyCallsSinceSwipe())
     }
 
     private companion object {
         val FORBIDDEN = listOf(
             "Insufficient Balance", "Updated", "Updating quote…", "Accept New Amount",
             "Receive amount changed", "Still Processing", "Try Again",
-        )
-        val MONEY_MOVING = listOf(
-            "ocp.transaction.v1.Transaction/SubmitIntentSendFunding",
-            "ocp.transaction.v1.Transaction/StatefulSwapSend",
-            "ocp.transaction.v1.Transaction/StatefulSwapStart",
         )
     }
 }

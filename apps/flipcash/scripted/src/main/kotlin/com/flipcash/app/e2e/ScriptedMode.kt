@@ -153,6 +153,9 @@ object ScriptedMode {
     fun loggedCalls(method: String): Int =
         arming?.armed?.log?.lines().orEmpty().count { it.startsWith("$method ") }
 
+    /** Every swap and intent call in the log so far, under its wire method or an alias. */
+    fun loggedMoneyCalls(): List<String> = arming?.armed?.log?.moneyCalls().orEmpty()
+
     /** A plain launch built a real channel; arming after this fails closed. */
     internal fun noteRealChannel() = process.noteRealChannel()
 

@@ -13,9 +13,12 @@ class ScriptedWithdrawDollarsTest : ScriptedWithdrawTest("withdraw-dollars") {
         assertSubmitting()
         assertReceiptAndFinish("\$9.75 USDC")
         assertEquals("the send went out more than once", 1, ScriptedMode.loggedCalls(SEND))
+        // The fee tests expect this list empty; here it must hold the send, or that check proves nothing.
+        assertEquals(listOf("$SWAP ok", "$SEND ok"), moneyCallsSinceSwipe().sorted())
     }
 
     private companion object {
+        const val SWAP = "ocp.transaction.v1.Transaction/StatefulSwapSend"
         const val SEND = "ocp.transaction.v1.Transaction/SubmitIntentSendFunding"
     }
 }

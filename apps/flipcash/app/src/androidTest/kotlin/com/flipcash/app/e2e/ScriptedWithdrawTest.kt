@@ -40,6 +40,7 @@ import org.junit.Assert.assertTrue
 @OptIn(ExperimentalTestApi::class)
 abstract class ScriptedWithdrawTest(scenario: String) : ScriptedUiTest(scenario) {
     private var flow: android.app.Activity? = null
+    private var moneyCallsBeforeSwipe: Int? = null
 
     private val instrumentation get() = InstrumentationRegistry.getInstrumentation()
 
@@ -126,10 +127,16 @@ abstract class ScriptedWithdrawTest(scenario: String) : ScriptedUiTest(scenario)
     protected fun swipeToWithdraw() {
         val swipe = hasContentDescription(SWIPE) and isEnabled()
         await("an armed swipe") { compose.onAllNodes(swipe).fetchSemanticsNodes().isNotEmpty() }
+        // Sign-in opens the accounts with a SubmitIntent, so only what follows the first swipe counts.
+        if (moneyCallsBeforeSwipe == null) moneyCallsBeforeSwipe = ScriptedMode.loggedMoneyCalls().size
         compose.onNode(swipe).performTouchInput {
             swipeRight(startX = width * 0.09f, endX = width * 0.96f, durationMillis = 450)
         }
     }
+
+    /** The swap and intent calls the server saw since the first swipe, scripted or not. */
+    protected fun moneyCallsSinceSwipe(): List<String> =
+        ScriptedMode.loggedMoneyCalls().drop(checkNotNull(moneyCallsBeforeSwipe) { "nothing was swiped" })
 
     protected fun assertSubmitting() {
         await("Submitting withdrawal") { hasTag("withdraw-submitting") }
