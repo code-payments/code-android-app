@@ -14,6 +14,8 @@ import javax.inject.Inject
  */
 class WithdrawalAuthorizer @Inject constructor(
     private val transport: WithdrawalTransport,
+    private val store: WithdrawalStore,
+    private val clock: WithdrawalClock = WithdrawalClock.System,
 ) {
     /**
      * The balances and fee to build [owner]'s card from in [currency]: the server's own account list,
@@ -85,6 +87,7 @@ class WithdrawalAuthorizer @Inject constructor(
             )
         }
         val dollars = plan.legs.filter { !it.conversion }.sumOf { checkNotNull(it.quarks).soldUsdMicros }
+        if (sells.isNotEmpty() && proceedsNotShownYet(owner, holdings.dollarsUsdMicros)) return outdated("funding")
         if (holdings.dollarsUsdMicros < dollars || sells.any { holdings.heldQuarks(it.from) < it.quarks }) {
             return outdated("funding")
         }
@@ -113,7 +116,29 @@ class WithdrawalAuthorizer @Inject constructor(
         )
     }
 
+    /**
+     * A withdrawal that ended while holding sales that were already final leaves no attempt to remember them, and
+     * the balances can lag those sales: a token that is gone from the account list next to Dollars that still
+     * show what they were before. Planned over that, the same token would be sold again. So while the Dollars
+     * still equal what one of those sales was made over, for at most [HOLD_MILLIS] after the result was kept,
+     * a review that would sell is outdated. It clears as soon as the Dollars move, and when the time is up
+     * whatever the balances show is taken as the account's.
+     */
+    private suspend fun proceedsNotShownYet(owner: AccountCluster, dollarsUsdMicros: Long): Boolean {
+        val stored = store.read(owner.withdrawalAccount) as? StoredWithdrawal.Available ?: return false
+        val now = clock.nowMillis()
+        return stored.results.any { result ->
+            val held = result.heldSales ?: return@any false
+            now - held.releasedAtMillis in 0 until HOLD_MILLIS && dollarsUsdMicros in held.dollarsBeforeUsdMicros
+        }
+    }
+
     private fun accountChanged(): Result<Nothing> = Result.failure(WithdrawalError.AccountChanged())
 
     private fun outdated(what: String): Result<Nothing> = Result.failure(WithdrawalError.ReviewOutdated(what))
+
+    companion object {
+        /** The longest a released sale's missing proceeds stop a review from selling again. */
+        const val HOLD_MILLIS: Long = 60_000
+    }
 }

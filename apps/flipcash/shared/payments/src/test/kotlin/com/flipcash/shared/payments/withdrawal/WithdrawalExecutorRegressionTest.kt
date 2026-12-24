@@ -59,6 +59,10 @@ class WithdrawalExecutorRegressionTest {
     private val dir: File = createTempDirectory("withdrawal-probes").toFile()
     private val transport = FakeWithdrawalTransport(account)
     private var process: Job = SupervisorJob()
+    /** Moved on by a test that models a later swipe, so a sale released earlier no longer holds a review back. */
+    private var nowMillis = 1_000_000L
+    private val clock = WithdrawalClock { nowMillis }
+
     private var store = openStore()
     private var trusted = true
     private var executor = newExecutor()
@@ -72,7 +76,7 @@ class WithdrawalExecutorRegressionTest {
         ),
     )
 
-    private fun newExecutor() = WithdrawalExecutor(transport, store, trust = { trusted })
+    private fun newExecutor() = WithdrawalExecutor(transport, store, trust = { trusted }, clock = clock)
 
     /** Ends the process and starts another on the same file. */
     private suspend fun recreateProcess() {
@@ -101,10 +105,10 @@ class WithdrawalExecutorRegressionTest {
 
     private suspend fun stored() = assertIs<StoredWithdrawal.Available>(store.read(account))
 
-    private suspend fun card() = WithdrawalAuthorizer(transport).review(owner, transport.verifiedRate!!.currency)
+    private suspend fun card() = WithdrawalAuthorizer(transport, store, clock).review(owner, transport.verifiedRate!!.currency)
 
     private suspend fun authorize(card: WithdrawalFundingInputs, amount: Long) =
-        WithdrawalAuthorizer(transport).authorize(owner, card, amount, destination, destinationOwner)
+        WithdrawalAuthorizer(transport, store, clock).authorize(owner, card, amount, destination, destinationOwner)
 
     private suspend fun review(amount: Long) = authorize(card().getOrThrow(), amount).getOrThrow()
 
@@ -922,6 +926,7 @@ class WithdrawalExecutorRegressionTest {
     @Test
     fun `a send that failed after a conversion keeps the Dollars, and a new review sells nothing`() = runTest {
         for (ended in listOf(SwapState.FAILED, SwapState.CANCELLED)) {
+            nowMillis += WithdrawalAuthorizer.HOLD_MILLIS
             val sellsBefore = transport.sells.size
             val authorization = reviewOneSell()
             transport.withdrawScripts += Submit.Accept(Await.Hang)
@@ -1029,6 +1034,7 @@ class WithdrawalExecutorRegressionTest {
     @Test
     fun `terms that change once a second sell is written down end as a partial conversion, and are not retried`() = runTest {
         for ((what, drift) in drifts) {
+            nowMillis += WithdrawalAuthorizer.HOLD_MILLIS
             transport.verifiedRate = cad(1.40)
             transport.serverDollars = 2_000_000
             transport.hold(moony, 3_000_000)

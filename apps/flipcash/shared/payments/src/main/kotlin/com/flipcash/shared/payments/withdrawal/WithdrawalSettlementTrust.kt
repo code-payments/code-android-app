@@ -16,10 +16,12 @@ enum class WithdrawalAvailability {
 
 /**
  * Whether the server being talked to credits a sale to the seller's Dollars before it reports that sale
- * finalised, and answers GetSwap and GetTokenAccountInfos from the one database that did both. A sale's
- * Dollars can only be proven on such a server, and nothing it answers says whether it is one.
+ * finalised, and answers GetSwap and GetTokenAccountInfos from the one database that did both. Only on such a
+ * server does a final GetSwap answer mean that a balance read started after it includes the sale's Dollars, and
+ * nothing it answers says whether it is one. Even there a read can lag behind, so a sale shown final is not a
+ * balance that shows its proceeds.
  *
- * Saying so only lets [WithdrawalExecutor] try the proof. It skips none of its checks.
+ * Saying so only lets [WithdrawalExecutor] go on after a sale shown final. It skips none of its checks.
  */
 fun interface WithdrawalSettlementTrust {
     fun attested(): Boolean

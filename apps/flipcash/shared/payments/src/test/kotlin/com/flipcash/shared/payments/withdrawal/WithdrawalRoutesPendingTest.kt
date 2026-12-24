@@ -41,12 +41,13 @@ class WithdrawalRoutesPendingTest {
     private val unrelatedOwner = PublicKey(List(32) { 30 })
 
     private val transport = FakeWithdrawalTransport(account)
-    private val executor = WithdrawalExecutor(transport, InMemoryWithdrawalStore(), trust = { true })
+    private val store = InMemoryWithdrawalStore()
+    private val executor = WithdrawalExecutor(transport, store, trust = { true })
     private val guard = LegacyWithdrawalGuard(transport)
 
     private suspend fun review(amount: Long = 5_000_000, toOwner: PublicKey = destinationOwner): WithdrawalAuthorization {
         transport.serverDollars = 10_000_000
-        val authorizer = WithdrawalAuthorizer(transport)
+        val authorizer = WithdrawalAuthorizer(transport, store)
         val inputs = authorizer.review(owner, transport.verifiedRate!!.currency).getOrThrow()
         return authorizer.authorize(owner, inputs, amount, destination, toOwner).getOrThrow()
     }

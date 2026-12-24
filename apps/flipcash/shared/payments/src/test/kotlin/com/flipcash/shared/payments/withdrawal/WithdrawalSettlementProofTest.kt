@@ -54,7 +54,7 @@ class WithdrawalSettlementProofTest {
     private val unattested = WithdrawalExecutor(transport, store, trust = WithdrawalSettlementTrust.Unattested)
 
     private suspend fun review(amount: Long): WithdrawalAuthorization {
-        val authorizer = WithdrawalAuthorizer(transport)
+        val authorizer = WithdrawalAuthorizer(transport, store)
         val card = authorizer.review(owner, transport.verifiedRate!!.currency).getOrThrow()
         return authorizer.authorize(owner, card, amount, destination, destinationOwner).getOrThrow()
     }
@@ -287,8 +287,9 @@ class WithdrawalSettlementProofTest {
         assertEquals(2, sales.size)
         for (sale in sales) {
             assertEquals(listOf("sell", "await", "swap", "vaults"), transport.events.drop(sale).take(4))
-            // And before it, so the sale isn't made into a vault the server doesn't track.
-            assertTrue("vaults" in transport.events.take(sale).takeLastWhile { it != "refresh" })
+            // And before it, so the sale isn't made into a vault the server doesn't track. For the second sale that
+            // read is the first one's proving read, which the check before it uses.
+            assertTrue("vaults" in transport.events.take(sale).takeLastWhile { it != "sell" })
         }
     }
 

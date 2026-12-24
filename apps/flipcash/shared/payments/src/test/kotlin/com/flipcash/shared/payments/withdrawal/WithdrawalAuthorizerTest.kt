@@ -28,10 +28,10 @@ class WithdrawalAuthorizerTest {
     private val transport = FakeWithdrawalTransport(accountKey.base58())
 
     private suspend fun reviewed(): WithdrawalFundingInputs =
-        WithdrawalAuthorizer(transport).review(owner, transport.verifiedRate!!.currency).getOrThrow()
+        WithdrawalAuthorizer(transport, InMemoryWithdrawalStore()).review(owner, transport.verifiedRate!!.currency).getOrThrow()
 
     private suspend fun authorize(reviewed: WithdrawalFundingInputs, amount: Long) =
-        WithdrawalAuthorizer(transport).authorize(owner, reviewed, amount, destination, destinationOwner)
+        WithdrawalAuthorizer(transport, InMemoryWithdrawalStore()).authorize(owner, reviewed, amount, destination, destinationOwner)
 
     private fun assertOutdated(what: String, result: Result<WithdrawalAuthorization>) {
         assertEquals("$what changed since the review", assertIs<WithdrawalError.ReviewOutdated>(result.exceptionOrNull()).message)
@@ -131,7 +131,7 @@ class WithdrawalAuthorizerTest {
             override suspend fun rate(currency: CurrencyCode) = transport.rate(currency).also { asked += "rate" }
         }
 
-        val result = WithdrawalAuthorizer(over).authorize(owner, card, 5_000_000, destination, destinationOwner)
+        val result = WithdrawalAuthorizer(over, InMemoryWithdrawalStore()).authorize(owner, card, 5_000_000, destination, destinationOwner)
 
         assertIs<WithdrawalError.AccountChanged>(result.exceptionOrNull())
         assertEquals(emptyList(), asked)
@@ -150,7 +150,7 @@ class WithdrawalAuthorizerTest {
                 override suspend fun feeUsdMicros() = answer.also { signedIn = false }
             }
 
-            val result = WithdrawalAuthorizer(ending).authorize(owner, card, 5_000_000, destination, destinationOwner)
+            val result = WithdrawalAuthorizer(ending, InMemoryWithdrawalStore()).authorize(owner, card, 5_000_000, destination, destinationOwner)
 
             assertIs<WithdrawalError.AccountChanged>(result.exceptionOrNull(), "fee $answer")
             assertEquals(emptyList(), transport.events, "fee $answer")
@@ -169,7 +169,7 @@ class WithdrawalAuthorizerTest {
                 transport.priceSells(quarks, rate).also { pricings++ }
         }
 
-        val result = WithdrawalAuthorizer(ending).authorize(owner, card, 5_000_000, destination, destinationOwner)
+        val result = WithdrawalAuthorizer(ending, InMemoryWithdrawalStore()).authorize(owner, card, 5_000_000, destination, destinationOwner)
 
         assertEquals(2, pricings)
         assertIs<WithdrawalError.AccountChanged>(result.exceptionOrNull())

@@ -9,6 +9,7 @@ import com.getcode.solana.keys.PublicKey
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import java.io.File
 import kotlin.io.path.createTempDirectory
@@ -301,6 +302,32 @@ class DataStoreWithdrawalStoreTest {
         )) {
             assertFailsWith<IllegalArgumentException>(bad) { WithdrawalCodec.attempt(bad) }
         }
+    }
+
+    @Test
+    fun `the sales a result let go of are kept with it and read back`() = runBlocking {
+        val held = WithdrawalHeldSales(releasedAtMillis = 1_700_000_000_000, dollarsBeforeUsdMicros = listOf(1_000_000, 2_500_000))
+        val result = WithdrawalResult(
+            attempt.authorization, 1, failure = WithdrawalFailure.BalanceChanged, completedSells = 2, heldSales = held,
+        )
+        val plain = WithdrawalResult(authorization(ACCOUNT, "review-2"), 2)
+        assertEquals(listOf(result, plain), WithdrawalCodec.results(WithdrawalCodec.encode(listOf(result, plain))))
+
+        assertTrue(store.finish(ACCOUNT, null, result))
+        assertEquals(held, read().result("review-1")?.heldSales)
+    }
+
+    @Test
+    fun `results written before sales were remembered still read, with none held`() {
+        val result = WithdrawalResult(
+            attempt.authorization, 1, failure = WithdrawalFailure.BalanceChanged, completedSells = 1,
+            heldSales = WithdrawalHeldSales(1_700_000_000_000, listOf(1_000_000)),
+        )
+        val text = WithdrawalCodec.encode(listOf(result))
+        val older = text.lines().filterNot { it.startsWith("held=") }.joinToString("\n")
+        assertNotEquals(text, older)
+
+        assertEquals(listOf(result.copy(heldSales = null)), WithdrawalCodec.results(older))
     }
 
     private companion object {

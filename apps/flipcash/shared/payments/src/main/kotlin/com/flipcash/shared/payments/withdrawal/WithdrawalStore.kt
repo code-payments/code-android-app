@@ -227,6 +227,7 @@ internal object WithdrawalCodec {
                 result.balanceAtOrBelowFee, result.reported, result.seen,
             )
             authorization(result.authorization)
+            result.heldSales?.let { row("held", it.releasedAtMillis, *it.dollarsBeforeUsdMicros.toTypedArray()) }
         }
     }
 
@@ -272,6 +273,14 @@ internal object WithdrawalCodec {
                         // Five fields: written when one mark meant both.
                         seen = (fields.getOrNull(5) ?: fields[4]).toBooleanStrict(),
                         authorization = rows.authorization(),
+                        // Absent on a result that kept no sale, and on one written before sales were remembered.
+                        heldSales = if (rows.next == "held") {
+                            rows.take("held", 2..MAX_HELD).let { held ->
+                                WithdrawalHeldSales(held[0].toLong(), held.drop(1).map(String::toLong))
+                            }
+                        } else {
+                            null
+                        },
                     ),
                 )
             }
@@ -356,5 +365,6 @@ internal object WithdrawalCodec {
     }
 
     private const val SENT = "Sent"
+    private const val MAX_HELD = 33
     private const val NOT_KEPT = "none"
 }

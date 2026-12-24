@@ -87,10 +87,10 @@ class WithdrawalPricingApprovalTest {
     }
 
     private suspend fun Wallet.review(): WithdrawalFundingInputs =
-        WithdrawalAuthorizer(signed).review(owner, transport.verifiedRate!!.currency).getOrThrow()
+        WithdrawalAuthorizer(signed, store).review(owner, transport.verifiedRate!!.currency).getOrThrow()
 
     private suspend fun Wallet.authorize(card: WithdrawalFundingInputs, amount: Long): Result<WithdrawalAuthorization> =
-        WithdrawalAuthorizer(signed).authorize(owner, card, amount, destination, destinationOwner)
+        WithdrawalAuthorizer(signed, store).authorize(owner, card, amount, destination, destinationOwner)
 
     /** Reviews [amount] and approves it, checking that every figure approved is the one on the card. */
     private suspend fun Wallet.approve(

@@ -65,10 +65,10 @@ class WithdrawalFinalPriceTest {
         server.pools.getValue(mint).supply = quarks
     }
 
-    private suspend fun card() = WithdrawalAuthorizer(signed).review(owner, server.verifiedRate!!.currency).getOrThrow()
+    private suspend fun card() = WithdrawalAuthorizer(signed, store).review(owner, server.verifiedRate!!.currency).getOrThrow()
 
     private suspend fun review(amount: Long): WithdrawalAuthorization =
-        WithdrawalAuthorizer(signed).authorize(owner, card(), amount, destination, destinationOwner).getOrThrow()
+        WithdrawalAuthorizer(signed, store).authorize(owner, card(), amount, destination, destinationOwner).getOrThrow()
 
     private suspend fun submit(authorization: WithdrawalAuthorization, at: Long = SWIPE) =
         executor.submit(authorization, owner, at)

@@ -99,7 +99,7 @@ class WithdrawSessionFundingTest {
             resolving = network,
             polls = polls,
         )
-        private val authorizer = WithdrawalAuthorizer(transport)
+        private val authorizer = WithdrawalAuthorizer(transport, store)
         val submission = WithdrawSubmission(
             WithdrawalExecutor(transport, store, trust = { true }),
             analytics,

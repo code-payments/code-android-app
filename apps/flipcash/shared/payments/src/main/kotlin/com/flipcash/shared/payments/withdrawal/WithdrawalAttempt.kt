@@ -104,8 +104,10 @@ enum class WithdrawalSellState {
     Settled,
 
     /**
-     * The server reported it finalised, and a balance read that started after that answer came from Dollars
-     * the server tracks. Any balance read from then on includes its proceeds.
+     * GetSwap reported it FINALIZED under exactly the terms that were signed. On a server that credits a sale
+     * before it reports it final, a balance read that starts after such an answer includes the proceeds, so each
+     * balance read after a sale is preceded by one. A read that is already under way, or one served from a lagging
+     * copy, may still not show them: this says nothing about any balance read so far.
      */
     Proven,
 }
@@ -114,8 +116,9 @@ enum class WithdrawalSellState {
  * A sell of [AuthorizedSell.quarks] under ids chosen before the call. It was priced at [soldUsdMicros],
  * delivering [proceedsUsdMicros]. When it may have been signed at more than one price, these are the ones with
  * the highest fee. [soldUsdMicros] is null on a record written before it was kept. [heldQuarks] of [from] and
- * [dollarsUsdMicros] are the balances just before it. They are a record only: how far a balance has moved
- * since says nothing about this sale.
+ * [dollarsUsdMicros] are the balances just before it. How far a balance has moved since says nothing about this
+ * sale, but a balance that still equals [dollarsUsdMicros] shortly after it is final hasn't shown its proceeds yet:
+ * [WithdrawalHeldSales] keeps that figure for [WithdrawalAuthorizer] when a result releases the sale.
  */
 data class WithdrawalSellRecord(
     val from: Mint,
@@ -162,9 +165,22 @@ data class WithdrawalAttempt(
 }
 
 /**
+ * What a result that let go of final sales remembers, so a new review isn't planned over balances that haven't
+ * caught up with them. A sale being final doesn't mean the account list or the vaults show its proceeds yet,
+ * and a withdrawal that ends first has no attempt left to remind anyone. [dollarsBeforeUsdMicros] are the Dollars
+ * each of those sales was made over, and [releasedAtMillis] is when the result was written. While the Dollars
+ * still equal one of them, [WithdrawalAuthorizer.HOLD_MILLIS] at most after that, the proceeds are taken as not
+ * there yet and a review that would sell again is outdated.
+ */
+data class WithdrawalHeldSales(
+    val releasedAtMillis: Long,
+    val dollarsBeforeUsdMicros: List<Long>,
+)
+
+/**
  * How the swipe at [startedAtMillis] ended. [failure] is null when it was sent. [reported] is set once its
  * outcome is in analytics, and [seen] once a screen has shown it. Until both are, an outcome lost with
- * the process is delivered again.
+ * the process is delivered again. [heldSales] is set on a failure that let go of final sales.
  */
 data class WithdrawalResult(
     val authorization: WithdrawalAuthorization,
@@ -174,6 +190,7 @@ data class WithdrawalResult(
     val balanceAtOrBelowFee: Boolean = false,
     val reported: Boolean = false,
     val seen: Boolean = false,
+    val heldSales: WithdrawalHeldSales? = null,
 ) {
     /** It moved money, so this authorization never runs again and nothing replaces this result. */
     val isFinal: Boolean get() = failure == null || completedSells > 0

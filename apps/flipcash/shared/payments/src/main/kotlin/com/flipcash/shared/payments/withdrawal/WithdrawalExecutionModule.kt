@@ -19,4 +19,7 @@ internal abstract class WithdrawalExecutionModule {
 
     @Binds
     abstract fun bindWithdrawalPause(impl: DelayingWithdrawalPause): WithdrawalPause
+
+    @Binds
+    abstract fun bindWithdrawalClock(impl: SystemWithdrawalClock): WithdrawalClock
 }

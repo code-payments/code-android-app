@@ -59,7 +59,7 @@ class WithdrawLifetimeTest {
     }
 
     private suspend fun authorize(amount: Long): Result<WithdrawalAuthorization> {
-        val authorizer = WithdrawalAuthorizer(transport)
+        val authorizer = WithdrawalAuthorizer(transport, store)
         val inputs = authorizer.review(owner, CurrencyCode.USD).getOrThrow()
         return authorizer.authorize(owner, inputs, amount, PublicKey(List(32) { 22 }), PublicKey(List(32) { 21 }))
     }
