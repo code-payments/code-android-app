@@ -60,8 +60,8 @@ class WithdrawRepeatTest {
         withdraw(owner, Fiat(amount, CurrencyCode.USD), at, onAuthorized) { authorize(amount, 21) }
 
     @Test
-    fun `a second swipe after the first ended is a new withdrawal with its own ids and receipt`() = runTest {
-        // $1 in Dollars and $9 elsewhere: the first $5 needs a sale, the second $1 does not.
+    fun `a second swipe of the same amount after the first ended is a new withdrawal with its own ids and receipt`() = runTest {
+        // $1 in Dollars and $9 elsewhere: the first $5 needs a sale, the second $5 does not.
         transport.serverDollars = 1_000_000
         transport.hold(Mint(List(32) { 7 }), 9_000_000)
         val submission = submission()
@@ -73,9 +73,9 @@ class WithdrawRepeatTest {
         assertEquals(1, transport.withdrawals.size)
         assertFalse(submission.blocks(owner))
 
-        transport.serverDollars += 2_000_000 // a deposit between the two gestures
+        transport.serverDollars += FIRST // a deposit between the two gestures, so the same $5 is funded again
         val secondId = mutableListOf<String>()
-        val second = submission.swipe(SECOND, at = 2_000L) { secondId += it }.getOrThrow()
+        val second = submission.swipe(FIRST, at = 2_000L) { secondId += it }.getOrThrow()
         assertIs<WithdrawalOutcome.Sent>(second)
 
         // Two fresh gestures: one sale and two sends, none reused.
@@ -96,7 +96,8 @@ class WithdrawRepeatTest {
         assertEquals(1_000L, first.startedAtMillis)
         assertEquals(2_000L, second.startedAtMillis)
         assertEquals(FIRST, sentFirst.grossUsdMicros)
-        assertEquals(SECOND, sentSecond.grossUsdMicros)
+        assertEquals(FIRST, sentSecond.grossUsdMicros)
+        assertEquals(sentFirst.feeUsdMicros, sentSecond.feeUsdMicros)
         assertEquals(sentFirst.grossUsdMicros - sentFirst.feeUsdMicros, first.receipt.netUsdMicros)
         assertEquals(sentSecond.grossUsdMicros - sentSecond.feeUsdMicros, second.receipt.netUsdMicros)
     }
@@ -114,8 +115,8 @@ class WithdrawRepeatTest {
 
         // Check Status starts and is held in the look-up; the screen is left before it answers.
         // Limit: the held read is cancelled, so no late reply lands here. This shows a read-only
-        // path that started and was abandoned sends nothing; a reply landing late is covered at the
-        // view-model layer by WithdrawSubmitRaceTest. Analytics is not asserted.
+        // path that started and was abandoned sends nothing; a reply landing late is covered by
+        // WithdrawSubmitRaceTest "a status reply held while the screen is left ...". Analytics is not asserted.
         val held = CompletableDeferred<Unit>()
         transport.onSwapRead = { held.await() }
         val status = async(SupervisorJob()) { submission.checkStatus(owner, id!!) }
@@ -148,7 +149,6 @@ class WithdrawRepeatTest {
 
     private companion object {
         const val FIRST = 5_000_000L
-        const val SECOND = 900_000L
         val owner: AccountCluster = mockk(relaxed = true) {
             every { authorityPublicKey } returns PublicKey(List(32) { 1 })
         }

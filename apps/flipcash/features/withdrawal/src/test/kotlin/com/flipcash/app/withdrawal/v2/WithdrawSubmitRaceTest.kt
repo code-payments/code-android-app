@@ -49,9 +49,12 @@ class WithdrawSubmitRaceTest {
         val effects = mutableListOf<SubmitEffect>()
         val gateway = splitGateway()
         val model: WithdrawSubmitModel
+        private val job = Job()
+
+        /** The screen is left: the flow's scope ends while its reads are still out. */
+        fun leave() = job.cancel()
 
         init {
-            val job = Job()
             test.backgroundScope.coroutineContext[Job]!!.invokeOnCompletion { job.cancel() }
             val scope = CoroutineScope(StandardTestDispatcher(test.testScheduler) + job)
             coEvery { gateway.authorize(any(), any()) } coAnswers { authorization.await() }
@@ -147,6 +150,30 @@ class WithdrawSubmitRaceTest {
         rig.submit.complete(WithdrawalOutcome.Pending(0L))
         runCurrent()
         assertReceiptOnce(rig, first)
+    }
+
+    @Test
+    fun `a status reply held while the screen is left changes nothing and sends nothing when it lands`() = runTest {
+        val rig = checking()
+        val shown = rig.state
+        val effectsBefore = rig.effects.toList()
+
+        rig.leave()
+        runCurrent()
+        // Both held calls answer after the screen is gone, as a Sent, the worst thing they could say.
+        rig.status.complete(sent())
+        rig.submit.complete(sent())
+        advanceUntilIdle()
+
+        assertEquals(shown, rig.state, "no receipt, tray or error appears for a screen that was left")
+        assertNull(rig.state.receipt)
+        assertEquals(effectsBefore, rig.effects.toList())
+        assertEquals(0, rig.haptics)
+        coVerify(exactly = 1) { rig.gateway.authorize(any(), any()) }
+        coVerify(exactly = 1) { rig.gateway.submit(any(), any()) }
+        coVerify(exactly = 1) { rig.gateway.checkStatus(ID) }
+        coVerify(exactly = 0) { rig.gateway.seen(any()) }
+        coVerify(exactly = 0) { rig.gateway.refresh(any()) }
     }
 
     @Test
