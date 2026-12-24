@@ -26,6 +26,8 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.util.TimeZone
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.time.Instant
 
 /**
@@ -187,4 +189,79 @@ class WithdrawalDetailsContentTest {
         composeRule.onNodeWithText("Exchange Rate").assertExists()
         composeRule.onNodeWithText("ID").assertExists()
     }
+
+    // --- "Amount sent" needs a confirmed swap, even when the payout is on the entry ---
+    //
+    // Every case below carries the destination amount (`to`), so the guard is what keeps the row
+    // out, not an absent payout.
+
+    private val payout = fiat(19.5)
+
+    private fun assertAmountSentOut(details: TransactionDetails) {
+        assertNull(details.received)
+        show(details)
+        composeRule.onNodeWithText("Amount sent").assertDoesNotExist()
+        composeRule.onNodeWithText("Withdrawal amount").assertExists()
+    }
+
+    private fun assertAmountSentIn(details: TransactionDetails) {
+        assertNotNull(details.received)
+        show(details)
+        composeRule.onNodeWithText("Amount sent").assertExists()
+    }
+
+    @Test
+    fun `a pending swap with its payout on the entry shows no amount sent`() =
+        assertAmountSentOut(details(MessageMetadata.WithdrewCrypto(swap(SwapState.PENDING, to = payout))))
+
+    @Test
+    fun `a failed swap with its payout on the entry shows no amount sent`() =
+        assertAmountSentOut(details(MessageMetadata.WithdrewCrypto(swap(SwapState.FAILED, to = payout))))
+
+    @Test
+    fun `an unknown or unrecognized swap with its payout on the entry shows no amount sent`() =
+        // The wire's UNRECOGNIZED reads as UNKNOWN (see ActivityFeedMessageMapper).
+        assertAmountSentOut(details(MessageMetadata.WithdrewCrypto(swap(SwapState.UNKNOWN, to = payout))))
+
+    @Test
+    fun `a confirmed swap under a pending outer entry shows no amount sent`() =
+        assertAmountSentOut(
+            details(MessageMetadata.WithdrewCrypto(swap(SwapState.SUCCEEDED, to = payout)), MessageState.PENDING),
+        )
+
+    @Test
+    fun `a confirmed swap under an unknown outer entry shows no amount sent`() =
+        assertAmountSentOut(
+            details(MessageMetadata.WithdrewCrypto(swap(SwapState.SUCCEEDED, to = payout)), MessageState.UNKNOWN),
+        )
+
+    @Test
+    fun `a deprecated pending state shows no amount sent when the swap's own state is unreadable`() =
+        assertAmountSentOut(
+            details(
+                MessageMetadata.WithdrewCrypto(
+                    swapMetadata = swap(SwapState.UNKNOWN, to = payout),
+                    swapState = SwapState.PENDING,
+                ),
+            ),
+        )
+
+    @Test
+    fun `a deprecated failed state shows no amount sent when the swap's own state is unreadable`() =
+        assertAmountSentOut(
+            details(
+                MessageMetadata.WithdrewCrypto(
+                    swapMetadata = swap(SwapState.UNKNOWN, to = payout),
+                    swapState = SwapState.FAILED,
+                ),
+            ),
+        )
+
+    @Test
+    fun `a confirmed swap shows the amount sent it carried`() =
+        assertAmountSentIn(details(MessageMetadata.WithdrewCrypto(swap(SwapState.SUCCEEDED, to = payout))))
+
+    @Test
+    fun `a swap the server marked NONE under a completed entry shows the amount sent it carried`() =
+        assertAmountSentIn(details(MessageMetadata.WithdrewCrypto(swap(SwapState.NONE, to = payout))))
 }

@@ -5,6 +5,7 @@ import com.flipcash.app.core.feed.MessageMetadata
 import com.flipcash.app.core.feed.MessageState
 import com.flipcash.app.core.feed.SwapState
 import com.flipcash.app.core.feed.SwappedCryptoMetadata
+import com.flipcash.services.models.ActivityFeedNotification
 import com.flipcash.services.user.UserManager
 import com.getcode.opencode.model.core.ID
 import com.getcode.opencode.model.financial.CurrencyCode
@@ -12,12 +13,14 @@ import com.getcode.opencode.model.financial.Fiat
 import com.getcode.opencode.model.financial.LocalFiat
 import com.getcode.solana.keys.PublicKey
 import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 import kotlin.time.Instant
 
 /**
@@ -28,12 +31,13 @@ import kotlin.time.Instant
 class WithdrawalRefreshTest {
 
     private val asked = mutableListOf<List<ID>>()
+    private var served: Result<List<ActivityFeedNotification>> = Result.success(emptyList())
 
     private val dataSource = mockk<com.flipcash.app.persistence.sources.MessageDataSource>(relaxed = true)
     private val controller = mockk<com.flipcash.services.controllers.ActivityFeedController> {
         coEvery { getNotificationsById(any()) } coAnswers {
             asked += firstArg<List<ID>>()
-            Result.success(emptyList())
+            served
         }
     }
 
@@ -125,5 +129,26 @@ class WithdrawalRefreshTest {
         coordinator.refreshEntry(listOf<Byte>(7))
 
         assertEquals(listOf(listOf(listOf<Byte>(7))), asked)
+    }
+
+    @Test
+    fun `refreshEntry writes what the server returned to the data source`() = runTest {
+        val fetched = listOf(mockk<ActivityFeedNotification>())
+        served = Result.success(fetched)
+
+        val result = coordinator.refreshEntry(listOf<Byte>(7))
+
+        assertTrue(result.isSuccess)
+        coVerify(exactly = 1) { dataSource.upsert(fetched) }
+    }
+
+    @Test
+    fun `a failed read writes nothing and reports the failure`() = runTest {
+        served = Result.failure(IllegalStateException("offline"))
+
+        val result = coordinator.refreshEntry(listOf<Byte>(7))
+
+        assertTrue(result.isFailure)
+        coVerify(exactly = 0) { dataSource.upsert(any<List<ActivityFeedNotification>>()) }
     }
 }
