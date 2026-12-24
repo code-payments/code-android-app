@@ -170,6 +170,13 @@ internal class WithdrawSubmitModel(
 
     private var active = true
 
+    /**
+     * Done, Close or back left Withdraw for Money. The submit, Check Status and the return look-up go on, since
+     * they are the app's own work, but a late answer draws nothing, plays nothing and marks nothing seen: the
+     * screen it would have drawn on is gone, and Money shows what the withdrawal came to.
+     */
+    private var exited = false
+
     /** The look-up on returning to the app that is still out, if any: what it finds ended while away. */
     private var catchUp: Any? = null
 
@@ -187,7 +194,7 @@ internal class WithdrawSubmitModel(
 
     /** The swipe committed on a review: authorize on exactly [confirmation]'s inputs, then submit. */
     fun onConfirm(confirmation: ReviewConfirmation) {
-        if (_state.value.holdsQuote) return
+        if (exited || _state.value.holdsQuote) return
         val attempt = Attempt(confirmation, clock())
         this.attempt = attempt
         presented = null
@@ -233,7 +240,7 @@ internal class WithdrawSubmitModel(
      * fresh read tells a fee that ate the amount, a fee, a balance and anything else apart, in that order.
      */
     private suspend fun refused(attempt: Attempt, error: Throwable) {
-        if (!settle(attempt)) return
+        if (exited || !settle(attempt)) return
         // An earlier withdrawal has no end yet. Money shows it, and nothing can be swiped until it has one.
         if (error is WithdrawalError.EarlierUnresolved) return onExit()
         val reviewed = attempt.confirmation.inputs
@@ -245,6 +252,7 @@ internal class WithdrawSubmitModel(
         val readable = feeOnly || error.isFundingOutdated() ||
             error is WithdrawalError.Unplannable || error is WithdrawalError.BalancesUnavailable
         val now = if (readable) gateway.refresh(currency).getOrNull() else null
+        if (exited) return
         when {
             now != null && now.feeTakesAll(amountMicros) -> showFeeExceeds(now, amountMicros)
             // A balance that fell outranks a fee that moved: the authorizer names the fee first, but a refresh
@@ -259,6 +267,7 @@ internal class WithdrawSubmitModel(
     }
 
     private suspend fun apply(attempt: Attempt, outcome: WithdrawalOutcome) {
+        if (exited) return
         val unknown = outcome is WithdrawalOutcome.Pending ||
             (outcome is WithdrawalOutcome.Failed && outcome.screen == WithdrawalScreen.StillProcessing)
         if (unknown) {
@@ -301,6 +310,7 @@ internal class WithdrawSubmitModel(
             gateway.refresh(currency).getOrNull()?.onlyPoolFeesChangedFrom(attempt.confirmation.inputs) == true
 
     private suspend fun succeed(attempt: Attempt, outcome: WithdrawalOutcome.Sent) {
+        if (exited) return
         presented = outcome
         if (_state.value.tray != null || !active || catchUp != null) {
             // Confirmed from 4.2 or while away: the receipt, without the check, its haptic or the hold.
@@ -310,7 +320,7 @@ internal class WithdrawSubmitModel(
         _state.value = SubmitState(phase = SubmitPhase.Confirmed, signal = SwipeSignal.Success)
         _effects.tryEmit(SubmitEffect.SuccessHaptic)
         delay(successHoldMillis)
-        if (attempt === this.attempt) _state.update { it.copy(receipt = outcome.receipt) }
+        if (!exited && attempt === this.attempt) _state.update { it.copy(receipt = outcome.receipt) }
     }
 
     /** 2.10 over the review, with the fee [now] says. */
@@ -319,11 +329,13 @@ internal class WithdrawSubmitModel(
         amountMicros: Long,
         atOrBelowFee: Boolean = now != null && now.plan(amountMicros).moneyState != WithdrawalMoneyState.Spendable,
     ) {
+        if (exited) return
         _state.update { it.copy(doneOnly = atOrBelowFee, flatFeeMicros = now?.flatFeeMicros) }
         showTray(SubmitTray.FeeExceedsAmount)
     }
 
     private suspend fun showTray(tray: SubmitTray) {
+        if (exited) return
         timer?.cancel()
         // A failure keeps nothing of the terms it ran on: the review waits for fresh ones.
         if (tray != SubmitTray.StillProcessing) hold()
@@ -350,6 +362,7 @@ internal class WithdrawSubmitModel(
         // card stays undimmed with the retry line up instead of "Submitting withdrawal…".
         _state.value = SubmitState(phase = SubmitPhase.Failed, signal = SwipeSignal.Failure, retryNotice = true)
         delay(shakeMillis)
+        if (exited) return
         hold()
         _state.value = SubmitState(retryNotice = true)
         presented?.let { gateway.seen(it) }
@@ -366,6 +379,7 @@ internal class WithdrawSubmitModel(
      * lands after a later one, or after another swipe, is older than what the review has.
      */
     private suspend fun refreshReview() {
+        if (exited) return
         val from = attempt
         val read = ++reads
         openReads++
@@ -374,7 +388,7 @@ internal class WithdrawSubmitModel(
         } finally {
             openReads--
         } ?: return
-        if (from !== attempt || read < landedRead) return
+        if (exited || from !== attempt || read < landedRead) return
         landedRead = read
         awaitingFresh = false
         from?.confirmation?.inputs?.let { replacedFees += it.feeTerms() }
@@ -390,7 +404,7 @@ internal class WithdrawSubmitModel(
      * the cached copy still has a fee the read replaced: the card would arm on it again.
      */
     fun admitsLive(live: WithdrawalFundingInputs?): Boolean {
-        if (_state.value.holdsQuote) return false
+        if (exited || _state.value.holdsQuote) return false
         if (!awaitingFresh) return live == null || live.feeTerms().none { it in replacedFees }
         if (openReads == 0) scope.launch { refreshReview() }
         return false
@@ -408,6 +422,7 @@ internal class WithdrawSubmitModel(
 
     /** Check Status on 4.2: polls the withdrawal, and never submits. */
     fun onCheckStatus() {
+        if (exited) return
         val attempt = attempt ?: return
         val s = _state.value
         if (s.tray != SubmitTray.StillProcessing || s.checking) return
@@ -418,7 +433,7 @@ internal class WithdrawSubmitModel(
         scope.launch {
             val outcome = unknownOnError(attempt) { gateway.checkStatus(id) }
             if (outcome.saysNothing) {
-                if (attempt !== this@WithdrawSubmitModel.attempt || attempt.settled) return@launch
+                if (exited || attempt !== this@WithdrawSubmitModel.attempt || attempt.settled) return@launch
                 _state.update { it.copy(checking = false, trayEpoch = it.trayEpoch + 1) }
             } else {
                 apply(attempt, outcome)
@@ -441,7 +456,7 @@ internal class WithdrawSubmitModel(
      * id, which only reads. What ended while away is drawn as it is now, with no check or haptic (Q35).
      */
     fun onForeground() {
-        if (active) return
+        if (exited || active) return
         active = true
         catchUp = null
         val attempt = attempt?.takeUnless { it.settled } ?: return
@@ -458,16 +473,20 @@ internal class WithdrawSubmitModel(
 
     /** The terminal screen for the outcome is up: the record can be marked seen. */
     fun onPresented() {
+        if (exited) return
         val outcome = presented ?: return
         presented = null
         scope.launch { gateway.seen(outcome) }
     }
 
     /** Cancel on a failure tray: the tray closes and the review stays on its held card. */
-    fun onCancel() = closeFailureTray()
+    fun onCancel() {
+        if (!exited) closeFailureTray()
+    }
 
     /** Try Again on 4.3a / 4.3c, Review Again on 4.3d: back to a review on fresh terms. */
     fun onTryAgain() {
+        if (exited) return
         val tray = _state.value.tray ?: return
         if (tray == SubmitTray.StillProcessing) return
         // Some of the currencies are Dollars now, so what is left may need no conversion at all.
@@ -477,6 +496,7 @@ internal class WithdrawSubmitModel(
     }
 
     fun onChangeAmount() {
+        if (exited) return
         closeFailureTray()
         _effects.tryEmit(SubmitEffect.ChangeAmount)
     }
@@ -488,6 +508,9 @@ internal class WithdrawSubmitModel(
 
     /** Done, Close and back on a terminal screen. */
     fun onExit() {
+        if (exited) return
+        exited = true
+        timer?.cancel()
         _effects.tryEmit(SubmitEffect.Exit)
     }
 

@@ -353,7 +353,7 @@ class WithdrawSubmitRaceTest {
     }
 
     @Test
-    fun `4_2 before the authorization returns looks nothing up, and what was sent still ends on the receipt`() = runTest {
+    fun `4_2 before the authorization returns looks nothing up, and the send still goes out after leaving`() = runTest {
         val rig = Rig(this)
         rig.model.onConfirm(ReviewConfirmation(mockk(relaxed = true), inputs))
         advanceTimeBy(WithdrawalExecutor.STILL_PROCESSING_MILLIS + 1)
@@ -369,11 +369,116 @@ class WithdrawSubmitRaceTest {
         runCurrent()
         assertEquals(listOf<SubmitEffect>(SubmitEffect.Exit), rig.effects.toList())
 
-        val late = sent()
+        // The send was the app's own work and goes on. The screen is gone, so nothing is drawn for it.
         rig.authorized()
-        rig.submit.complete(late)
+        rig.submit.complete(sent())
+        advanceUntilIdle()
+        assertNull(rig.state.receipt)
+        assertEquals(listOf<SubmitEffect>(SubmitEffect.Exit), rig.effects.toList())
+        coVerify(exactly = 1) { rig.gateway.submit(any(), any()) }
+        coVerify(exactly = 0) { rig.gateway.seen(any()) }
+    }
+
+    /**
+     * The route is leaving, not the scope: the view model outlives the screen, so every held call can still
+     * answer. [Rig.leave] cancels the scope and never reaches this guard.
+     */
+    private fun TestScope.leftWhileChecking(): Pair<Rig, SubmitState> {
+        val rig = checking()
+        val shown = rig.state
+        rig.model.onExit()
         runCurrent()
-        assertReceiptOnce(rig, late)
+        assertEquals(listOf<SubmitEffect>(SubmitEffect.Exit), rig.effects.toList(), "one exit")
+        // The held calls were not stopped by leaving: both are still open.
+        coVerify(exactly = 1) { rig.gateway.submit(any(), any()) }
+        coVerify(exactly = 1) { rig.gateway.checkStatus(ID) }
+        return rig to shown
+    }
+
+    private fun TestScope.assertNothingForTheGoneScreen(rig: Rig, shown: SubmitState) {
+        assertEquals(shown, rig.state, "no receipt, tray or notice appears for a screen that was left")
+        assertNull(rig.state.receipt)
+        assertEquals(listOf<SubmitEffect>(SubmitEffect.Exit), rig.effects.toList(), "still the one exit, no haptic")
+        assertEquals(0, rig.haptics)
+        coVerify(exactly = 1) { rig.gateway.authorize(any(), any()) }
+        coVerify(exactly = 1) { rig.gateway.submit(any(), any()) }
+        coVerify(exactly = 1) { rig.gateway.checkStatus(ID) }
+        coVerify(exactly = 0) { rig.gateway.seen(any()) }
+        coVerify(exactly = 0) { rig.gateway.refresh(any()) }
+    }
+
+    @Test
+    fun `leaving through Done with the scope alive, a late Sent draws no receipt`() = runTest {
+        val (rig, shown) = leftWhileChecking()
+        rig.status.complete(sent())
+        rig.submit.complete(sent())
+        advanceUntilIdle()
+        assertNothingForTheGoneScreen(rig, shown)
+    }
+
+    @Test
+    fun `leaving through Done with the scope alive, a late failure opens no tray`() = runTest {
+        val (rig, shown) = leftWhileChecking()
+        rig.status.complete(failed(WithdrawalScreen.SendFailed))
+        rig.submit.complete(failed(WithdrawalScreen.BalanceChanged))
+        advanceUntilIdle()
+        assertNothingForTheGoneScreen(rig, shown)
+    }
+
+    @Test
+    fun `leaving through Done with the scope alive, a late nothing-yet answer does not re-show 4_2`() = runTest {
+        val (rig, shown) = leftWhileChecking()
+        rig.status.complete(WithdrawalOutcome.Pending(0L))
+        rig.submit.complete(WithdrawalOutcome.Pending(0L))
+        advanceUntilIdle()
+        assertNothingForTheGoneScreen(rig, shown)
+        assertEquals(shown.trayEpoch, rig.state.trayEpoch, "the tray does not come back over Money")
+    }
+
+    @Test
+    fun `leaving through Done with the scope alive, a late failure that needs a fresh read reads nothing`() = runTest {
+        val (rig, shown) = leftWhileChecking()
+        rig.submit.complete(failed(WithdrawalScreen.NothingSent))
+        rig.status.complete(failed(WithdrawalScreen.FeeExceedsAmount))
+        advanceUntilIdle()
+        assertNothingForTheGoneScreen(rig, shown)
+    }
+
+    @Test
+    fun `leaving through Done with the scope alive, returning to the app looks nothing up`() = runTest {
+        val rig = submitting()
+        rig.model.onBackground()
+        rig.model.onExit()
+        rig.model.onForeground()
+        rig.status.complete(sent())
+        rig.submit.complete(sent())
+        advanceUntilIdle()
+        assertNull(rig.state.receipt)
+        assertEquals(listOf<SubmitEffect>(SubmitEffect.Exit), rig.effects.toList())
+        assertEquals(0, rig.haptics)
+        coVerify(exactly = 0) { rig.gateway.checkStatus(any()) }
+        coVerify(exactly = 0) { rig.gateway.seen(any()) }
+        coVerify(exactly = 1) { rig.gateway.submit(any(), any()) }
+    }
+
+    @Test
+    fun `leaving more than once is one exit`() = runTest {
+        val (rig, _) = leftWhileChecking()
+        rig.model.onExit()
+        rig.model.onExit()
+        runCurrent()
+        assertEquals(listOf<SubmitEffect>(SubmitEffect.Exit), rig.effects.toList())
+    }
+
+    @Test
+    fun `a swipe from a card that was left sends nothing`() = runTest {
+        val rig = Rig(this)
+        rig.authorized()
+        rig.model.onExit()
+        rig.model.onConfirm(ReviewConfirmation(mockk(relaxed = true), inputs))
+        advanceUntilIdle()
+        coVerify(exactly = 0) { rig.gateway.submit(any(), any()) }
+        assertEquals(SubmitPhase.Idle, rig.state.phase)
     }
 
     /** One submit that ended on [screen], from the swipe. */
