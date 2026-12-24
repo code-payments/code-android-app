@@ -247,6 +247,28 @@ class WithdrawFlowReviewExitTest {
     }
 
     @Test
+    fun `a second system Back while the Review is leaving belongs to the Address, not to the frame going out`() {
+        show()
+        atReview()
+        backHeld()
+        midway("go-review")
+        verify(exactly = 1) { flow.close() }
+
+        // This one steps the Address back to the amount. The Address, composed after the frame going out, takes
+        // priority on its own: dropping the leaving Review's `!leaving` Back gates leaves this green, so they
+        // are belt and braces, and this test pins who owns Back rather than guarding the gates.
+        composeTestRule.runOnUiThread { composeTestRule.activity.onBackPressedDispatcher.onBackPressed() }
+        settle()
+
+        assertEquals(1, count("amount-step"), "the Address handled Back and the amount is showing")
+        assertEquals(0, count(REVIEW_SURFACE_TAG))
+        assertEquals(0, effects.subscriptionCount.value)
+        verify(exactly = 1) { flow.close() }
+        verify(exactly = 1) { flow.open(any(), any()) }
+        assertEquals(0, exits)
+    }
+
+    @Test
     fun `Change amount keeps the real Review on screen while it slides out to the amount`() {
         show()
         atReview()
