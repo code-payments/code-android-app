@@ -102,7 +102,7 @@ class WithdrawRepeatTest {
     }
 
     @Test
-    fun `a status read held while the screen is left sends nothing, and the end it finds is reported once`() = runTest {
+    fun `a status read held while the screen is left sends nothing, and a later look still finds the one send`() = runTest {
         transport.serverDollars = 10_000_000
         transport.withdrawScripts += Submit.Accept(Await.Hang)
         val submission = submission()
@@ -113,6 +113,9 @@ class WithdrawRepeatTest {
         val funded = transport.funded.size
 
         // Check Status starts and is held in the look-up; the screen is left before it answers.
+        // Limit: the held read is cancelled, so no late reply lands here. This shows a read-only
+        // path that started and was abandoned sends nothing; a reply landing late is covered at the
+        // view-model layer by WithdrawSubmitRaceTest. Analytics is not asserted.
         val held = CompletableDeferred<Unit>()
         transport.onSwapRead = { held.await() }
         val status = async(SupervisorJob()) { submission.checkStatus(owner, id!!) }
