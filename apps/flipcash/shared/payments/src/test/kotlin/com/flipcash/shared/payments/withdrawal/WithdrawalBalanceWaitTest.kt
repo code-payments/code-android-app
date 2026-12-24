@@ -860,6 +860,142 @@ class WithdrawalBalanceWaitTest {
 
     // endregion
 
+    // region a lookup that fails in the wait, after the sale was proven final
+
+    /**
+     * [reviewOneSell]'s sale is proven and the balances stay short, so the wait starts. The second re-read's [lookup]
+     * (the pending-swaps list or the account list) then fails, and the withdrawal lets the sale go with what it held.
+     * Nothing is sent and no second sale starts.
+     */
+    private suspend fun lookupFailsInTheWait(fail: () -> Unit, lookup: String): WithdrawalOutcome.Failed {
+        val authorization = reviewOneSell()
+        fake.vaultLagAfterSale = Int.MAX_VALUE
+        fake.lagAfterSale = Int.MAX_VALUE
+        onPause = { if (it == 2) fail() }
+
+        val failed = assertIs<WithdrawalOutcome.Failed>(submit(authorization))
+
+        assertEquals(1, failed.completedSells)
+        assertNotNull(failed.cause)
+        // The wait ran two intervals, and the read that followed the second one is the lookup that failed.
+        assertEquals(List(2) { 1.seconds }, pauses)
+        assertEquals(lookup, fake.events.last())
+        assertEquals(1, fake.events.count { it == "sell" })
+        assertEquals(1, fake.sells.size)
+        assertEquals(emptyList(), fake.withdrawals)
+        assertEquals(0, fake.events.count { it == "withdraw" })
+        assertNull(stored().attempt)
+
+        assertEquals(WithdrawalFailure.PreSend, stored().results.single().failure)
+        val held = assertNotNull(stored().results.single().heldSales)
+        assertEquals(SWIPE, held.releasedAtMillis)
+        assertEquals(listOf(1_000_000L), held.dollarsBeforeUsdMicros)
+        assertEquals(listOf(WithdrawalHeldToken(moony, heldMoonyBeforeSale)), held.soldTokens)
+        return failed
+    }
+
+    private fun failPendingSwaps() {
+        fake.pendingLookupError = IOException("offline")
+    }
+
+    private fun failHoldings() {
+        fake.refreshSucceeds = false
+    }
+
+    private fun recoverLookups() {
+        fake.pendingLookupError = null
+        fake.refreshSucceeds = true
+    }
+
+    @Test
+    fun `a pending swaps lookup that fails in the wait lets the proven sale go with its hold, and the next review sells nothing`() = runTest {
+        lookupFailsInTheWait(::failPendingSwaps, lookup = "pending")
+        recoverLookups()
+
+        // The lookups work again but the Dollars the sale paid are not shown yet.
+        val again = authorize(5_000_000)
+
+        assertEquals(WithdrawalError.ReviewOutdated("funding").message, again.exceptionOrNull()?.message)
+        assertIs<WithdrawalError.ReviewOutdated>(again.exceptionOrNull())
+        assertEquals(1, fake.sells.size)
+    }
+
+    @Test
+    fun `a holdings lookup that fails in the wait lets the proven sale go with its hold, and the next review sells nothing`() = runTest {
+        val failed = lookupFailsInTheWait(::failHoldings, lookup = "refresh")
+        assertIs<WithdrawalError.BalancesUnavailable>(failed.cause)
+        recoverLookups()
+
+        val again = authorize(5_000_000)
+
+        assertEquals(WithdrawalError.ReviewOutdated("funding").message, again.exceptionOrNull()?.message)
+        assertIs<WithdrawalError.ReviewOutdated>(again.exceptionOrNull())
+        assertEquals(1, fake.sells.size)
+    }
+
+    private suspend fun holdEnds(fail: () -> Unit, lookup: String) {
+        lookupFailsInTheWait(fail, lookup)
+        recoverLookups()
+
+        nowMillis += WithdrawalAuthorizer.HOLD_MILLIS - 1
+        assertIs<WithdrawalError.ReviewOutdated>(authorize(5_000_000).exceptionOrNull())
+
+        // The minute is up with the balances still short: allowed again, and it plans the $4 sale a second time.
+        nowMillis += 1
+        assertEquals(1, authorize(5_000_000).getOrThrow().sells.size)
+
+        // Inside the minute again, the list catching up ends it too: $5 is there, so there is nothing to sell.
+        nowMillis = SWIPE
+        assertIs<WithdrawalError.ReviewOutdated>(authorize(5_000_000).exceptionOrNull())
+        fake.lag = 0
+        fake.settleVaults()
+        assertEquals(emptyList(), authorize(5_000_000).getOrThrow().sells)
+        assertEquals(1, fake.sells.size)
+    }
+
+    @Test
+    fun `the hold left by a pending swaps lookup that failed in the wait ends after a minute, or once the Dollars are shown`() =
+        runTest { holdEnds(::failPendingSwaps, lookup = "pending") }
+
+    @Test
+    fun `the hold left by a holdings lookup that failed in the wait ends after a minute, or once the Dollars are shown`() =
+        runTest { holdEnds(::failHoldings, lookup = "refresh") }
+
+    /**
+     * The second sale's Dollars never show, but the first sale's do. The sale record keeps the balance each sale
+     * was made over, so the hold has the Dollars the account list shows now (the first sale's credit alone) to
+     * compare with, and a review that sells again is held back. A hold that kept only the balance from before
+     * both sales would let it through.
+     */
+    @Test
+    fun `a review over the first sale's Dollars alone is held back after a released second sale`() = runTest {
+        val authorization = reviewTwoSells()
+        val before = fake.serverDollars
+        fake.onSell = {
+            // The Dollars of the sale that just ran: shown one read late for the first, never for the second.
+            val lag = if (fake.sells.size == 1) 1 else Int.MAX_VALUE
+            fake.vaultLagAfterSale = lag
+            fake.lagAfterSale = lag
+        }
+
+        val failed = assertIs<WithdrawalOutcome.Failed>(submit(authorization))
+
+        assertEquals(2, failed.completedSells)
+        assertEquals(2, fake.sells.size)
+        val shown = before + authorization.sells[0].proceedsUsdMicros
+        val held = assertNotNull(stored().results.single().heldSales)
+        assertEquals(listOf(before, shown), held.dollarsBeforeUsdMicros)
+
+        // The list shows the first sale's credit and not the second's: $8 asked for would sell again.
+        val again = authorize(8_000_000)
+
+        assertEquals(WithdrawalError.ReviewOutdated("funding").message, again.exceptionOrNull()?.message)
+        assertIs<WithdrawalError.ReviewOutdated>(again.exceptionOrNull())
+        assertEquals(2, fake.sells.size)
+    }
+
+    // endregion
+
     private companion object {
         const val SWIPE = 1_700_000_000_000L
     }
