@@ -375,13 +375,13 @@ class OpenCodeWithdrawalTransportTest {
         val deposit = VerifiedSwapMetadata.StableCoin(
             SwapId(PublicKey(List(32) { 42 }).bytes), Mint.usdc, Mint.usdf, amount, null, funding, destinationOwner,
         )
-        coEvery { swapRepository.getPendingSwaps(any()) } returns Result.success(
+        coEvery { swapRepository.getEveryPendingSwap(any()) } returns Result.success(
             listOf(withdrawal, sale, deposit).map { SwapMetadata(it, SwapState.FUNDED, emptyList()) },
         )
 
         val listed = transport.pendingSwaps(owner).getOrThrow()
 
-        coVerify(exactly = 1) { swapRepository.getPendingSwaps(owner.authority.keyPair) }
+        coVerify(exactly = 1) { swapRepository.getEveryPendingSwap(owner.authority.keyPair) }
         assertEquals(listOf(swapId, otherId, deposit.id), listed.map { it.id })
         assertEquals(listOf<PublicKey?>(destinationOwner, null, null), listed.map { it.withdrawalTo })
     }

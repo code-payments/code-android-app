@@ -25,6 +25,10 @@ internal class InternalSwapRepository @Inject constructor(
         owner: Ed25519.KeyPair
     ): Result<List<Swap>> = swapService.getPendingSwaps(owner)
 
+    override suspend fun getEveryPendingSwap(
+        owner: Ed25519.KeyPair
+    ): Result<List<Swap>> = swapService.getEveryPendingSwap(owner)
+
     override suspend fun pollForState(
         swapId: SwapId,
         owner: Ed25519.KeyPair,

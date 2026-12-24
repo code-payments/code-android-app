@@ -14,7 +14,15 @@ interface SwapRepository {
         owner: KeyPair,
     ): Result<Swap>
 
+    /** The pending swaps that can be decoded; an entry that can't be is left out. */
     suspend fun getPendingSwaps(owner: KeyPair): Result<List<Swap>>
+
+    /**
+     * Every pending swap, or a failure ([com.getcode.opencode.model.core.errors.GetPendingSwapsError.Undecodable])
+     * when any entry can't be decoded. For a check that treats what the list lacks as not pending, such as the
+     * block on a second withdrawal to the same owner, which has to fail closed.
+     */
+    suspend fun getEveryPendingSwap(owner: KeyPair): Result<List<Swap>>
 
     suspend fun pollForState(
         swapId: SwapId,

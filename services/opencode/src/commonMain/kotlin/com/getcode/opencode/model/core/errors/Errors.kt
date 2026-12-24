@@ -305,6 +305,8 @@ sealed class GetPendingSwapsError(
 ) : CodeServerError(message, cause) {
     class NotFound: GetPendingSwapsError("Not found")
     class Unrecognized: GetPendingSwapsError("Unrecognized"), NotifiableError
+    /** An entry of the list could not be decoded, so what it was is unknown (see [com.getcode.opencode.repositories.SwapRepository.getEveryPendingSwap]). */
+    class Undecodable(val undecoded: Int): GetPendingSwapsError("$undecoded pending swap(s) could not be decoded"), NotifiableError
     data class Other(override val cause: Throwable? = null) : GetPendingSwapsError(message = cause?.message, cause = cause), NotifiableError
 }
 

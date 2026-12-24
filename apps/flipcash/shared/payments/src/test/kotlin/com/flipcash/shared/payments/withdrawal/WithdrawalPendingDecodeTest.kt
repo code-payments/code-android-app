@@ -15,6 +15,7 @@ import com.getcode.opencode.exchange.VerifiedFiatCalculator
 import com.getcode.opencode.internal.network.api.TransactionApi
 import com.getcode.opencode.internal.solana.model.SwapId
 import com.getcode.opencode.model.accounts.AccountCluster
+import com.getcode.opencode.model.core.errors.GetPendingSwapsError
 import com.getcode.opencode.model.transactions.SwapState
 import com.getcode.opencode.repositories.SwapRepository
 import com.getcode.solana.keys.Mint
@@ -25,6 +26,7 @@ import io.mockk.mockk
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
 /**
@@ -43,9 +45,10 @@ class WithdrawalPendingDecodeTest {
     private val destinationOwner = ByteArray(32) { 21 }
     private val unrelatedOwner = ByteArray(32) { 23 }
     private val api = mockk<TransactionApi>()
+    private val repository = swapRepository(api)
     private val transport = OpenCodeWithdrawalTransport(
         transactions = mockk<TransactionOperations>(relaxed = true),
-        swaps = swapRepository(api),
+        swaps = repository,
         tokenCoordinator = mockk<TokenCoordinator>(relaxed = true),
         verifiedFiatCalculator = mockk<VerifiedFiatCalculator>(relaxed = true),
         tokenController = mockk<TokenController>(relaxed = true),
@@ -235,21 +238,48 @@ class WithdrawalPendingDecodeTest {
 
     // endregion
 
-    // region what the read leaves out
+    // region what the read must not leave out
 
     /**
-     * The service keeps only the entries it can decode, so one of a kind this client doesn't know is not
-     * listed and can't block. That is the shipped behaviour for every caller of the repository. This pins it
-     * rather than endorsing it: a withdrawal the client can't decode is invisible to the block.
+     * An entry of a kind this client doesn't know (no verified metadata, or one of an unknown kind) can't be told
+     * from a withdrawal to the destination, so the read fails instead of listing the rest. The service's own
+     * `getPendingSwaps` keeps only the entries it can decode, and the other callers of the repository rely on
+     * that; the withdrawal checks read through [SwapRepository.getEveryPendingSwap], which fails closed.
      */
     @Test
-    fun `an entry of a kind this client does not know is left out of the list`() = runTest {
+    fun `an entry of a kind this client does not know fails the read, beside one that decodes`() = runTest {
         answers(
             OcpTransactionService.SwapMetadata.newBuilder().setStateValue(SwapState.CREATED.ordinal).build(),
             stablecoin(swap = 15),
         )
 
-        assertEquals(listOf(swapId(15)), transport.pendingSwaps(owner).getOrThrow().map { it.id })
+        val result = transport.pendingSwaps(owner)
+
+        assertTrue(result.isFailure)
+        assertIs<GetPendingSwapsError.Undecodable>(result.exceptionOrNull())
+    }
+
+    @Test
+    fun `an undecodable entry fails the read whatever its place in the list, and alone`() = runTest {
+        val unknown = OcpTransactionService.SwapMetadata.newBuilder().setStateValue(SwapState.FUNDED.ordinal).build()
+
+        for (list in listOf(listOf(unknown), listOf(unknown, stablecoin(swap = 16)), listOf(stablecoin(swap = 16), unknown))) {
+            answers(*list.toTypedArray())
+
+            assertIs<GetPendingSwapsError.Undecodable>(transport.pendingSwaps(owner).exceptionOrNull())
+        }
+    }
+
+    @Test
+    fun `the repository's own read still leaves an undecodable entry out for its other callers`() = runTest {
+        answers(
+            OcpTransactionService.SwapMetadata.newBuilder().setStateValue(SwapState.CREATED.ordinal).build(),
+            stablecoin(swap = 15),
+        )
+
+        val decoded = repository.getPendingSwaps(owner.authority.keyPair).getOrThrow()
+
+        assertEquals(1, decoded.size)
     }
 
     // endregion

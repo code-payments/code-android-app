@@ -15,6 +15,7 @@ import com.getcode.opencode.exchange.VerifiedFiatCalculator
 import com.getcode.opencode.internal.network.api.TransactionApi
 import com.getcode.opencode.internal.solana.model.SwapId
 import com.getcode.opencode.model.accounts.AccountCluster
+import com.getcode.opencode.model.core.errors.GetPendingSwapsError
 import com.getcode.opencode.model.transactions.SwapState
 import com.getcode.opencode.repositories.SwapRepository
 import com.getcode.solana.keys.Mint
@@ -185,6 +186,18 @@ class LegacyWithdrawalGuardTest {
         val result = check()
         assertTrue(result.isFailure)
         assertIs<WithdrawalTransportError.UnreadablePendingSwap>(result.exceptionOrNull())
+    }
+
+    @Test
+    fun `an entry this client cannot decode fails the check, beside a valid unrelated one`() = runTest {
+        // No verified metadata: it could be a withdrawal to this owner, so the check can't call the owner clear.
+        val unknown = OcpTransactionService.SwapMetadata.newBuilder().setStateValue(SwapState.CREATED.ordinal).build()
+        answers(stablecoin(1, destination = unrelatedOwner), unknown)
+
+        val result = check()
+
+        assertTrue(result.isFailure)
+        assertIs<GetPendingSwapsError.Undecodable>(result.exceptionOrNull())
     }
 
     @Test

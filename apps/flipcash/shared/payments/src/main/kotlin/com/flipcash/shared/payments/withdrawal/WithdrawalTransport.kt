@@ -596,10 +596,12 @@ internal class OpenCodeWithdrawalTransport @Inject constructor(
     /**
      * What the server lists for [owner], for the check that another withdrawal to the same owner blocks this one.
      * An entry that can't be told from a withdrawal fails the whole read, and so does one the mapper throws on,
-     * since each would otherwise be listed as someone else's swap, or not at all, and let a send go out.
+     * since each would otherwise be listed as someone else's swap, or not at all, and let a send go out. So does
+     * an entry the service couldn't decode at all ([SwapRepository.getEveryPendingSwap]), which the usual read
+     * leaves out of the list.
      */
     override suspend fun pendingSwaps(owner: AccountCluster): Result<List<SwapView>> = try {
-        bounded("getPendingSwaps") { swaps.getPendingSwaps(owner.authority.keyPair) }
+        bounded("getPendingSwaps") { swaps.getEveryPendingSwap(owner.authority.keyPair) }
             .mapCatching { list -> list.map { it.pendingView() } }
             .recoverCatching { error -> if (error is GetPendingSwapsError.NotFound) emptyList() else throw error }
     } catch (cancelled: CancellationException) {
