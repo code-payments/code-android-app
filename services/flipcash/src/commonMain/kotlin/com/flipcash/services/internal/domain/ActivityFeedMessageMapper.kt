@@ -108,12 +108,30 @@ internal class ActivityFeedMessageMapper @Inject constructor(
  * amounts in `additional_metadata` instead (see `activity/v1/model.proto`). The feed shows what the
  * user gave up, so the source (`from`) side is the row's amount — and, just as importantly, its mint,
  * which is what per-token surfaces filter on.
+ *
+ * A withdrawal that settles through a swap is the same shape: when the server sends no
+ * `payment_amount`, the swap's source side is what left the account. A source that is absent, zero or
+ * unreadable gives no amount rather than a made-up one.
  */
 private fun Model.Notification.multiMintAmount(): LocalFiat? =
     when (additionalMetadataCase) {
         Model.Notification.AdditionalMetadataCase.SWAPPED_CRYPTO -> localFiatOf(swappedCrypto.from)
+        Model.Notification.AdditionalMetadataCase.WITHDREW_CRYPTO ->
+            withdrewCrypto.swapMetadataOrNull
+                ?.takeIf { it.hasFrom() }
+                ?.from
+                ?.let { source -> runCatching { source.takeIf { it.isUsableSource() }?.let(::localFiatOf) }.getOrNull() }
         else -> null
     }
+
+/**
+ * A source amount can stand in for the feed amount only when it has quarks to show and a mint that
+ * is either unset (usdf) or a full 32-byte key.
+ */
+private fun Common.CryptoPaymentAmount.isUsableSource(): Boolean =
+    quarks > 0L && (mintOrNull == null || mint.value.size() == MintKeyBytes)
+
+private const val MintKeyBytes = 32
 
 /**
  * Builds a [LocalFiat] from a proto [Common.CryptoPaymentAmount]: usdf (or no mint) collapses to a
@@ -123,6 +141,16 @@ private fun localFiatOf(amount: Common.CryptoPaymentAmount): LocalFiat {
     val currencyCode = CurrencyCode.tryValueOf(amount.currency) ?: CurrencyCode.USD
     val tokenAmount = Fiat(quarks = amount.quarks)
     val nativeAmount = Fiat(fiat = amount.nativeAmount, currencyCode)
+    // An empty amount has no rate to derive: quarks-per-unit over zero is infinite and native over
+    // zero is NaN, and neither can be persisted. Read it as zero at one-to-one.
+    if (amount.quarks <= 0L) {
+        return LocalFiat(
+            underlyingTokenAmount = tokenAmount,
+            mint = Mint.usdf,
+            rate = Rate(1.0, currencyCode),
+            nativeAmount = nativeAmount,
+        )
+    }
     // if no mint, or it's usdf, then we can operate as a normal localized Fiat
     return if (amount.mintOrNull == Mint.usdf || amount.mintOrNull == null) {
         LocalFiat(

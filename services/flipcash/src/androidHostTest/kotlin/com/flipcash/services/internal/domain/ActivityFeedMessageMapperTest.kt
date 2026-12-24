@@ -499,4 +499,138 @@ class ActivityFeedMessageMapperTest {
 
         assertEquals(SwapState.PENDING, meta.swapMetadata?.swapState)
     }
+
+    // --- Withdrawal source fallback: no `payment_amount`, so the swap's source side is the amount. ---
+
+    private val withdrawalSourceMint = ByteArray(32) { 5 }
+
+    private fun withdrawalWithSource(
+        explicitPayment: Boolean = false,
+        source: (com.codeinc.flipcash.gen.common.v1.CryptoPaymentAmountKt.Dsl.() -> Unit)? = {
+            currency = "EUR"
+            nativeAmount = 4.6
+            quarks = 5_000_000L
+            mint = publicKey { value = ByteString.copyFrom(withdrawalSourceMint) }
+        },
+    ) = mapper.map(
+        baseNotification {
+            if (explicitPayment) {
+                paymentAmount = cryptoPaymentAmount {
+                    currency = "USD"
+                    nativeAmount = 12.0
+                    quarks = 12_000_000L
+                }
+            }
+            withdrewCrypto = withdrewCryptoNotificationMetadata {
+                swapMetadata = swappedCryptoNotificationMetadata {
+                    if (source != null) from = cryptoPaymentAmount { source() }
+                    toMint = publicKey { value = ByteString.copyFrom(ByteArray(32) { 9 }) }
+                    fee = fiatPaymentAmount {
+                        currency = "USD"
+                        nativeAmount = 0.1
+                    }
+                    swapState = Model.SwapState.SWAP_STATE_PENDING
+                }
+            }
+        },
+    )
+
+    @Test
+    fun `a withdrawal with no payment amount reports its swap source as the amount`() {
+        val amount = withdrawalWithSource().amount
+
+        assertNotNull(amount)
+        assertEquals(5_000_000L, amount.underlyingTokenAmount.quarks)
+        assertEquals(4.6, amount.nativeAmount.decimalValue, 0.01)
+        assertEquals(com.getcode.opencode.model.financial.CurrencyCode.EUR, amount.nativeAmount.currencyCode)
+        assertEquals(Mint(withdrawalSourceMint.toList()).base58(), amount.mint.base58())
+    }
+
+    @Test
+    fun `a usdf withdrawal source with no mint reads as plain fiat`() {
+        val amount = withdrawalWithSource(source = {
+            currency = "USD"
+            nativeAmount = 5.0
+            quarks = 5_000_000L
+        }).amount
+
+        assertNotNull(amount)
+        assertEquals(5_000_000L, amount.underlyingTokenAmount.quarks)
+        assertEquals(Mint.usdf.base58(), amount.mint.base58())
+    }
+
+    @Test
+    fun `an explicit payment amount wins over a withdrawal swap source`() {
+        val amount = withdrawalWithSource(explicitPayment = true).amount
+
+        assertNotNull(amount)
+        assertEquals(12_000_000L, amount.underlyingTokenAmount.quarks)
+    }
+
+    @Test
+    fun `an absent withdrawal source gives no amount`() {
+        assertNull(withdrawalWithSource(source = null).amount)
+    }
+
+    @Test
+    fun `a zero-quark withdrawal source gives no amount, even on another mint`() {
+        val onOtherMint = withdrawalWithSource(source = {
+            currency = "USD"
+            nativeAmount = 0.0
+            quarks = 0L
+            mint = publicKey { value = ByteString.copyFrom(withdrawalSourceMint) }
+        })
+        val onUsdf = withdrawalWithSource(source = {
+            currency = "USD"
+            nativeAmount = 0.0
+            quarks = 0L
+        })
+
+        assertNull(onOtherMint.amount)
+        assertNull(onUsdf.amount)
+    }
+
+    @Test
+    fun `a withdrawal source with a malformed mint gives no amount and does not throw`() {
+        val result = withdrawalWithSource(source = {
+            currency = "USD"
+            nativeAmount = 5.0
+            quarks = 5_000_000L
+            mint = publicKey { value = ByteString.copyFrom(ByteArray(7) { 1 }) }
+        })
+
+        assertNull(result.amount)
+        assertIs<NotificationMetadata.WithdrewCrypto>(result.metadata)
+    }
+
+    @Test
+    fun `an unusable withdrawal source never carries a non-finite rate into the swap metadata`() {
+        val zeroOnOtherMint = withdrawalWithSource(source = {
+            currency = "USD"
+            nativeAmount = 0.0
+            quarks = 0L
+            mint = publicKey { value = ByteString.copyFrom(withdrawalSourceMint) }
+        })
+        val malformed = withdrawalWithSource(source = {
+            currency = "USD"
+            nativeAmount = 5.0
+            quarks = 5_000_000L
+            mint = publicKey { value = ByteString.copyFrom(ByteArray(7) { 1 }) }
+        })
+
+        for (result in listOf(zeroOnOtherMint, malformed)) {
+            val swap = assertIs<NotificationMetadata.WithdrewCrypto>(result.metadata).swapMetadata
+            assertNotNull(swap)
+            assertTrue(swap.from.rate.fx.isFinite(), "rate ${swap.from.rate.fx} must be finite")
+        }
+    }
+
+    @Test
+    fun `a withdrawal with no swap metadata still has no amount`() {
+        val result = mapper.map(
+            baseNotification { withdrewCrypto = withdrewCryptoNotificationMetadata { } },
+        )
+
+        assertNull(result.amount)
+    }
 }
