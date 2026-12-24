@@ -21,6 +21,7 @@ import com.flipcash.app.tokens.ui.HiltSelectTokenViewModel
 import com.getcode.manager.BottomBarAction
 import com.getcode.manager.BottomBarManager
 import com.getcode.navigation.core.LocalCodeNavigator
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.map
@@ -41,7 +42,6 @@ fun WalletScreen(
     onProfileLongClick: (() -> Unit)? = null,
 ) {
     val navigator = LocalCodeNavigator.current
-    val context = LocalContext.current
     Column(
         modifier = Modifier.fillMaxSize(),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -85,31 +85,42 @@ fun WalletScreen(
                 .launchIn(this)
         }
 
-        // Withdraw with money that does not clear the fee (1.1b): a tray in place of the flow. Its Add Money does
-        // what Money's own Add Money does.
-        LaunchedEffect(viewModel) {
-            viewModel.eventFlow
-                .filterIsInstance<WalletViewModel.Event.PresentWithdrawBelowFee>()
-                .onEach { event ->
-                    BottomBarManager.showInfo(
-                        title = context.getString(R.string.title_withdrawBelowFee),
-                        message = context.getString(R.string.subtitle_withdrawBelowFee, event.fee),
-                        actions = listOf(
-                            BottomBarAction(
-                                text = context.getString(R.string.action_addMoney),
-                                testTag = "withdraw-below-fee-add-money",
-                                onClick = {
-                                    viewModel.dispatchEvent(WalletViewModel.Event.PresentMoneyDeposit(event.rate))
-                                },
-                            ),
-                            BottomBarAction(
-                                text = context.getString(R.string.action_notNow),
-                                style = BottomBarManager.BottomBarButtonStyle.Text,
-                                testTag = "withdraw-below-fee-not-now",
-                            ),
+        WithdrawBelowFeeTray(viewModel.eventFlow, viewModel::dispatchEvent)
+    }
+}
+
+/**
+ * Withdraw with money that does not clear the fee (1.1b): a tray in place of the flow. Its Add Money does
+ * what Money's own Add Money does; Not Now only closes it. Every tap that reaches it shows it again.
+ */
+@Composable
+internal fun WithdrawBelowFeeTray(
+    events: Flow<WalletViewModel.Event>,
+    dispatchEvent: (WalletViewModel.Event) -> Unit,
+) {
+    val context = LocalContext.current
+    LaunchedEffect(events) {
+        events
+            .filterIsInstance<WalletViewModel.Event.PresentWithdrawBelowFee>()
+            .onEach { event ->
+                BottomBarManager.showInfo(
+                    title = context.getString(R.string.title_withdrawBelowFee),
+                    message = context.getString(R.string.subtitle_withdrawBelowFee, event.fee),
+                    actions = listOf(
+                        BottomBarAction(
+                            text = context.getString(R.string.action_addMoney),
+                            testTag = "withdraw-below-fee-add-money",
+                            onClick = {
+                                dispatchEvent(WalletViewModel.Event.PresentMoneyDeposit(event.rate))
+                            },
                         ),
-                    )
-                }.launchIn(this)
-        }
+                        BottomBarAction(
+                            text = context.getString(R.string.action_notNow),
+                            style = BottomBarManager.BottomBarButtonStyle.Text,
+                            testTag = "withdraw-below-fee-not-now",
+                        ),
+                    ),
+                )
+            }.launchIn(this)
     }
 }
