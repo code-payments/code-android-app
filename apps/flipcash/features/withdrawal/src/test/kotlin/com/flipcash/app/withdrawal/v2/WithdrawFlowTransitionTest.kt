@@ -12,6 +12,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
@@ -308,6 +311,48 @@ class WithdrawFlowTransitionTest {
         assertEquals(before, amountTaps, "the outgoing step took a touch")
     }
 
+    /** The centre of the review's top-left control, its back arrow, read while the review is at rest. */
+    private fun reviewBackArrow(): Offset {
+        val node = composeTestRule
+            .onAllNodes(hasClickAction() and hasAnyAncestor(hasTestTag(REVIEW_SURFACE_TAG)))
+            .fetchSemanticsNodes()
+            .minWith(compareBy({ it.positionInRoot.y }, { it.positionInRoot.x }))
+        return Offset(node.positionInRoot.x + node.size.width / 2f, node.positionInRoot.y + node.size.height / 2f)
+    }
+
+    @Test
+    fun `the review's back arrow works at rest, so the check below can tell a consumed touch`() {
+        show(scale = 1f)
+        composeTestRule.onNodeWithTag("amount-step").performClick()
+        settle()
+        composeTestRule.onNodeWithTag("go-review").performClick()
+        settle()
+        val arrow = reviewBackArrow()
+        composeTestRule.mainClock.autoAdvance = false
+        touchRaw(arrow.x, arrow.y)
+        verify(exactly = 1) { flow.close() }
+    }
+
+    @Test
+    fun `a touch on the review sliding out under the Breakdown is consumed`() {
+        show(scale = 1f)
+        composeTestRule.onNodeWithTag("amount-step").performClick()
+        settle()
+        composeTestRule.onNodeWithTag("go-review").performClick()
+        settle()
+        val arrow = reviewBackArrow()
+        composeTestRule.mainClock.autoAdvance = false
+        composeTestRule.onNodeWithText("Withdrawal amount").performSemanticsAction(SemanticsActions.OnClick) { it() }
+        // Frames until the Breakdown exists and no further, so the review has barely left and its arrow is still on screen.
+        repeat(60) { if (count(BREAKDOWN_SURFACE_TAG) == 0) composeTestRule.mainClock.advanceTimeByFrame() }
+        composeTestRule.waitForIdle()
+        // The review is sliding out to the start: aim where its arrow is now, which the Breakdown has not reached.
+        val x = arrow.x + left(REVIEW_SURFACE_TAG)
+        assertTrue(x > 0f && left(BREAKDOWN_SURFACE_TAG) > x, "the arrow is over the leaving review, x=$x")
+        touchRaw(x, arrow.y)
+        verify(exactly = 0) { flow.close() }
+    }
+
     @Test
     fun `leaving the review closes it once and opens it once, and Back twice still lands on the amount`() {
         show(scale = 1f)
@@ -345,6 +390,7 @@ class WithdrawFlowTransitionTest {
         midway(REVIEW_SURFACE_TAG)
         assertEquals(1, effects.subscriptionCount.value, "effects while the Breakdown pops out")
         settle()
+        verify(exactly = 0) { submit.onPresented() }
         composeTestRule.mainClock.autoAdvance = false
         submitState.value = SubmitState(receipt = receipt())
         midway(RECEIPT_SURFACE_TAG)
@@ -353,6 +399,8 @@ class WithdrawFlowTransitionTest {
         settle()
         verify(exactly = 1) { flow.open(any(), any()) }
         verify(exactly = 1) { submit.onForeground() }
+        // The receipt is on screen once, however many frames the fade took.
+        verify(exactly = 1) { submit.onPresented() }
     }
 
     private fun receipt() = WithdrawalReceipt(
