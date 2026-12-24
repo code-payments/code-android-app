@@ -24,10 +24,13 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -109,35 +112,44 @@ internal fun WithdrawFlowScreen(
                 .background(CodeTheme.colors.backgroundMain)
                 .inertWhen(leaving),
         ) {
-            when (current) {
-                FlowStep.Amount -> amountStep(onExit) { step = FlowStep.Address(it) }
+            CompositionLocalProvider(LocalStepLeaving provides leaving) {
+                when (current) {
+                    FlowStep.Amount -> amountStep(onExit) { step = FlowStep.Address(it) }
 
-                is FlowStep.Address -> addressStep(
-                    current.amount,
-                    { step = FlowStep.Amount },
-                    { step = FlowStep.Amount },
-                    { step = FlowStep.Review(current.amount, it) },
-                )
+                    is FlowStep.Address -> addressStep(
+                        current.amount,
+                        { step = FlowStep.Amount },
+                        { step = FlowStep.Amount },
+                        { step = FlowStep.Review(current.amount, it) },
+                    )
 
-                is FlowStep.Review -> ReviewStep(
-                    flow = flow,
-                    address = current.address,
-                    currencyCode = current.amount.currencyCode,
-                    leaving = leaving,
-                    onBack = {
-                        flow.close()
-                        step = FlowStep.Address(current.amount)
-                    },
-                    onChangeAmount = {
-                        flow.close()
-                        step = FlowStep.Amount
-                    },
-                    onExit = onExit,
-                )
+                    is FlowStep.Review -> ReviewStep(
+                        flow = flow,
+                        address = current.address,
+                        currencyCode = current.amount.currencyCode,
+                        leaving = leaving,
+                        onBack = {
+                            flow.close()
+                            step = FlowStep.Address(current.amount)
+                        },
+                        onChangeAmount = {
+                            flow.close()
+                            step = FlowStep.Amount
+                        },
+                        onExit = onExit,
+                    )
+                }
             }
         }
     }
 }
+
+/**
+ * True for the step that is on its way out of the [AnimatedContent]: still drawn, no longer live. A step reads it
+ * to hand Back to the host, to stop listening and to ask for nothing; it turns false again if the step is brought
+ * back while it still slides. [ReviewStep] takes the flag as a parameter; the steps that are slots read it here.
+ */
+internal val LocalStepLeaving = staticCompositionLocalOf { false }
 
 private val FlowStep.depth: Int
     get() = when (this) {
@@ -171,8 +183,12 @@ private fun Modifier.inertWhen(inert: Boolean): Modifier =
 @Composable
 private fun AmountStep(onBack: () -> Unit, onNext: (WithdrawAmountResult) -> Unit) {
     val vm = hiltViewModel<WithdrawAmountViewModel>()
-    LaunchedEffect(vm) {
-        vm.review.collect { onNext(WithdrawAmountResult(it.amountMicros, it.currencyCode, vm.flatFeeMicros())) }
+    val leaving = LocalStepLeaving.current
+    val next by rememberUpdatedState(onNext)
+    // A review asked for as the Amount leaves is dropped, not held: the collector is gone and the flow has no replay.
+    LaunchedEffect(vm, leaving) {
+        if (leaving) return@LaunchedEffect
+        vm.review.collect { next(WithdrawAmountResult(it.amountMicros, it.currencyCode, vm.flatFeeMicros())) }
     }
     WithdrawAmountContent(controller = vm.controller, onBack = onBack, onNext = vm::onNext)
 }
@@ -186,18 +202,32 @@ internal fun AddressStep(
     vm: WithdrawAddressViewModel = hiltViewModel(),
 ) {
     // R.12: Back, the system's and the predictive gesture's, goes to the amount like the top bar's arrow.
-    BackHandler(onBack = onBack)
+    // While the step slides out it holds no Back: a second one goes to whatever is behind the flow.
+    val leaving = LocalStepLeaving.current
+    BackHandler(enabled = !leaving, onBack = onBack)
     val state by vm.begin(amount).collectAsStateWithLifecycle()
     // F3: a copy made in another app is seen when this screen resumes or its window regains focus. Only the
     // clip's description is read here; the clip itself is read on the Paste tap.
-    LifecycleResumeEffect(vm) {
-        vm.refreshClipboard()
+    LifecycleResumeEffect(vm, leaving) {
+        if (!leaving) vm.refreshClipboard()
         onPauseOrDispose { }
     }
     val windowInfo = LocalWindowInfo.current
-    LaunchedEffect(vm, windowInfo.isWindowFocused) { if (windowInfo.isWindowFocused) vm.refreshClipboard() }
-    LaunchedEffect(vm) { vm.proceed.collect(onProceed) }
-    LaunchedEffect(vm) { vm.changeAmount.collect { onChangeAmount() } }
+    LaunchedEffect(vm, windowInfo.isWindowFocused, leaving) {
+        if (!leaving && windowInfo.isWindowFocused) vm.refreshClipboard()
+    }
+    // Events are collected only while the step is live. One that arrives as it leaves is dropped, not held: the
+    // flows have no replay, so nothing is delivered when the step is brought back.
+    val proceed by rememberUpdatedState(onProceed)
+    val changeAmount by rememberUpdatedState(onChangeAmount)
+    LaunchedEffect(vm, leaving) {
+        if (leaving) return@LaunchedEffect
+        vm.proceed.collect { proceed(it) }
+    }
+    LaunchedEffect(vm, leaving) {
+        if (leaving) return@LaunchedEffect
+        vm.changeAmount.collect { changeAmount() }
+    }
     WithdrawAddressContent(
         state = state,
         textField = vm.textField,
