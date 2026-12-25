@@ -79,6 +79,8 @@ class WithdrawalPlannerVectorsTest {
             assertEquals(expected.longOrNull("gross_micros"), plan.grossMicros, "$name gross")
             assertEquals(expected.longOrNull("conversion_fee_micros"), plan.conversionFeeMicros, "$name conversion fee")
             assertEquals(expected.longOrNull("receive_micros"), plan.receiveMicros, "$name receive")
+            assertEquals(expected.longOrNull("send_micros"), plan.sendMicros, "$name send")
+            assertEquals(expected.longOrNull("min_amount_micros"), plan.minAmountMicros, "$name min_amount")
 
             val card = if (expected.isNull("card")) null else expected.getString("card")
             when (card) {
@@ -160,6 +162,6 @@ class WithdrawalPlannerVectorsTest {
 
     private companion object {
         const val DOLLARS = "dollars"
-        const val CASE_COUNT = 38
+        const val CASE_COUNT = 46
     }
 }

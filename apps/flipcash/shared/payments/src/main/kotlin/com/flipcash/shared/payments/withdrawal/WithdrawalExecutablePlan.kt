@@ -23,7 +23,7 @@ sealed interface PreflightFailure {
 /**
  * A withdrawal amount planned over the balances the apps can send. [plan] covers the eligible
  * balances only; [excludedSources] lists the rest, sorted by id.
- * [legs], [grossMicros], [conversionFeeMicros] and [receiveMicros] are empty or null unless [status]
+ * [legs], [grossMicros], [conversionFeeMicros], [sendMicros] and [receiveMicros] are empty or null unless [status]
  * is [ExecutableStatus.Ok], and [failure] is set only for [ExecutableStatus.PreflightFailed].
  */
 data class ExecutableWithdrawalPlan(
@@ -42,6 +42,10 @@ data class ExecutableWithdrawalPlan(
     val grossMicros: Long? get() = if (ok) plan.grossMicros else null
     val conversionFeeMicros: Long? get() = if (ok) plan.conversionFeeMicros else null
     val receiveMicros: Long? get() = if (ok) plan.receiveMicros else null
+    val sendMicros: Long? get() = if (ok) plan.sendMicros else null
+
+    /** Where "Minimum withdrawal" reads: the smallest whole-minor-unit amount whose send reaches the minimum. */
+    val minAmountMicros: Long? get() = plan.minAmountMicros
 
     /** Dollars alone fund it (3.1, 3.2). False unless [status] is ok. */
     val isDollarsOnly: Boolean get() = ok && plan.isDollarsOnly

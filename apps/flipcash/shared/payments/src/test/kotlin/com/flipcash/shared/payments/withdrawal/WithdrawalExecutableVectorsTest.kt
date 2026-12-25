@@ -68,6 +68,8 @@ class WithdrawalExecutableVectorsTest {
             assertEquals(expected.longOrNull("gross_micros"), plan.grossMicros, "$name gross")
             assertEquals(expected.longOrNull("conversion_fee_micros"), plan.conversionFeeMicros, "$name conversion fee")
             assertEquals(expected.longOrNull("receive_micros"), plan.receiveMicros, "$name receive")
+            assertEquals(expected.longOrNull("send_micros"), plan.sendMicros, "$name send")
+            assertEquals(expected.longOrNull("min_amount_micros"), plan.minAmountMicros, "$name min_amount")
             assertEquals(
                 expected.getJSONArray("excluded_sources").strings(),
                 plan.excludedSources,
@@ -173,7 +175,7 @@ class WithdrawalExecutableVectorsTest {
 
     private companion object {
         const val DOLLARS = "dollars"
-        const val EXECUTABLE_COUNT = 28
+        const val EXECUTABLE_COUNT = 32
         const val LANDING_COUNT = 14
     }
 }
