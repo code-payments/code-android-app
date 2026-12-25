@@ -6,6 +6,18 @@ android {
     namespace = "${Gradle.flipcashNamespace}.features.messenger"
 }
 
+// 229 test classes in one JVM make this the longest task of an all-modules unit-test run.
+// Every other module is small enough that extra JVMs only add Robolectric startup. CI keeps one
+// JVM: its 16 GB runner budgets four 2 GB test JVMs in total (ci.yml, "Run unit tests").
+// A `--tests` run keeps one JVM too: each extra JVM pays its own startup (6 classes: 13.6 s vs 16.4 s).
+// `-PunitTestForks=<n>` overrides all of it.
+val filteredRun = gradle.startParameter.taskNames.any { it == "--tests" || it.startsWith("--tests=") }
+tasks.withType<Test>().configureEach {
+    maxParallelForks = providers.gradleProperty("unitTestForks").map(String::toInt)
+        .orElse(if (filteredRun || providers.environmentVariable("CI").isPresent) 1 else 3)
+        .get()
+}
+
 dependencies {
     implementation(project(":apps:flipcash:shared:analytics"))
     testImplementation(project(":apps:flipcash:shared:analytics:test-fixtures"))
