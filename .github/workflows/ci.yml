@@ -359,7 +359,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     steps:
-      # Treeless full-depth clone matches build-release so gitVersionCode() is identical.
+      # Treeless full-depth clone matches build-release so the commit count (versionCode) is identical.
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0

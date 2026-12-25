@@ -75,7 +75,7 @@ See [12 — Testing](12-testing.md) for the testing approach.
 
 The app follows the system's appearance (see [07](07-design-system.md)); a debug build can pin
 light or dark in Labs (Appearance).
-`versionCode` comes from `Packaging.Flipcash.versionCode` or `gitVersionCode()`.
+`versionCode` comes from `Packaging.Flipcash.versionCode` or the commit count (`git rev-list --count HEAD`).
 
 ## Module structure at a glance
 
