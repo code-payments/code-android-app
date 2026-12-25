@@ -317,7 +317,8 @@ class WithdrawalExecutor @Inject constructor(
         swipedAtMillis: Long,
     ): WithdrawalOutcome {
         val account = authorization.account
-        val fresh = WithdrawalAttempt(startedAtMillis = swipedAtMillis, authorization = authorization)
+        // The note on how the review was read is for this swipe alone; it is not part of what is kept.
+        val fresh = WithdrawalAttempt(startedAtMillis = swipedAtMillis, authorization = authorization.copy(readOverAttempt = false))
         val unsent = fresh.result(WithdrawalFailure.PreSend)
         if (owner.withdrawalAccount != account) return unsent.outcome(WithdrawalError.AccountChanged(), firstReport = false)
         val stored = when (val read = store.read(account)) {
@@ -341,9 +342,11 @@ class WithdrawalExecutor @Inject constructor(
         if (authorization.readOverAttempt && authorization.sells.isNotEmpty()) {
             // Read while an attempt's sale was open, and that attempt has ended since: the balances behind this
             // review may not show what it sold, so selling for it could sell that again.
-            store.finish(account, expected = null, result = unsent)
-            if (ended(owner)) return unsent.outcome(WithdrawalError.AccountChanged(), firstReport = false)
-            return unsent.outcome(WithdrawalError.StaleAttempt(), firstReport = true)
+            // That attempt moved money, so this ends on the balance-changed screen with nothing sold or sent.
+            val refused = fresh.result(WithdrawalFailure.BalanceChanged)
+            store.finish(account, expected = null, result = refused)
+            if (ended(owner)) return refused.outcome(WithdrawalError.AccountChanged(), firstReport = false)
+            return refused.outcome(WithdrawalError.StaleAttempt(), firstReport = true)
         }
         if (!store.replace(account, expected = null, next = fresh)) {
             if (ended(owner)) return unsent.outcome(WithdrawalError.AccountChanged(), firstReport = false)

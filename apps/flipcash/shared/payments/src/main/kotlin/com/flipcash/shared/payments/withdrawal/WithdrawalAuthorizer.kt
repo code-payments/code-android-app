@@ -26,10 +26,12 @@ class WithdrawalAuthorizer @Inject constructor(
         if (transport.activeAccount() != account) return Result.failure(WithdrawalError.AccountChanged())
         val rate = transport.rate(currency) ?: return Result.failure(WithdrawalError.NoRate())
         val fee = transport.feeUsdMicros() ?: return Result.failure(WithdrawalError.FeeUnavailable())
+        // Noted before any balance is read: an attempt that ends meanwhile still counts.
+        val keptSales = keptSales(owner)
         val holdings = transport.holdings(owner).getOrElse { return Result.failure(it) }
         val inputs = transport.valued(holdings, rate, fee) ?: return Result.failure(WithdrawalError.NoRate())
         if (transport.activeAccount() != account) return Result.failure(WithdrawalError.AccountChanged())
-        return Result.success(inputs)
+        return Result.success(inputs.copy(readOverAttempt = keptSales))
     }
 
     /**
@@ -56,15 +58,13 @@ class WithdrawalAuthorizer @Inject constructor(
         if (ended()) return accountChanged()
         if (fee == null) return Result.failure(WithdrawalError.FeeUnavailable())
         if (fee != reviewed.flatFeeUsdMicros) return outdated("fee")
+        val keptSales = keptSales(owner)
         val listed = transport.holdings(owner)
         if (ended()) return accountChanged()
         val holdings = listed.getOrElse { return Result.failure(it) }
         val valued = transport.valued(holdings, rate, fee)
         if (ended()) return accountChanged()
         val current = valued ?: return Result.failure(WithdrawalError.NoRate())
-        // Read with the balances, not after them: an attempt that ends meanwhile still counts.
-        val keptSales = (store.read(owner.withdrawalAccount) as? StoredWithdrawal.Available)
-            ?.attempt?.sells?.isNotEmpty() == true
         val now = current.plan(amountMicros)
         val plan = reviewed.plan(amountMicros)
         // What goes out is the amount entered less the conversion fees; a plan that can't be sized signs nothing.
@@ -116,7 +116,7 @@ class WithdrawalAuthorizer @Inject constructor(
                 sells = sells,
                 destination = destination,
                 destinationOwner = destinationOwner,
-                readOverAttempt = keptSales,
+                readOverAttempt = keptSales || reviewed.readOverAttempt,
             ),
         )
     }
@@ -141,6 +141,10 @@ class WithdrawalAuthorizer @Inject constructor(
                     held.soldTokens.any { holdings.heldQuarks(it.from) >= it.heldQuarks })
         }
     }
+
+    /** Whether an attempt with sales is kept for [owner]. */
+    private suspend fun keptSales(owner: AccountCluster): Boolean =
+        (store.read(owner.withdrawalAccount) as? StoredWithdrawal.Available)?.attempt?.sells?.isNotEmpty() == true
 
     private fun accountChanged(): Result<Nothing> = Result.failure(WithdrawalError.AccountChanged())
 

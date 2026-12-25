@@ -920,11 +920,45 @@ class WithdrawalExecutorTest {
         val late = open.getOrThrow()
         assertTrue(late.readOverAttempt)
         val stopped = assertIs<WithdrawalOutcome.Failed>(submit(late, SWIPE + 2))
-        assertEquals(WithdrawalFailure.PreSend, stopped.failure)
+        assertEquals(WithdrawalFailure.BalanceChanged, stopped.failure)
         assertIs<WithdrawalError.StaleAttempt>(stopped.cause)
 
         assertEquals(soldBefore, transport.sells.size)
         assertTrue(transport.withdrawals.size <= 1)
+    }
+
+    @Test
+    fun `a card read while a sale was open and authorized after the attempt ended sells nothing it already sold`() = runTest {
+        val first = reviewMixed()
+        var awaits = 0
+        val stalled = CompletableDeferred<Unit>()
+        transport.onAwait = { if (++awaits == 2) stalled.await() }
+        val swipe = launch { submit(first) }
+        runCurrent()
+        swipe.cancel()
+        runCurrent()
+        val kept = store.attempts.getValue(account)
+        assertEquals(2, kept.sells.size)
+
+        // The card is drawn from balances read while the second sale is still open.
+        val authorizer = WithdrawalAuthorizer(transport, store)
+        val inputs = authorizer.review(owner, transport.verifiedRate!!.currency).getOrThrow()
+
+        transport.onAwait = {}
+        transport.finalize(kept.sells.last().swapId)
+        val elsewhere = review(7_000_000)
+        assertIs<WithdrawalOutcome.Failed>(submit(elsewhere, SWIPE + 1))
+        assertNull(store.attempts[account])
+        val soldBefore = transport.sells.size
+
+        // The swipe on that card signs it now, when no attempt is kept any more.
+        val late = authorizer.authorize(owner, inputs, 8_000_000, destination, destinationOwner)
+            .getOrElse { null }
+        // A card that can't be signed at all sells nothing either; one that can is stopped at the swipe.
+        late?.let { assertIs<WithdrawalOutcome.Failed>(submit(it, SWIPE + 2)) }
+
+        assertEquals(soldBefore, transport.sells.size)
+        assertEquals(0, transport.withdrawals.size)
     }
 
     @Test

@@ -39,6 +39,12 @@ data class WithdrawalFundingInputs(
     val usdRate: Rational,
     val flatFeeUsdMicros: Long = WithdrawalPricing.usdMicros(flatFeeMicros, usdRate),
     val unpriced: List<String> = emptyList(),
+    /**
+     * Whether an attempt with sales was kept when these balances were read, noted before the first balance was.
+     * A sale open then may not show in them, so a withdrawal planned from them after that attempt has ended could
+     * sell it again. See [WithdrawalAuthorization.readOverAttempt].
+     */
+    val readOverAttempt: Boolean = false,
 ) {
     val dollarsId: String get() = WithdrawalFunding.DOLLARS_ID
 
