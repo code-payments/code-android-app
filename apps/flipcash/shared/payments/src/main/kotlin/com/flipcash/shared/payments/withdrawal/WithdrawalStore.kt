@@ -26,6 +26,8 @@ sealed interface StoredWithdrawal {
     data class Available(
         val attempt: WithdrawalAttempt?,
         val results: List<WithdrawalResult>,
+        /** One per sale read back final that the credit-lag hold still tracks, in the order they finalized. */
+        val lagSales: List<WithdrawalLagSale> = emptyList(),
     ) : StoredWithdrawal {
         /** The latest swipe's result on [authorizationId]. A final one is always the latest. */
         fun result(authorizationId: String): WithdrawalResult? =
@@ -54,15 +56,32 @@ sealed interface StoredWithdrawal {
 interface WithdrawalStore {
     suspend fun read(account: String): StoredWithdrawal
 
-    /** Replaces [expected] with [next]. False, writing nothing, when the record isn't [expected] or the write fails. */
-    suspend fun replace(account: String, expected: WithdrawalAttempt?, next: WithdrawalAttempt): Boolean
+    /**
+     * Replaces [expected] with [next]. False, writing nothing, when the record isn't [expected] or the write fails.
+     * [lag] is applied to the credit-lag records in the same write, so a record can't be kept without the state it
+     * describes, nor the state without its record.
+     */
+    suspend fun replace(
+        account: String,
+        expected: WithdrawalAttempt?,
+        next: WithdrawalAttempt,
+        lag: (List<WithdrawalLagSale>) -> List<WithdrawalLagSale> = { it },
+    ): Boolean
+
+    /** Replaces the credit-lag records [expected] with [next]. False, writing nothing, when they aren't [expected] or the write fails. */
+    suspend fun replaceLag(account: String, expected: List<WithdrawalLagSale>, next: List<WithdrawalLagSale>): Boolean
 
     /**
      * Removes [expected] and adds [result], in one write. False, writing nothing, when the record isn't
      * [expected], the write fails, that swipe already has a result, or its authorization has a
      * [final][WithdrawalResult.isFinal] one.
      */
-    suspend fun finish(account: String, expected: WithdrawalAttempt?, result: WithdrawalResult): Boolean
+    suspend fun finish(
+        account: String,
+        expected: WithdrawalAttempt?,
+        result: WithdrawalResult,
+        lag: (List<WithdrawalLagSale>) -> List<WithdrawalLagSale> = { it },
+    ): Boolean
 
     /**
      * Marks the result of [authorizationId] for the swipe at [startedAtMillis] as having reached [delivery].
@@ -123,17 +142,39 @@ internal class DataStoreWithdrawalStore(
         StoredWithdrawal.Unreadable(e)
     }
 
-    override suspend fun replace(account: String, expected: WithdrawalAttempt?, next: WithdrawalAttempt): Boolean =
-        update(account, { it.attempt == expected }) { prefs, _ ->
+    override suspend fun replace(
+        account: String,
+        expected: WithdrawalAttempt?,
+        next: WithdrawalAttempt,
+        lag: (List<WithdrawalLagSale>) -> List<WithdrawalLagSale>,
+    ): Boolean =
+        update(account, { it.attempt == expected }) { prefs, stored ->
             require(next.authorization.account == account) { "attempt belongs to another account" }
             prefs[attemptKey(account)] = WithdrawalCodec.encode(next)
+            val sales = lag(stored.lagSales)
+            if (sales != stored.lagSales) prefs[lagKey(account)] = WithdrawalCodec.encodeLag(sales)
         }
 
-    override suspend fun finish(account: String, expected: WithdrawalAttempt?, result: WithdrawalResult): Boolean =
+    override suspend fun replaceLag(
+        account: String,
+        expected: List<WithdrawalLagSale>,
+        next: List<WithdrawalLagSale>,
+    ): Boolean = update(account, { it.lagSales == expected }) { prefs, _ ->
+        prefs[lagKey(account)] = WithdrawalCodec.encodeLag(next)
+    }
+
+    override suspend fun finish(
+        account: String,
+        expected: WithdrawalAttempt?,
+        result: WithdrawalResult,
+        lag: (List<WithdrawalLagSale>) -> List<WithdrawalLagSale>,
+    ): Boolean =
         update(account, { it.accepts(expected, result) }) { prefs, stored ->
             require(result.authorization.account == account) { "result belongs to another account" }
             prefs.remove(attemptKey(account))
             prefs[resultsKey(account)] = WithdrawalCodec.encode(stored.results + result)
+            val sales = lag(stored.lagSales)
+            if (sales != stored.lagSales) prefs[lagKey(account)] = WithdrawalCodec.encodeLag(sales)
         }
 
     override suspend fun mark(
@@ -184,6 +225,7 @@ internal class DataStoreWithdrawalStore(
         attempt = this[attemptKey(account)]?.let(WithdrawalCodec::attempt)?.also { it.authorization.requireAccount(account) },
         results = this[resultsKey(account)]?.let(WithdrawalCodec::results).orEmpty()
             .onEach { it.authorization.requireAccount(account) },
+        lagSales = this[lagKey(account)]?.let(WithdrawalCodec::lagSales).orEmpty(),
     )
 
     private fun WithdrawalAuthorization.requireAccount(expected: String) =
@@ -194,6 +236,7 @@ internal class DataStoreWithdrawalStore(
 
         fun attemptKey(account: String) = stringPreferencesKey("attempt-$account")
         fun resultsKey(account: String) = stringPreferencesKey("results-$account")
+        fun lagKey(account: String) = stringPreferencesKey("lag-$account")
     }
 }
 
@@ -237,6 +280,32 @@ internal object WithdrawalCodec {
                 )
             }
         }
+    }
+
+    /** One row per sale: id, finalized time, the Dollars it was made over, what it should deliver, proven, void. */
+    fun encodeLag(sales: List<WithdrawalLagSale>): String = document {
+        for (sale in sales) {
+            row(
+                "lag", sale.id, sale.finalizedAtMs ?: NOT_KEPT, sale.dollarsBefore ?: NOT_KEPT,
+                sale.expectedDelivered ?: NOT_KEPT, sale.proven, sale.void,
+            )
+        }
+    }
+
+    fun lagSales(text: String): List<WithdrawalLagSale> {
+        val rows = Rows(text)
+        val sales = rows.all("lag", 6).map {
+            WithdrawalLagSale(
+                id = it[0],
+                finalizedAtMs = it[1].kept()?.toLong(),
+                dollarsBefore = it[2].kept()?.toLong(),
+                expectedDelivered = it[3].kept()?.toLong(),
+                proven = it[4].toBooleanStrict(),
+                void = it[5].toBooleanStrict(),
+            )
+        }
+        rows.done()
+        return sales
     }
 
     fun attempt(text: String): WithdrawalAttempt {
@@ -317,6 +386,7 @@ internal object WithdrawalCodec {
             *listOfNotNull<Any>(
                 value.terms.tag?.let { value.amountUsdMicros },
                 value.terms.tag,
+                value.terms.tag?.let { value.plannedDollarsUsdMicros },
             ).toTypedArray(),
         )
         for (sell in value.sells) {
@@ -326,7 +396,8 @@ internal object WithdrawalCodec {
 
     private fun Rows.authorization(): WithdrawalAuthorization {
         // Ten fields: written by an earlier build. Twelve: the amount entered in USD micros, then the terms tag.
-        val fields = take("authorization", 10..12)
+        // Thirteen: then the Dollars the swipe was planned from.
+        val fields = take("authorization", 10..13)
         require(fields.size != 11) { "authorization has 11 fields" }
         val terms = if (fields.size == 10) {
             WithdrawalTerms.Untagged
@@ -352,6 +423,7 @@ internal object WithdrawalCodec {
             destinationOwner = PublicKey(fields[9]),
             terms = terms,
             amountUsdMicros = amountUsd,
+            plannedDollarsUsdMicros = fields.getOrNull(12)?.toLong(),
             sells = all("leg", 3..5).map {
                 // Three fields: written before the sell fee was kept. Four: before the sale's gross worth was.
                 AuthorizedSell(Mint(it[0]), it[1].toLong(), it[2].toLong(), it.getOrNull(3).kept()?.toInt(), it.getOrNull(4).kept()?.toLong())

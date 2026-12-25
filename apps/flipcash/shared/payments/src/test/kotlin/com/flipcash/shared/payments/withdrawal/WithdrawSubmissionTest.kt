@@ -204,8 +204,23 @@ class WithdrawSubmissionTest {
     /** What a dead process left behind: [result], and no attempt. */
     private class KeptResults(private var result: WithdrawalResult) : WithdrawalStore {
         override suspend fun read(account: String) = StoredWithdrawal.Available(attempt = null, results = listOf(result))
-        override suspend fun replace(account: String, expected: WithdrawalAttempt?, next: WithdrawalAttempt) = false
-        override suspend fun finish(account: String, expected: WithdrawalAttempt?, result: WithdrawalResult) = false
+        override suspend fun replace(
+            account: String,
+            expected: WithdrawalAttempt?,
+            next: WithdrawalAttempt,
+            lag: (List<WithdrawalLagSale>) -> List<WithdrawalLagSale>,
+        ) = false
+        override suspend fun replaceLag(
+            account: String,
+            expected: List<WithdrawalLagSale>,
+            next: List<WithdrawalLagSale>,
+        ) = false
+        override suspend fun finish(
+            account: String,
+            expected: WithdrawalAttempt?,
+            result: WithdrawalResult,
+            lag: (List<WithdrawalLagSale>) -> List<WithdrawalLagSale>,
+        ) = false
         override suspend fun mark(
             account: String,
             authorizationId: String,

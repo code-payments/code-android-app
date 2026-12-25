@@ -1,5 +1,7 @@
 package com.flipcash.shared.payments.withdrawal
 
+import com.flipcash.shared.payments.withdrawal.FakeWithdrawalTransport.Await
+import com.flipcash.shared.payments.withdrawal.FakeWithdrawalTransport.Submit
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import com.getcode.opencode.model.accounts.AccountCluster
 import com.getcode.opencode.model.core.errors.ComputeVerifiedFiatError
@@ -632,8 +634,8 @@ class WithdrawalBalanceWaitTest {
         // The account list still shows $1 in Dollars next to the moony left: planned as is, it sells $4 of it again.
         val again = authorize(5_000_000)
 
-        assertEquals(WithdrawalError.ReviewOutdated("funding").message, again.exceptionOrNull()?.message)
-        assertIs<WithdrawalError.ReviewOutdated>(again.exceptionOrNull())
+        assertEquals(WithdrawalError.CreditLag().message, again.exceptionOrNull()?.message)
+        assertIs<WithdrawalError.CreditLag>(again.exceptionOrNull())
         assertEquals(1, fake.sells.size)
     }
 
@@ -643,14 +645,14 @@ class WithdrawalBalanceWaitTest {
 
         recreateProcess()
 
-        assertIs<WithdrawalError.ReviewOutdated>(authorize(5_000_000).exceptionOrNull())
+        assertIs<WithdrawalError.CreditLag>(authorize(5_000_000).exceptionOrNull())
         assertEquals(1, fake.sells.size)
     }
 
     @Test
     fun `the hold clears once the Dollars the sale paid are shown`() = runTest {
         endedAfterTheSaleWithDollarsMissing()
-        assertIs<WithdrawalError.ReviewOutdated>(authorize(5_000_000).exceptionOrNull())
+        assertIs<WithdrawalError.CreditLag>(authorize(5_000_000).exceptionOrNull())
 
         fake.lag = 0
         fake.settleVaults()
@@ -666,8 +668,8 @@ class WithdrawalBalanceWaitTest {
     fun `the hold ends after a minute whatever the balances show`() = runTest {
         endedAfterTheSaleWithDollarsMissing()
 
-        nowMillis += WithdrawalAuthorizer.HOLD_MILLIS - 1
-        assertIs<WithdrawalError.ReviewOutdated>(authorize(5_000_000).exceptionOrNull())
+        nowMillis += WithdrawalCreditLag.WINDOW_MS - 1
+        assertIs<WithdrawalError.CreditLag>(authorize(5_000_000).exceptionOrNull())
 
         nowMillis += 1
         assertEquals(1, authorize(5_000_000).getOrThrow().sells.size)
@@ -678,7 +680,7 @@ class WithdrawalBalanceWaitTest {
         endedAfterTheSaleWithDollarsMissing()
 
         nowMillis -= 5
-        assertIs<WithdrawalError.ReviewOutdated>(authorize(5_000_000).exceptionOrNull())
+        assertIs<WithdrawalError.CreditLag>(authorize(5_000_000).exceptionOrNull())
         assertEquals(1, fake.sells.size)
     }
 
@@ -687,10 +689,10 @@ class WithdrawalBalanceWaitTest {
         endedAfterTheSaleWithDollarsMissing()
 
         nowMillis -= 59_000
-        assertIs<WithdrawalError.ReviewOutdated>(authorize(5_000_000).exceptionOrNull())
+        assertIs<WithdrawalError.CreditLag>(authorize(5_000_000).exceptionOrNull())
 
         nowMillis -= 1_000 // exactly a minute behind the write: still inside the window
-        assertIs<WithdrawalError.ReviewOutdated>(authorize(5_000_000).exceptionOrNull())
+        assertIs<WithdrawalError.CreditLag>(authorize(5_000_000).exceptionOrNull())
         assertEquals(1, fake.sells.size)
     }
 
@@ -698,7 +700,7 @@ class WithdrawalBalanceWaitTest {
     fun `a clock that steps back more than a minute is taken as the account's, as on iOS`() = runTest {
         endedAfterTheSaleWithDollarsMissing()
 
-        nowMillis -= WithdrawalAuthorizer.HOLD_MILLIS + 1
+        nowMillis -= WithdrawalCreditLag.WINDOW_MS + 1
         assertEquals(1, authorize(5_000_000).getOrThrow().sells.size)
     }
 
@@ -706,27 +708,8 @@ class WithdrawalBalanceWaitTest {
     fun `a clock a minute or more ahead of the write ends the hold`() = runTest {
         endedAfterTheSaleWithDollarsMissing()
 
-        nowMillis += WithdrawalAuthorizer.HOLD_MILLIS + 60_000
+        nowMillis += WithdrawalCreditLag.WINDOW_MS + 60_000
         assertEquals(1, authorize(5_000_000).getOrThrow().sells.size)
-    }
-
-    @Test
-    fun `the age of a held sale is bounded on both sides and never wraps`() {
-        val minute = WithdrawalAuthorizer.HOLD_MILLIS
-        val written = 1_700_000_000_000L
-        fun holds(now: Long, at: Long = written) = WithdrawalAuthorizer.holds(now, at)
-
-        assertTrue(holds(written))
-        assertTrue(holds(written + minute - 1))
-        assertFalse(holds(written + minute))
-        assertTrue(holds(written - 1))
-        assertTrue(holds(written - minute))
-        assertFalse(holds(written - minute - 1))
-        // A stored time this far from the clock is a corrupt record, not one that wrapped into the window.
-        assertFalse(holds(now = Long.MIN_VALUE, at = Long.MAX_VALUE))
-        assertFalse(holds(now = Long.MAX_VALUE, at = Long.MIN_VALUE))
-        assertFalse(holds(now = 0, at = Long.MIN_VALUE))
-        assertFalse(holds(now = 0, at = Long.MAX_VALUE))
     }
 
     @Test
@@ -742,55 +725,93 @@ class WithdrawalBalanceWaitTest {
     }
 
     @Test
-    fun `a released sale keeps the token it sold and how much was held, to hold a review by`() = runTest {
+    fun `a sale read back final leaves a credit-lag record, in the store and not in the result`() = runTest {
         endedAfterTheSaleWithDollarsMissing()
 
-        val held = assertNotNull(stored().results.single().heldSales)
-        assertEquals(listOf(1_000_000L), held.dollarsBeforeUsdMicros)
-        assertEquals(listOf(WithdrawalHeldToken(moony, heldMoonyBeforeSale)), held.soldTokens)
+        val sale = stored().lagSales.single()
+        assertEquals(SWIPE, sale.finalizedAtMs)
+        assertEquals(1_000_000L, sale.dollarsBefore)
+        assertEquals(false, sale.proven)
+        assertEquals(false, sale.void)
+        assertNotNull(sale.expectedDelivered)
+        // This build stops writing the installed build's held row, or the sale would be counted twice.
+        assertNull(stored().results.single().heldSales)
     }
 
     @Test
-    fun `Dollars that moved while a sold token still shows its balance do not end the hold`() = runTest {
+    fun `a deposit smaller than what the sale is owed does not end the hold, and neither does the sold token showing less`() = runTest {
         endedAfterTheSaleWithDollarsMissing()
-        // A $2 deposit shows, but the sale's credit doesn't, and the list still shows all the moony held before it.
+        // A $2 deposit shows, but the sale's credit doesn't: $3 is short of the $1 plus the sale's proceeds.
         fake.shownDollars = 3_000_000
         fake.serverTokens[moony] = heldMoonyBeforeSale
 
         val held = authorize(5_000_000)
 
-        assertEquals(WithdrawalError.ReviewOutdated("funding").message, held.exceptionOrNull()?.message)
+        assertIs<WithdrawalError.CreditLag>(held.exceptionOrNull())
         assertEquals(1, fake.sells.size)
+
+        // The sold token showing less says nothing about the Dollars: it is the Dollars the hold waits for.
+        fake.serverTokens[moony] = heldMoonyBeforeSale - 1
+        assertIs<WithdrawalError.CreditLag>(authorize(5_000_000).exceptionOrNull())
 
         // The hold survives the process.
         recreateProcess()
-        assertIs<WithdrawalError.ReviewOutdated>(authorize(5_000_000).exceptionOrNull())
+        assertIs<WithdrawalError.CreditLag>(authorize(5_000_000).exceptionOrNull())
+        assertEquals(1, fake.sells.size)
     }
 
     @Test
-    fun `Dollars that moved end the hold once the sold token shows less than it was held at`() = runTest {
+    fun `the hold on a deposit that hides the missing credit ends after a minute too`() = runTest {
         endedAfterTheSaleWithDollarsMissing()
         fake.shownDollars = 3_000_000
-        fake.serverTokens[moony] = heldMoonyBeforeSale
-        assertIs<WithdrawalError.ReviewOutdated>(authorize(5_000_000).exceptionOrNull())
 
-        // One quark short of what was held: the sale shows on the token, and the Dollars are not what it started from.
-        fake.serverTokens[moony] = heldMoonyBeforeSale - 1
-
-        assertEquals(1, authorize(5_000_000).getOrThrow().sells.size)
-    }
-
-    @Test
-    fun `the hold on a sold token that still shows its balance ends after a minute too`() = runTest {
-        endedAfterTheSaleWithDollarsMissing()
-        fake.shownDollars = 3_000_000
-        fake.serverTokens[moony] = heldMoonyBeforeSale
-
-        nowMillis += WithdrawalAuthorizer.HOLD_MILLIS - 1
-        assertIs<WithdrawalError.ReviewOutdated>(authorize(5_000_000).exceptionOrNull())
+        nowMillis += WithdrawalCreditLag.WINDOW_MS - 1
+        assertIs<WithdrawalError.CreditLag>(authorize(5_000_000).exceptionOrNull())
 
         nowMillis += 1
         assertEquals(1, authorize(5_000_000).getOrThrow().sells.size)
+    }
+
+    @Test
+    fun `a sale is recorded when it is read back final, so a process that dies in the wait still leaves its hold`() = runTest {
+        val authorization = reviewOneSell()
+        fake.vaultLagAfterSale = Int.MAX_VALUE
+        fake.lagAfterSale = Int.MAX_VALUE
+        val waiting = CompletableDeferred<Unit>()
+        onPause = {
+            waiting.complete(Unit)
+            awaitCancellation()
+        }
+        val run = launch { submit(authorization) }
+        waiting.await()
+
+        // Nothing has ended the swipe: no result, no finish. The record was written with the Finalized mark.
+        assertEquals(emptyList(), stored().results)
+        assertEquals(listOf(WithdrawalSellState.Proven), assertNotNull(stored().attempt).sells.map { it.state })
+        assertEquals(1, stored().lagSales.size)
+        run.cancelAndJoin()
+    }
+
+    @Test
+    fun `a sale that only a read-only reconcile finds final still leaves its hold`() = runTest {
+        fake.sellScripts += Submit.Accept(Await.Hang)
+        val authorization = reviewOneSell()
+        assertIs<WithdrawalOutcome.Pending>(submit(authorization))
+        val sale = assertNotNull(stored().attempt).sells.single()
+        assertEquals(WithdrawalSellState.Dispatched, sale.state)
+        assertEquals(emptyList(), stored().lagSales)
+
+        // The app was closed with the sale in flight. It finished on the server, but its Dollars are not shown.
+        recreateProcess()
+        fake.finalize(sale.swapId)
+        fake.vaultLagAfterSale = Int.MAX_VALUE
+        fake.lagAfterSale = Int.MAX_VALUE
+        fake.lag = Int.MAX_VALUE
+        assertIs<WithdrawalOutcome.Failed>(executor.reconcile(owner))
+        assertEquals(1, stored().lagSales.size)
+
+        assertIs<WithdrawalError.CreditLag>(authorize(5_000_000).exceptionOrNull())
+        assertEquals(1, fake.sells.size)
     }
 
     @Test
@@ -821,7 +842,7 @@ class WithdrawalBalanceWaitTest {
         assertEquals(1, failed.completedSells)
         assertNull(stored().attempt)
 
-        assertIs<WithdrawalError.ReviewOutdated>(authorize(5_000_000).exceptionOrNull())
+        assertIs<WithdrawalError.CreditLag>(authorize(5_000_000).exceptionOrNull())
         assertEquals(1, fake.sells.size)
         assertEquals(emptyList(), fake.withdrawals)
     }
@@ -855,7 +876,7 @@ class WithdrawalBalanceWaitTest {
         assertNull(stored().attempt)
 
         // The balances are as stale as before.
-        assertIs<WithdrawalError.ReviewOutdated>(authorize(5_000_000).exceptionOrNull())
+        assertIs<WithdrawalError.CreditLag>(authorize(5_000_000).exceptionOrNull())
         assertEquals(1, fake.sells.size)
         assertEquals(emptyList(), fake.withdrawals)
     }
@@ -889,10 +910,9 @@ class WithdrawalBalanceWaitTest {
         assertNull(stored().attempt)
 
         assertEquals(WithdrawalFailure.PreSend, stored().results.single().failure)
-        val held = assertNotNull(stored().results.single().heldSales)
-        assertEquals(SWIPE, held.releasedAtMillis)
-        assertEquals(listOf(1_000_000L), held.dollarsBeforeUsdMicros)
-        assertEquals(listOf(WithdrawalHeldToken(moony, heldMoonyBeforeSale)), held.soldTokens)
+        val sale = stored().lagSales.single()
+        assertEquals(SWIPE, sale.finalizedAtMs)
+        assertEquals(1_000_000L, sale.dollarsBefore)
         return failed
     }
 
@@ -917,8 +937,8 @@ class WithdrawalBalanceWaitTest {
         // The lookups work again but the Dollars the sale paid are not shown yet.
         val again = authorize(5_000_000)
 
-        assertEquals(WithdrawalError.ReviewOutdated("funding").message, again.exceptionOrNull()?.message)
-        assertIs<WithdrawalError.ReviewOutdated>(again.exceptionOrNull())
+        assertEquals(WithdrawalError.CreditLag().message, again.exceptionOrNull()?.message)
+        assertIs<WithdrawalError.CreditLag>(again.exceptionOrNull())
         assertEquals(1, fake.sells.size)
     }
 
@@ -930,8 +950,8 @@ class WithdrawalBalanceWaitTest {
 
         val again = authorize(5_000_000)
 
-        assertEquals(WithdrawalError.ReviewOutdated("funding").message, again.exceptionOrNull()?.message)
-        assertIs<WithdrawalError.ReviewOutdated>(again.exceptionOrNull())
+        assertEquals(WithdrawalError.CreditLag().message, again.exceptionOrNull()?.message)
+        assertIs<WithdrawalError.CreditLag>(again.exceptionOrNull())
         assertEquals(1, fake.sells.size)
     }
 
@@ -939,8 +959,8 @@ class WithdrawalBalanceWaitTest {
         lookupFailsInTheWait(fail, lookup)
         recoverLookups()
 
-        nowMillis += WithdrawalAuthorizer.HOLD_MILLIS - 1
-        assertIs<WithdrawalError.ReviewOutdated>(authorize(5_000_000).exceptionOrNull())
+        nowMillis += WithdrawalCreditLag.WINDOW_MS - 1
+        assertIs<WithdrawalError.CreditLag>(authorize(5_000_000).exceptionOrNull())
 
         // The minute is up with the balances still short: allowed again, and it plans the $4 sale a second time.
         nowMillis += 1
@@ -948,7 +968,7 @@ class WithdrawalBalanceWaitTest {
 
         // Inside the minute again, the list catching up ends it too: $5 is there, so there is nothing to sell.
         nowMillis = SWIPE
-        assertIs<WithdrawalError.ReviewOutdated>(authorize(5_000_000).exceptionOrNull())
+        assertIs<WithdrawalError.CreditLag>(authorize(5_000_000).exceptionOrNull())
         fake.lag = 0
         fake.settleVaults()
         assertEquals(emptyList(), authorize(5_000_000).getOrThrow().sells)
@@ -984,16 +1004,43 @@ class WithdrawalBalanceWaitTest {
 
         assertEquals(2, failed.completedSells)
         assertEquals(2, fake.sells.size)
-        val shown = before + authorization.sells[0].proceedsUsdMicros
-        val held = assertNotNull(stored().results.single().heldSales)
-        assertEquals(listOf(before, shown), held.dollarsBeforeUsdMicros)
+        // Every sale of a swipe is stamped with the Dollars the swipe was planned over.
+        assertEquals(listOf(before, before), stored().lagSales.map { it.dollarsBefore })
 
         // The list shows the first sale's credit and not the second's: $8 asked for would sell again.
         val again = authorize(8_000_000)
 
-        assertEquals(WithdrawalError.ReviewOutdated("funding").message, again.exceptionOrNull()?.message)
-        assertIs<WithdrawalError.ReviewOutdated>(again.exceptionOrNull())
+        assertEquals(WithdrawalError.CreditLag().message, again.exceptionOrNull()?.message)
+        assertIs<WithdrawalError.CreditLag>(again.exceptionOrNull())
         assertEquals(2, fake.sells.size)
+    }
+
+    // region a send marks the sales it was funded after
+
+    private suspend fun sendWithEarlierSale(expected: Long): List<WithdrawalLagSale> {
+        // A sale from a swipe 10 s ago, over $9: it was owed `expected` on top of that.
+        val earlier = WithdrawalLagSale("earlier", SWIPE - 10_000, 9_000_000, expected)
+        assertTrue(store.replaceLag(account, emptyList(), listOf(earlier)))
+        fake.serverDollars = 10_000_000
+        val authorization = review(5_000_000)
+        assertEquals(emptyList(), authorization.sells)
+
+        assertIs<WithdrawalOutcome.Sent>(submit(authorization))
+        assertEquals(1, fake.withdrawals.size)
+        return stored().lagSales
+    }
+
+    @Test
+    fun `a send funded with the Dollars an earlier sale was owed proves it, and the record goes`() = runTest {
+        assertEquals(emptyList(), sendWithEarlierSale(expected = 1_000_000))
+    }
+
+    @Test
+    fun `a send funded with less than an earlier sale was owed voids it, so it holds by time alone`() = runTest {
+        val left = sendWithEarlierSale(expected = 1_000_001)
+
+        assertEquals(listOf(true), left.map { it.void })
+        assertEquals(listOf("earlier"), left.map { it.id })
     }
 
     // endregion

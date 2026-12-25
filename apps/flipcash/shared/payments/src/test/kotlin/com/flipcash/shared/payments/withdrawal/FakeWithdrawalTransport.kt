@@ -488,6 +488,7 @@ class InMemoryWithdrawalStore : WithdrawalStore {
     val results = mutableMapOf<String, List<WithdrawalResult>>()
     var unreadable: Throwable? = null
     var failWrites = false
+    var lagSales: List<WithdrawalLagSale> = emptyList()
 
     /** Runs before a write of the attempt, and [afterReplace] once it is kept. */
     var onReplace: suspend (WithdrawalAttempt) -> Unit = {}
@@ -498,18 +499,30 @@ class InMemoryWithdrawalStore : WithdrawalStore {
 
     override suspend fun read(account: String): StoredWithdrawal =
         unreadable?.let { StoredWithdrawal.Unreadable(it) }
-            ?: StoredWithdrawal.Available(attempts[account], results[account].orEmpty())
+            ?: StoredWithdrawal.Available(attempts[account], results[account].orEmpty(), lagSales)
 
     override suspend fun replace(
         account: String,
         expected: WithdrawalAttempt?,
         next: WithdrawalAttempt,
+        lag: (List<WithdrawalLagSale>) -> List<WithdrawalLagSale>,
     ): Boolean {
         onReplace(next)
         if (failWrites || unreadable != null || next.authorization.account != account) return false
         if (attempts[account] != expected) return false
         attempts[account] = next
+        lagSales = lag(lagSales)
         afterReplace(next)
+        return true
+    }
+
+    override suspend fun replaceLag(
+        account: String,
+        expected: List<WithdrawalLagSale>,
+        next: List<WithdrawalLagSale>,
+    ): Boolean {
+        if (failWrites || unreadable != null || lagSales != expected) return false
+        lagSales = next
         return true
     }
 
@@ -517,12 +530,14 @@ class InMemoryWithdrawalStore : WithdrawalStore {
         account: String,
         expected: WithdrawalAttempt?,
         result: WithdrawalResult,
+        lag: (List<WithdrawalLagSale>) -> List<WithdrawalLagSale>,
     ): Boolean {
         if (failWrites || unreadable != null || result.authorization.account != account) return false
         val kept = results[account].orEmpty()
         if (!StoredWithdrawal.Available(attempts[account], kept).accepts(expected, result)) return false
         attempts -= account
         results[account] = kept + result
+        lagSales = lag(lagSales)
         afterFinish(result)
         return true
     }

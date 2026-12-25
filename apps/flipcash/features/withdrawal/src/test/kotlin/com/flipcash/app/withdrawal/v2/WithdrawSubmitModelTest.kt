@@ -367,6 +367,13 @@ class WithdrawSubmitModelTest {
     }
 
     @Test
+    fun `a swipe held for an earlier sale's Dollars ends on 4_3d, not a changed rate, fee or balance`() = runTest {
+        // The read after it says the balance fell, which would be 3.6 for any other refusal.
+        val s = refusal(WithdrawalError.CreditLag(), now = tenDollars(250_000, dollarsMicros = 1_000_000), amountMicros = 8_000_000)
+        assertEquals(SubmitTray.PartialConversion, s.tray)
+    }
+
+    @Test
     fun `a plan over what is held is a changed balance`() = runTest {
         val s = refusal(WithdrawalError.Unplannable(ExecutableStatus.OverCeiling, null), now = reviewed)
         assertEquals(SubmitTray.BalanceChanged, s.tray)

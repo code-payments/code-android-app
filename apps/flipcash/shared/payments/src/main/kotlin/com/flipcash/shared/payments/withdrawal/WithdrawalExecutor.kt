@@ -223,6 +223,12 @@ sealed class WithdrawalError(message: String) : Exception(message) {
 
     /** An earlier withdrawal stopped before it was sent, so this swipe sent nothing. */
     class StaleAttempt : WithdrawalError("an earlier withdrawal stopped before it was sent")
+
+    /**
+     * A sale read back as final in the last two minutes may not show its Dollars in the balances yet, so this swipe
+     * sold and sent nothing. It is not a changed rate, fee or balance: [ReviewOutdated] says those.
+     */
+    class CreditLag : WithdrawalError("an earlier sale's Dollars may not show yet")
 }
 
 /**
@@ -505,7 +511,7 @@ class WithdrawalExecutor @Inject constructor(
         val moved = end.failure == null || end.attempt.completedSells > 0
         val old = end.attempt.result(end.failure, end.balanceAtOrBelowFee)
         val new = fresh.result(if (moved) WithdrawalFailure.BalanceChanged else WithdrawalFailure.PreSend)
-        if (!store.finish(account, kept, old)) {
+        if (!store.finish(account, kept, old, unrecordedSales(end.attempt))) {
             return WithdrawalOutcome.Pending(kept.startedAtMillis, WithdrawalError.NotKept())
         }
         store.finish(account, expected = null, result = new)
@@ -668,7 +674,9 @@ class WithdrawalExecutor @Inject constructor(
         if (ended(owner)) return Step.Wait(WithdrawalError.AccountChanged())
         val record = WithdrawalSendRecord(SwapId.generate(), PublicKey.generate().bytes, send.grossUsdMicros)
         val dispatched = attempt.copy(withdrawal = record)
-        if (!recorded(attempt, dispatched)) {
+        // The funding read decides, in the write that records the send, whether the sales it follows were shown.
+        val sentAt = clock.nowMillis()
+        if (!recorded(attempt, dispatched) { WithdrawalCreditLag.atSend(sentAt, ready.dollarsUsdMicros, it).next }) {
             return Step.End(attempt, WithdrawalFailure.PreSend, WithdrawalError.NotKept())
         }
         stoppedBeforeDispatch(attempt, dispatched, owner)?.let { return it }
@@ -690,8 +698,12 @@ class WithdrawalExecutor @Inject constructor(
      * Writes [dispatched] down before it goes out. Cancelling can't interrupt it: a write that lands after its
      * caller gave up would leave a swap to wait on that was never sent.
      */
-    private suspend fun recorded(attempt: WithdrawalAttempt, dispatched: WithdrawalAttempt): Boolean =
-        withContext(NonCancellable) { store.replace(attempt.authorization.account, attempt, dispatched) }
+    private suspend fun recorded(
+        attempt: WithdrawalAttempt,
+        dispatched: WithdrawalAttempt,
+        lag: (List<WithdrawalLagSale>) -> List<WithdrawalLagSale> = { it },
+    ): Boolean =
+        withContext(NonCancellable) { store.replace(attempt.authorization.account, attempt, dispatched, lag) }
 
     /**
      * [attempt], as stored, while its last sell goes out. The price can move after that was written, and later
@@ -782,11 +794,47 @@ class WithdrawalExecutor @Inject constructor(
     private suspend fun mark(attempt: WithdrawalAttempt, index: Int, state: WithdrawalSellState, keep: Boolean): Step {
         val sells = attempt.sells.mapIndexed { at, sell -> if (at == index) sell.copy(state = state) else sell }
         val next = attempt.copy(sells = sells)
-        return if (!keep || store.replace(attempt.authorization.account, attempt, next)) {
+        // The credit-lag hold's record of a sale is written in the same edit as the first read of it as FINALIZED.
+        val finalized = state == WithdrawalSellState.Finalized && attempt.sells[index].state != state
+        val lagSale = if (finalized) lagSale(attempt, index) else null
+        val written = !keep || store.replace(attempt.authorization.account, attempt, next) { held ->
+            if (lagSale == null) held else held.filterNot { it.id == lagSale.id } + lagSale
+        }
+        return if (written) {
             Step.Next(next)
         } else {
             Step.Wait(WithdrawalError.NotKept())
         }
+    }
+
+    /**
+     * What the credit-lag hold keeps of the sale at [index], read back FINALIZED just now. Every sale of a swipe
+     * is stamped with the Dollars that swipe was planned over, and the higher of the two figures the sale was
+     * priced at is what its Dollars are expected to add: a sale signed twice may have been paid at either.
+     */
+    /**
+     * The credit-lag records an attempt ends with: a sale read back as final without being written down (a read
+     * that only looks, as a status check or a restart does) is recorded as the attempt is finished, so ending
+     * can't drop the sale's hold.
+     */
+    @OptIn(ExperimentalStdlibApi::class)
+    private fun unrecordedSales(attempt: WithdrawalAttempt): (List<WithdrawalLagSale>) -> List<WithdrawalLagSale> = { held ->
+        held + attempt.sells.indices
+            .filter { attempt.sells[it].state != WithdrawalSellState.Dispatched }
+            .map { lagSale(attempt, it) }
+            .filter { sale -> held.none { it.id == sale.id } }
+    }
+
+    @OptIn(ExperimentalStdlibApi::class)
+    private fun lagSale(attempt: WithdrawalAttempt, index: Int): WithdrawalLagSale {
+        val sale = attempt.sells[index]
+        val approved = attempt.authorization.sells.getOrNull(index)?.takeIf { it.from == sale.from }
+        return WithdrawalLagSale(
+            id = sale.swapId.value.toByteArray().toHexString(),
+            finalizedAtMs = clock.nowMillis(),
+            dollarsBefore = attempt.authorization.plannedDollarsUsdMicros ?: attempt.sells.first().dollarsUsdMicros,
+            expectedDelivered = maxOf(sale.proceedsUsdMicros, approved?.proceedsUsdMicros ?: sale.proceedsUsdMicros),
+        )
     }
 
     /**
@@ -1323,7 +1371,9 @@ class WithdrawalExecutor @Inject constructor(
             return WithdrawalOutcome.Pending(attempt.startedAtMillis, WithdrawalError.AccountChanged())
         }
         val result = attempt.result(end.failure, end.balanceAtOrBelowFee)
-        if (store.finish(account, kept, result)) return result.outcome(end.cause, firstReport = true)
+        if (store.finish(account, kept, result, unrecordedSales(attempt))) {
+            return result.outcome(end.cause, firstReport = true)
+        }
         val earlier = (store.read(account) as? StoredWithdrawal.Available)
             ?.result(attempt.authorization.id, attempt.startedAtMillis)
         return earlier?.let { replay(it) }
@@ -1334,10 +1384,9 @@ class WithdrawalExecutor @Inject constructor(
         result.outcome(cause = null, firstReport = !result.reported)
 
     /**
-     * A failure that lets go of final sales keeps the Dollars each was made over, so a review made soon after isn't
-     * planned over balances that haven't caught up with them ([WithdrawalHeldSales]), and the tokens they sold with what
-     * was held of each before. A sent withdrawal needs none:
-     * it spent what the sales brought in.
+     * The result of this attempt. It no longer keeps [WithdrawalHeldSales]: each final sale left a credit-lag record
+     * ([WithdrawalLagSale]) when it was read back, so a result row would count it twice. Rows from the installed
+     * build still read.
      */
     private fun WithdrawalAttempt.result(failure: WithdrawalFailure?, balanceAtOrBelowFee: Boolean = false) =
         WithdrawalResult(
@@ -1347,15 +1396,6 @@ class WithdrawalExecutor @Inject constructor(
             completedSells = completedSells,
             balanceAtOrBelowFee = balanceAtOrBelowFee,
             sentUsdMicros = withdrawal?.sendUsdMicros.takeIf { failure == null },
-            heldSales = sells.filter { it.state != WithdrawalSellState.Dispatched }
-                .takeIf { failure != null && it.isNotEmpty() }
-                ?.let { released ->
-                    WithdrawalHeldSales(
-                        releasedAtMillis = clock.nowMillis(),
-                        dollarsBeforeUsdMicros = released.map { it.dollarsUsdMicros },
-                        soldTokens = released.map { WithdrawalHeldToken(it.from, it.heldQuarks) },
-                    )
-                },
         )
 
     private fun WithdrawalResult.outcome(cause: Throwable?, firstReport: Boolean): WithdrawalOutcome =

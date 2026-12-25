@@ -59,7 +59,8 @@ class WithdrawalAuthorizer @Inject constructor(
         if (ended()) return accountChanged()
         if (fee == null) return Result.failure(WithdrawalError.FeeUnavailable())
         if (fee != reviewed.flatFeeUsdMicros) return outdated("fee")
-        val keptSales = keptSales(owner)
+        val stored = store.read(owner.withdrawalAccount)
+        val keptSales = (stored as? StoredWithdrawal.Available)?.attempt?.sells?.isNotEmpty() == true
         val listed = transport.holdings(owner)
         if (ended()) return accountChanged()
         val holdings = listed.getOrElse { return Result.failure(it) }
@@ -92,7 +93,9 @@ class WithdrawalAuthorizer @Inject constructor(
             )
         }
         val dollars = plan.legs.filter { !it.conversion }.sumOf { checkNotNull(it.quarks).soldUsdMicros }
-        if (sells.isNotEmpty() && proceedsNotShownYet(owner, holdings)) return outdated("funding")
+        if (sells.isNotEmpty() && creditLag(owner, stored, holdings.dollarsUsdMicros)) {
+            return Result.failure(WithdrawalError.CreditLag())
+        }
         if (holdings.dollarsUsdMicros < dollars || sells.any { holdings.heldQuarks(it.from) < it.quarks }) {
             return outdated("funding")
         }
@@ -122,30 +125,38 @@ class WithdrawalAuthorizer @Inject constructor(
                 destinationOwner = destinationOwner,
                 readOverAttempt = keptSales || reviewed.readOverAttempt,
                 amountUsdMicros = amountUsdMicros,
+                plannedDollarsUsdMicros = holdings.dollarsUsdMicros,
             ),
         )
     }
 
     /**
-     * A withdrawal that ended while holding sales that were already final leaves no attempt to remember them, and
-     * the balances can lag those sales: a token that is gone from the account list next to Dollars that still
-     * show what they were before. Planned over that, the same token would be sold again. So while the Dollars
-     * still equal what one of those sales was made over, or a token one of them sold still shows at least what
-     * was held before it, for at most [HOLD_MILLIS] after the result was kept, a review that would sell is
-     * outdated. A Dollars change from elsewhere (a deposit, a tip, another withdrawal) doesn't end it while a sold
-     * token still shows its old balance: it clears when the Dollars have moved and every sold token shows less than
-     * it was held at, and when the time is up whatever the balances show is taken as the account's.
+     * Whether a sale read back final in the last two minutes may not show its Dollars in [dollars], the balances this
+     * swipe was planned from ([WithdrawalCreditLag]). Asked once, only of a swipe whose plan sells, and never of one
+     * that sells nothing. It writes the records that are left, so a sale that is shown or old enough is dropped. A
+     * store that can't be read, or records that can't be kept, can't say what was sold, so the swipe is held.
+     * Sales from the installed build are read from its own shapes: a result's held row, and a kept attempt.
      */
-    private suspend fun proceedsNotShownYet(owner: AccountCluster, holdings: WithdrawalHoldings): Boolean {
-        val stored = store.read(owner.withdrawalAccount) as? StoredWithdrawal.Available ?: return false
-        val now = clock.nowMillis()
-        return stored.results.any { result ->
-            val held = result.heldSales ?: return@any false
-            holds(now, held.releasedAtMillis) &&
-                (holdings.dollarsUsdMicros in held.dollarsBeforeUsdMicros ||
-                    held.soldTokens.any { holdings.heldQuarks(it.from) >= it.heldQuarks })
-        }
+    private suspend fun creditLag(owner: AccountCluster, stored: StoredWithdrawal, dollars: Long): Boolean {
+        if (stored !is StoredWithdrawal.Available) return true
+        // The installed build's sales are older than any this build wrote, and are read again each time, never kept.
+        val installed = installedSales(stored)
+        val earlier = installed + stored.lagSales
+        if (earlier.isEmpty()) return false
+        val reading = WithdrawalCreditLag.evaluate(clock.nowMillis(), dollars, earlier)
+        val kept = reading.next.filter { sale -> installed.none { it.id == sale.id } }
+        if (kept != stored.lagSales && !store.replaceLag(owner.withdrawalAccount, stored.lagSales, kept)) return true
+        return reading.hold
     }
+
+    /** The sales the installed build (4c41cbe06e) left behind, as one void sale each: they hold by time alone. */
+    private fun installedSales(stored: StoredWithdrawal.Available): List<WithdrawalLagSale> =
+        stored.results.mapNotNull { result ->
+            result.heldSales?.let { WithdrawalCreditLag.fromHeldRow(result.authorization.id, it.releasedAtMillis) }
+        } + listOfNotNull(
+            stored.attempt?.takeIf { it.sells.isNotEmpty() && it.authorization.plannedDollarsUsdMicros == null }
+                ?.let { WithdrawalCreditLag.fromKeptAttempt(it.authorization.id, it.startedAtMillis) },
+        )
 
     /** Whether an attempt with sales is kept for [owner]. */
     private suspend fun keptSales(owner: AccountCluster): Boolean =
@@ -154,26 +165,4 @@ class WithdrawalAuthorizer @Inject constructor(
     private fun accountChanged(): Result<Nothing> = Result.failure(WithdrawalError.AccountChanged())
 
     private fun outdated(what: String): Result<Nothing> = Result.failure(WithdrawalError.ReviewOutdated(what))
-
-    companion object {
-        /** The longest a released sale's missing proceeds stop a review from selling again. */
-        const val HOLD_MILLIS: Long = 60_000
-
-        /**
-         * Whether a result written at [releasedAtMillis] still holds a review at [now]: its age is under
-         * [HOLD_MILLIS], and no more than [HOLD_MILLIS] behind it. The wall clock can step back after the write (a
-         * network time sync, a manual change), which makes the age negative, and that must not drop the hold,
-         * since a re-review over balances that haven't caught up would sell the same token again. A stored time
-         * further off than that in either direction is taken as the account's, the way a clock that is a minute
-         * ahead is. The age is computed exactly: a corrupt stored time can't wrap into the window.
-         */
-        internal fun holds(now: Long, releasedAtMillis: Long): Boolean {
-            val age = try {
-                Math.subtractExact(now, releasedAtMillis)
-            } catch (_: ArithmeticException) {
-                return false
-            }
-            return age >= -HOLD_MILLIS && age < HOLD_MILLIS
-        }
-    }
 }

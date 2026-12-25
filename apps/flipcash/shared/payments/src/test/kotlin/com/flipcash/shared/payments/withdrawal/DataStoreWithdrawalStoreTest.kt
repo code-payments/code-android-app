@@ -415,6 +415,82 @@ class DataStoreWithdrawalStoreTest {
         )
     }
 
+    // region the credit-lag records and the Dollars a review was planned over
+
+    private val sale = WithdrawalLagSale("sale-1", 1_700_000_000_000, 1_000_000, 4_000_000)
+
+    @Test
+    fun `credit-lag records read back exactly, with a missing figure as missing`() {
+        val sales = listOf(
+            sale,
+            WithdrawalLagSale("sale-2", null, null, null, proven = true, void = true),
+            WithdrawalLagSale("sale-3", 5, 0, 0),
+        )
+
+        assertEquals(sales, WithdrawalCodec.lagSales(WithdrawalCodec.encodeLag(sales)))
+    }
+
+    @Test
+    fun `credit-lag records that can't be decoded make the account unreadable`() = runTest {
+        dataStore.edit { it[DataStoreWithdrawalStore.lagKey(ACCOUNT)] = "v2\nlag=sale-1|1|2" }
+
+        assertIs<StoredWithdrawal.Unreadable>(store.read(ACCOUNT))
+        assertFalse(store.replace(ACCOUNT, null, attempt))
+    }
+
+    @Test
+    fun `the records are replaced only from the records that were read`() = runTest {
+        assertTrue(store.replaceLag(ACCOUNT, emptyList(), listOf(sale)))
+        assertEquals(listOf(sale), read().lagSales)
+
+        assertFalse(store.replaceLag(ACCOUNT, emptyList(), listOf(sale.copy(proven = true))))
+        assertEquals(listOf(sale), read().lagSales)
+
+        assertTrue(store.replaceLag(ACCOUNT, listOf(sale), emptyList()))
+        assertEquals(emptyList(), read().lagSales)
+    }
+
+    @Test
+    fun `a write of the attempt and its records lands together or not at all`() = runTest {
+        assertTrue(store.replace(ACCOUNT, null, attempt) { it + sale })
+        assertEquals(listOf(sale), read().lagSales)
+        assertEquals(attempt, read().attempt)
+
+        // Lost to another write: the attempt is not replaced and the records are not touched.
+        assertFalse(store.replace(ACCOUNT, null, attempt.copy(withdrawal = null)) { it + sale.copy(id = "sale-2") })
+        assertEquals(listOf(sale), read().lagSales)
+        assertEquals(attempt, read().attempt)
+
+        val result = WithdrawalResult(attempt.authorization, 1)
+        assertTrue(store.finish(ACCOUNT, attempt, result) { it.map { s -> s.copy(proven = true) } })
+        assertEquals(listOf(sale.copy(proven = true)), read().lagSales)
+        assertEquals(null, read().attempt)
+    }
+
+    @Test
+    fun `the Dollars a review was planned over are kept in a tagged record, and a record without them reads as none`() {
+        val planned = attempt.copy(authorization = attempt.authorization.copy(plannedDollarsUsdMicros = 1_000_002))
+        val text = WithdrawalCodec.encode(planned)
+
+        assertEquals(13, text.lines().single { it.startsWith("authorization=") }.substringAfter('=').split('|').size)
+        assertEquals(planned, WithdrawalCodec.attempt(text))
+
+        val bare = WithdrawalCodec.encode(attempt)
+        assertEquals(12, bare.lines().single { it.startsWith("authorization=") }.substringAfter('=').split('|').size)
+        assertEquals(null, WithdrawalCodec.attempt(bare).authorization.plannedDollarsUsdMicros)
+    }
+
+    @Test
+    fun `an authorization row of eleven fields is neither kind and does not decode`() {
+        val text = WithdrawalCodec.encode(attempt).lines().joinToString("\n") { line ->
+            if (line.startsWith("authorization=")) line.split('|').take(11).joinToString("|") else line
+        }
+
+        assertFailsWith<Exception> { WithdrawalCodec.attempt(text) }
+    }
+
+    // endregion
+
     private companion object {
         const val ACCOUNT = "aa01"
         const val OTHER = "bb02"

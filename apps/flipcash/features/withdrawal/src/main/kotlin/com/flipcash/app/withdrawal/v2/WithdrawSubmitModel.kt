@@ -248,6 +248,8 @@ internal class WithdrawSubmitModel(
         // The fee could not be read: nothing says the terms moved, so the same terms come back armed as a new
         // gesture. That swipe reads the fee again before anything is signed, so no stale terms can send.
         if (error is WithdrawalError.FeeUnavailable) return shakeAndRearm(reviewed)
+        // An earlier sale's Dollars may not show yet: nothing was signed, sold or sent, and none of the terms moved.
+        if (error is WithdrawalError.CreditLag) return showTray(SubmitTray.PartialConversion)
         val feeOnly = error.isFeeOnly()
         val readable = feeOnly || error.isFundingOutdated() ||
             error is WithdrawalError.Unplannable || error is WithdrawalError.BalancesUnavailable

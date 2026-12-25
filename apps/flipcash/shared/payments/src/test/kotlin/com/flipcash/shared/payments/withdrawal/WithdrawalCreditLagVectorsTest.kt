@@ -14,7 +14,7 @@ import kotlin.test.assertTrue
  * The `hold_cases` of the shared `withdraw-v2-balance-wait.json`, worked through [WithdrawalCreditLag]: which sales
  * are counted, the Dollars they should have brought in, whether the swipe is held, and which records go. A case whose
  * balances could not be read (`refused`) or whose swipe sells nothing (`not_evaluated`) never reaches the hold; the
- * authorizer's tests pin both. A sale of an installed build is built the way production reads it.
+ * authorizer's tests ([WithdrawalCreditLagWiringTest]) pin both. A sale of an installed build is built the way production reads it.
  */
 @RunWith(RobolectricTestRunner::class)
 class WithdrawalCreditLagVectorsTest {
@@ -98,6 +98,12 @@ class WithdrawalCreditLagVectorsTest {
                 assertEquals(send.getJSONArray("counted").strings(), sent.counted, "$name counted at the send")
                 assertEquals(send.integer("expected_dollars"), sent.expectedDollars, "$name expected dollars at the send")
                 assertEquals(send.getString("marks_counted_sales") == "proven", sent.proven, "$name marks at the send")
+                // A counted sale the send did not prove is kept, marked void; every other sale is dropped.
+                assertEquals(
+                    kept.filter { it.id in sent.counted && it.void }.map { it.copy(proven = false) },
+                    sent.next,
+                    "$name records after the send",
+                )
             }
         }
         assertEquals(mapOf("hold" to 60, "release" to 36, "refused" to 1, "not_evaluated" to 1), outcomes)

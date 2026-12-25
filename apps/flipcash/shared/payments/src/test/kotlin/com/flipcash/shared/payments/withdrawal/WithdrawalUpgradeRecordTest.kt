@@ -103,7 +103,8 @@ class WithdrawalUpgradeRecordTest {
         val read = WithdrawalCodec.attempt(text)
         // Nothing the installed build wrote is lost or given a value it didn't have.
         assertEquals(WithdrawalTerms.Untagged, read.authorization.terms)
-        assertEquals(kept.authorization.copy(terms = WithdrawalTerms.Untagged), read.authorization)
+        // The installed build never wrote the planned Dollars, so an upgraded record reads it as absent.
+        assertEquals(kept.authorization.copy(terms = WithdrawalTerms.Untagged, plannedDollarsUsdMicros = null), read.authorization)
         assertEquals(kept.sells, read.sells)
         assertEquals(kept.withdrawal?.swapId, read.withdrawal?.swapId)
         assertNull(read.withdrawal?.sendUsdMicros)

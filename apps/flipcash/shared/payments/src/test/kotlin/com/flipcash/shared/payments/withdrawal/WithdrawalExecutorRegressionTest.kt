@@ -97,9 +97,14 @@ class WithdrawalExecutorRegressionTest {
         var before: suspend (WithdrawalAttempt) -> Unit = {}
         var after: suspend (WithdrawalAttempt) -> Unit = {}
 
-        override suspend fun replace(account: String, expected: WithdrawalAttempt?, next: WithdrawalAttempt): Boolean {
+        override suspend fun replace(
+            account: String,
+            expected: WithdrawalAttempt?,
+            next: WithdrawalAttempt,
+            lag: (List<WithdrawalLagSale>) -> List<WithdrawalLagSale>,
+        ): Boolean {
             before(next)
-            return file.replace(account, expected, next).also { after(next) }
+            return file.replace(account, expected, next, lag).also { after(next) }
         }
     }
 
@@ -925,7 +930,7 @@ class WithdrawalExecutorRegressionTest {
     @Test
     fun `a send that failed after a conversion keeps the Dollars, and a new review sells nothing`() = runTest {
         for (ended in listOf(SwapState.FAILED, SwapState.CANCELLED)) {
-            nowMillis += WithdrawalAuthorizer.HOLD_MILLIS
+            nowMillis += WithdrawalCreditLag.WINDOW_MS
             val sellsBefore = transport.sells.size
             val authorization = reviewOneSell()
             transport.withdrawScripts += Submit.Accept(Await.Hang)
@@ -1027,7 +1032,7 @@ class WithdrawalExecutorRegressionTest {
     @Test
     fun `terms that change once a second sell is written down end as a partial conversion, and are not retried`() = runTest {
         for ((what, drift) in drifts) {
-            nowMillis += WithdrawalAuthorizer.HOLD_MILLIS
+            nowMillis += WithdrawalCreditLag.WINDOW_MS
             transport.verifiedRate = cad(1.40)
             transport.serverDollars = 2_000_000
             transport.hold(moony, 3_000_000)
