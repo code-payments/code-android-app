@@ -22,12 +22,12 @@ plugins {
     alias(libs.plugins.androidx.baselineprofile)
 }
 
-fun gitVersionCode(): Int {
-    val result = providers.exec {
+// Lazy: reading the commit count while configuring made it a configuration-cache input, so every
+// new commit threw the cache entry away. `Packaging.Flipcash.versionCode` still wins when set.
+val appVersionCode: Provider<Int> = Packaging.Flipcash.versionCode?.let { providers.provider { it } }
+    ?: providers.exec {
         commandLine("git", "rev-list", "--count", "HEAD")
-    }.standardOutput.asText.get().trim()
-    return result.toInt().also { println("VersionCode $it") }
-}
+    }.standardOutput.asText.map { it.trim().toInt() }
 
 // Bugsnag joins an uploaded mapping file to an incoming event on build UUID, falling back
 // to applicationId + versionName + versionCode. Neither side was supplying one: the Gradle
@@ -59,7 +59,6 @@ android {
     }
 
     defaultConfig {
-        versionCode = Packaging.Flipcash.versionCode ?: gitVersionCode()
         versionName = Packaging.Flipcash.versionName
         applicationId = appNamespace
         minSdk = libs.versions.android.minSdk.get().toInt()
@@ -236,6 +235,8 @@ abstract class CheckPackagedAssets : DefaultTask() {
 // BuildConfig.UI_TESTABLE. Refs Bugsnag 6a46563b.
 androidComponents {
     onVariants { variant ->
+        variant.outputs.forEach { it.versionCode.set(appVersionCode) }
+
         if (variant.buildType == "debug") {
             variant.manifestPlaceholders.put("BUGSNAG_BUILD_UUID", "debug")
         } else {

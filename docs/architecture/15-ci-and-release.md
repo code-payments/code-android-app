@@ -49,7 +49,7 @@ So CI == the `flipcash_tests` Fastlane lane == unit tests. Keep PRs green by run
 | [`flipcash2-cold-cache.yml`](../../.github/workflows/flipcash2-cold-cache.yml) | PRs that touch `build-logic/`, `buildSrc/`, root build scripts, `gradle/`, `gradle.properties` or `kotlin-js-store/` (+ manual) | Runs the test tasks of Flipcash2's `test` job (the `flipcash_tests` lane minus lint) with an empty Gradle cache, so a dependency download that fails there fails on the PR. Before fixing a failed download, get the request's HTTP status and URL from the log. |
 | [`labeler.yml`](../../.github/workflows/labeler.yml) | PR opened/synchronized | Applies area labels to PRs. |
 
-`versionCode` comes from `Packaging.Flipcash.versionCode` or `gitVersionCode()`
+`versionCode` comes from `Packaging.Flipcash.versionCode` or the commit count (`git rev-list --count HEAD`)
 ([10](10-build-and-run.md)).
 
 ## Helper skills
