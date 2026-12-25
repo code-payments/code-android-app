@@ -110,6 +110,7 @@ class WithdrawGroupingSemanticsTest {
                             image = "https://img/coin-$it.png",
                         )
                     },
+                    totalMicros = 10_000_000,
                     currencyCode = CurrencyCode.USD,
                     onBack = {},
                     bottomInsets = WindowInsets(0, 0, 0, 0),
@@ -163,6 +164,7 @@ class WithdrawGroupingSemanticsTest {
                             image = null,
                         ),
                     ),
+                    totalMicros = 10_000_000,
                     currencyCode = CurrencyCode.USD,
                     onBack = {},
                     bottomInsets = WindowInsets(0, 0, 0, 0),

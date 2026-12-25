@@ -386,7 +386,7 @@ class WithdrawV2FixtureTest {
     }
 
     @Test
-    fun theLocalCurrencyBreakdownNamesItsTokenAndJoinsItsRowsIntoOneCard() {
+    fun theLocalCurrencyBreakdownNamesItsTokenAndStacksItsPlainRows() {
         open(WithdrawV2Fixture.ReviewLocalCurrency)
         awaitText(string(R.string.withdrawV2_review_estimatedReceive))
 
@@ -399,10 +399,10 @@ class WithdrawV2FixtureTest {
         rule.onNodeWithText("Jeffy").assertIsDisplayed()
         rule.onNodeWithText(string(R.string.withdrawV2_breakdown_partial, "CA\$20.20", "CA\$76.51")).assertIsDisplayed()
 
-        // One card: the two rows meet with nothing between them and are the same width.
+        // Plain rows: the two stack with nothing between them and are the same width.
         val slices = rule.onAllNodesWithTag(BREAKDOWN_ROW_TAG).fetchSemanticsNodes().map { it.boundsInRoot }
         assertEquals("the card's rows", 2, slices.size)
-        assertEquals("the rows leave a gap", slices[0].bottom, slices[1].top, 0.5f)
+        assertEquals("a gap between the rows", slices[0].bottom, slices[1].top, 0.5f)
         assertEquals(slices[0].left, slices[1].left, 0.5f)
         assertEquals(slices[0].right, slices[1].right, 0.5f)
     }

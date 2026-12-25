@@ -781,6 +781,7 @@ private fun ReviewFixture(
     if (showBreakdown) {
         WithdrawBreakdownContent(
             rows = WithdrawBreakdown.rows(state.legs, nameOf = ReviewFixtures::name),
+            totalMicros = state.amountMicros,
             currencyCode = state.currency,
             onBack = { showBreakdown = false },
         )
@@ -834,6 +835,7 @@ private fun BreakdownFixture(fixture: WithdrawV2Fixture, onBack: () -> Unit) {
     val bottom = WithdrawV2Fixtures.bottomInsetDp
     WithdrawBreakdownContent(
         rows = rows,
+        totalMicros = fixture.amountMicros,
         currencyCode = CurrencyCode.USD,
         onBack = onBack,
         bottomInsets = if (bottom != null) WindowInsets(bottom = bottom.dp) else WindowInsets.navigationBars,

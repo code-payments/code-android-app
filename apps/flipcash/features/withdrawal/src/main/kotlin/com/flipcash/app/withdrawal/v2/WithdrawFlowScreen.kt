@@ -406,6 +406,8 @@ private fun ReadyStep(
                 val dollars = stringResource(WithdrawalR.string.withdrawV2_breakdown_dollars)
                 WithdrawBreakdownContent(
                     rows = WithdrawBreakdown.rows(state.legs, tokenImageOf = flow::imageOf) { flow.nameOf(it, dollars) },
+                    // The figure the Review above shows as its Amount, not a sum of the rows.
+                    totalMicros = state.amountMicros,
                     currencyCode = state.currency,
                     onBack = { showBreakdown = false },
                 )
