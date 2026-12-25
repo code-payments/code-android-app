@@ -50,6 +50,7 @@ class WithdrawBreakdownVisualTest {
         usedMicros = 1_000_000L * (n + 1),
         balanceMicros = 4_000_000L * (n + 1),
         partial = partial,
+        image = null,
     )
 
     /** Shows [count] rows and returns each row's pixels, top to bottom. */

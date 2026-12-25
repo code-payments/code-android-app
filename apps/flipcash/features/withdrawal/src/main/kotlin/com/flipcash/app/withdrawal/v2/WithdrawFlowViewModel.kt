@@ -74,6 +74,10 @@ internal class WithdrawFlowViewModel @Inject constructor(
             tokens.cachedTokens().firstOrNull { it.address.base58() == id }?.name ?: id
         }
 
+    /** The image a token shows elsewhere in the app, for the breakdown's icons. Null when it has none. */
+    fun imageOf(id: String): Any? =
+        tokens.cachedTokens().firstOrNull { it.address.base58() == id }?.imageUrl
+
     fun open(result: WithdrawAddressResult, currencyCode: String) {
         job?.cancel()
         _opening.value = FlowOpening.Loading

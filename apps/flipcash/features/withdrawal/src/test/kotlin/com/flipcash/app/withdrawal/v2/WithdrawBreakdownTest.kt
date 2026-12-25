@@ -9,6 +9,9 @@ import com.flipcash.shared.payments.withdrawal.WithdrawalFundingInputs
 import com.flipcash.shared.payments.withdrawal.WithdrawalHolding
 import com.getcode.opencode.model.financial.CurrencyCode
 import com.getcode.opencode.model.financial.HOUSE_SELL_FEE_BPS
+import com.getcode.opencode.model.financial.Token
+import com.getcode.opencode.model.financial.usdf
+import com.flipcash.shared.payments.withdrawal.WithdrawalLeg
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Test
@@ -94,5 +97,28 @@ class WithdrawBreakdownTest {
         assertEquals(55, rows.size)
         assertEquals(plan.grossMicros, WithdrawBreakdown.totalMicros(rows))
         assertEquals(rows.map { it.source }.distinct().size, rows.size)
+    }
+
+    private fun leg(source: String) = WithdrawalLeg(
+        source = source,
+        conversion = source != WithdrawalFunding.DOLLARS_ID,
+        soldMicros = 1_000_000,
+        feeMicros = 0,
+        deliveredMicros = 1_000_000,
+        sellFeeBps = 0,
+        balanceMicros = 1_000_000,
+        partial = false,
+    )
+
+    @Test
+    fun `each row carries the image of its currency, the Dollars one included`() {
+        val rows = WithdrawBreakdown.rows(
+            legs = listOf(leg(WithdrawalFunding.DOLLARS_ID), leg("coin-a"), leg("coin-b")),
+            tokenImageOf = { if (it == "coin-a") "https://img/a.png" else null },
+            nameOf = { it },
+        )
+        assertEquals(Token.usdf.imageUrl, rows[0].image, "Dollars use the app's Dollars icon")
+        assertEquals("https://img/a.png", rows[1].image)
+        assertEquals(null, rows[2].image, "a currency with no image keeps the null the icon's fallback reads")
     }
 }

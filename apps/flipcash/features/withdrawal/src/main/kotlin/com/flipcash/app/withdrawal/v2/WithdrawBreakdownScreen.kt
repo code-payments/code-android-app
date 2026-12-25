@@ -1,6 +1,5 @@
 package com.flipcash.app.withdrawal.v2
 
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -10,6 +9,9 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import com.flipcash.app.core.ui.TokenIcon
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -120,9 +122,14 @@ private fun BreakdownRowItem(row: BreakdownRow, currencyCode: CurrencyCode, firs
             )
             .heightIn(min = 48.dp)
             .padding(horizontal = CodeTheme.dimens.inset, vertical = CodeTheme.dimens.grid.x1),
-        horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        // Decorative: no description, so the row still reads as its name then its amount.
+        TokenIcon(
+            image = row.image,
+            modifier = Modifier.testTag(BREAKDOWN_ICON_TAG).size(BREAKDOWN_ICON_SIZE),
+        )
+        Spacer(Modifier.width(BREAKDOWN_ICON_GAP))
         Text(
             modifier = Modifier.weight(1f).padding(end = CodeTheme.dimens.grid.x2),
             text = row.name,
@@ -143,6 +150,11 @@ private fun BreakdownRowItem(row: BreakdownRow, currencyCode: CurrencyCode, firs
 
 /** Every breakdown row carries it: the first is the card's top edge and the last its bottom edge. */
 internal const val BREAKDOWN_ROW_TAG = "withdraw-breakdown-row"
+
+/** The round currency icon before each row's name (3.7). */
+internal const val BREAKDOWN_ICON_TAG = "withdraw-breakdown-row-icon"
+private val BREAKDOWN_ICON_SIZE = 30.dp
+private val BREAKDOWN_ICON_GAP = 12.dp
 
 /**
  * Draws this row's part of one rounded, outlined card. The card is drawn as a whole rounded rectangle that

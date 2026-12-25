@@ -249,13 +249,13 @@ internal object ReviewFixtures {
     /** Every row of the 54-currency wallet withdrawn at the ceiling. */
     fun manyRows(): List<BreakdownRow> {
         val inputs = manyInputs()
-        return WithdrawBreakdown.rows(inputs.shownLegs(inputs.plan(inputs.ceilingMicros())), ::name)
+        return WithdrawBreakdown.rows(inputs.shownLegs(inputs.plan(inputs.ceilingMicros())), nameOf = ::name)
     }
 
     /** A little under the ceiling, so the last row is a partial one: "used of balance" beside a long name. */
     fun longRows(): List<BreakdownRow> {
         val inputs = manyInputs(long = true)
-        return WithdrawBreakdown.rows(inputs.shownLegs(inputs.plan(inputs.ceilingMicros() - 1_230_000L)), ::name)
+        return WithdrawBreakdown.rows(inputs.shownLegs(inputs.plan(inputs.ceilingMicros() - 1_230_000L)), nameOf = ::name)
     }
 
     /**
@@ -780,7 +780,7 @@ private fun ReviewFixture(
     BackHandler(enabled = showBreakdown) { showBreakdown = false }
     if (showBreakdown) {
         WithdrawBreakdownContent(
-            rows = WithdrawBreakdown.rows(state.legs, ReviewFixtures::name),
+            rows = WithdrawBreakdown.rows(state.legs, nameOf = ReviewFixtures::name),
             currencyCode = state.currency,
             onBack = { showBreakdown = false },
         )
@@ -827,7 +827,7 @@ private fun BreakdownFixture(fixture: WithdrawV2Fixture, onBack: () -> Unit) {
             WithdrawV2Fixture.BreakdownMany -> ReviewFixtures.manyRows()
             else -> {
                 val inputs = ReviewFixtures.inputs()
-                WithdrawBreakdown.rows(inputs.shownLegs(inputs.plan(fixture.amountMicros)), ReviewFixtures::name)
+                WithdrawBreakdown.rows(inputs.shownLegs(inputs.plan(fixture.amountMicros)), nameOf = ReviewFixtures::name)
             }
         }
     }

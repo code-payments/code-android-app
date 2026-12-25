@@ -405,7 +405,7 @@ private fun ReadyStep(
             ) {
                 val dollars = stringResource(WithdrawalR.string.withdrawV2_breakdown_dollars)
                 WithdrawBreakdownContent(
-                    rows = WithdrawBreakdown.rows(state.legs) { flow.nameOf(it, dollars) },
+                    rows = WithdrawBreakdown.rows(state.legs, tokenImageOf = flow::imageOf) { flow.nameOf(it, dollars) },
                     currencyCode = state.currency,
                     onBack = { showBreakdown = false },
                 )
