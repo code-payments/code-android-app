@@ -314,6 +314,7 @@ internal object WithdrawalCodec {
             "authorization", value.id, value.account, value.currency.name, value.amountMicros,
             value.fx.toRawBits(), value.grossUsdMicros, value.feeUsdMicros, value.dollarsUsdMicros,
             value.destination.base58(), value.destinationOwner.base58(),
+            *listOfNotNull(value.terms.tag).toTypedArray(),
         )
         for (sell in value.sells) {
             row("leg", sell.from.base58(), sell.quarks, sell.proceedsUsdMicros, sell.sellFeeBps ?: NOT_KEPT, sell.soldUsdMicros ?: NOT_KEPT)
@@ -321,7 +322,21 @@ internal object WithdrawalCodec {
     }
 
     private fun Rows.authorization(): WithdrawalAuthorization {
-        val fields = take("authorization", 10)
+        val fields = take("authorization", 10..11)
+        val terms = if (fields.size == 10) {
+            WithdrawalTerms.Untagged
+        } else {
+            requireNotNull(WithdrawalTerms.entries.firstOrNull { it.tag == fields[10] }) { "unknown terms tag" }
+        }
+        val send = fields[5].toLong()
+        val fee = fields[6].toLong()
+        // A send at or under the flat fee leaves nothing to net, whichever build wrote it.
+        require(send > fee) { "send is at or under the fee" }
+        if (terms == WithdrawalTerms.AmountIncludesFees) {
+            // The amount entered is at least the send. One display unit of rounding is allowed.
+            val amountUsd = Math.ceil(fields[3].toLong() / Double.fromBits(fields[4].toLong())).toLong()
+            require(send <= amountUsd + 1) { "send is over the amount" }
+        }
         return WithdrawalAuthorization(
             id = fields[0],
             account = fields[1],
@@ -333,6 +348,7 @@ internal object WithdrawalCodec {
             dollarsUsdMicros = fields[7].toLong(),
             destination = PublicKey(fields[8]),
             destinationOwner = PublicKey(fields[9]),
+            terms = terms,
             sells = all("leg", 3..5).map {
                 // Three fields: written before the sell fee was kept. Four: before the sale's gross worth was.
                 AuthorizedSell(Mint(it[0]), it[1].toLong(), it[2].toLong(), it.getOrNull(3).kept()?.toInt(), it.getOrNull(4).kept()?.toLong())

@@ -69,6 +69,8 @@ data class WithdrawalAuthorization(
      * already running or over.
      */
     val readOverAttempt: Boolean = false,
+    /** Which rules [amountMicros] and [grossUsdMicros] were worked under. See [WithdrawalTerms]. */
+    val terms: WithdrawalTerms = WithdrawalTerms.AmountIncludesFees,
 ) {
     /** The USDC the destination receives, as signed. */
     val netUsdMicros: Long get() = grossUsdMicros - feeUsdMicros
@@ -95,6 +97,17 @@ data class WithdrawalAuthorization(
         rate = Rate(fx, currency),
         mint = Mint.usdf,
     )
+}
+
+/**
+ * The rules a kept withdrawal's figures were worked under (B9). A record that reads as neither is unreadable.
+ */
+enum class WithdrawalTerms(internal val tag: String?) {
+    /** The amount entered is the whole of what is taken, conversion fees included. Written by this build. */
+    AmountIncludesFees("amount_includes_fees"),
+
+    /** Written by an earlier build, with no tag: settled on its stored figures and never priced again. */
+    Untagged(null),
 }
 
 /** How far a recorded sell is known to have got. */
