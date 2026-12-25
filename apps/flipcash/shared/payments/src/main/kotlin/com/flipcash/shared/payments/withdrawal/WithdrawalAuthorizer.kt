@@ -1,5 +1,6 @@
 package com.flipcash.shared.payments.withdrawal
 
+import com.flipcash.app.tokens.Rational
 import com.getcode.opencode.model.accounts.AccountCluster
 import com.getcode.opencode.model.financial.CurrencyCode
 import com.getcode.solana.keys.Mint
@@ -103,6 +104,9 @@ class WithdrawalAuthorizer @Inject constructor(
             is WithdrawalError.SellBelowMinimum -> return Result.failure(mismatch)
             else -> return outdated("funding")
         }
+        // The amount entered in USD, kept so a stored record can check its send against it exactly.
+        val amountUsdMicros = Rational.fromRate(rate.fx)?.let { WithdrawalPricing.usdMicros(amountMicros, it) }
+            ?: return Result.failure(WithdrawalError.NoRate())
         return Result.success(
             WithdrawalAuthorization(
                 id = UUID.randomUUID().toString(),
@@ -117,6 +121,7 @@ class WithdrawalAuthorizer @Inject constructor(
                 destination = destination,
                 destinationOwner = destinationOwner,
                 readOverAttempt = keptSales || reviewed.readOverAttempt,
+                amountUsdMicros = amountUsdMicros,
             ),
         )
     }

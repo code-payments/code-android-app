@@ -22,6 +22,7 @@ class WithdrawalRecordTermsTest {
         sendMicros: Long = 9_940_000,
         feeMicros: Long = 250_000,
         terms: WithdrawalTerms = WithdrawalTerms.AmountIncludesFees,
+        amountUsdMicros: Long = amountMicros,
     ) = WithdrawalAuthorization(
         id = "review-1",
         account = "account",
@@ -35,6 +36,7 @@ class WithdrawalRecordTermsTest {
         destination = destination,
         destinationOwner = destinationOwner,
         terms = terms,
+        amountUsdMicros = amountUsdMicros,
     )
 
     private fun attempt(authorization: WithdrawalAuthorization) =
@@ -66,8 +68,17 @@ class WithdrawalRecordTermsTest {
 
     @Test
     fun `a tagged send above its amount fails closed`() {
-        val text = WithdrawalCodec.encode(attempt(authorization(sendMicros = 10_000_100)))
+        val text = WithdrawalCodec.encode(attempt(authorization(sendMicros = 10_000_001)))
         assertFailsWith<IllegalArgumentException> { WithdrawalCodec.attempt(text) }
+    }
+
+    @Test
+    fun `a send equal to the amount reads, and one micro over fails whatever the display rate`() {
+        val equal = WithdrawalCodec.encode(attempt(authorization(sendMicros = 10_000_000)))
+        assertEquals(10_000_000, WithdrawalCodec.attempt(equal).authorization.grossUsdMicros)
+        // Amount entered 14 CAD at 1.4: 10 USD, and the send must not pass it by even one micro.
+        val over = WithdrawalCodec.encode(attempt(authorization(amountMicros = 14_000_000, sendMicros = 10_000_001, amountUsdMicros = 10_000_000)))
+        assertFailsWith<IllegalArgumentException> { WithdrawalCodec.attempt(over) }
     }
 
     @Test

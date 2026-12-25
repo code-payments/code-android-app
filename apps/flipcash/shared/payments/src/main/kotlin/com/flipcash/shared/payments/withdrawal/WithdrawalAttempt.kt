@@ -71,6 +71,11 @@ data class WithdrawalAuthorization(
     val readOverAttempt: Boolean = false,
     /** Which rules [amountMicros] and [grossUsdMicros] were worked under. See [WithdrawalTerms]. */
     val terms: WithdrawalTerms = WithdrawalTerms.AmountIncludesFees,
+    /**
+     * The amount entered, in USD micros at the rate it was reviewed at. A tagged record keeps it, so that the send
+     * is checked against it exactly. Never above [grossUsdMicros] is a record that fails closed.
+     */
+    val amountUsdMicros: Long = grossUsdMicros,
 ) {
     /** The USDC the destination receives, as signed. */
     val netUsdMicros: Long get() = grossUsdMicros - feeUsdMicros
