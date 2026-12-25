@@ -839,12 +839,14 @@ class WithdrawalExecutorTest {
         val authorization = reviewMixed()
         var awaits = 0
         val stalled = CompletableDeferred<Unit>()
-        transport.onAwait = { if (++awaits == 2) stalled.await() }
+        transport.onAwait = { if (++awaits == 1) stalled.await() }
         val swipe = launch { submit(authorization) }
         runCurrent()
         swipe.cancel()
         runCurrent()
-        assertEquals(2, store.attempts.getValue(account).sells.size)
+        // Only the first sale has gone out. The second is started after the wallet has changed.
+        assertEquals(1, store.attempts.getValue(account).sells.size)
+        assertEquals(1, transport.sells.size)
 
         transport.hold(moony, 30_000_000)
         transport.hold(bits, 30_000_000)
@@ -886,6 +888,43 @@ class WithdrawalExecutorTest {
         assertIs<WithdrawalError.StaleAttempt>(stopped.cause)
         assertEquals(2, transport.sells.size)
         assertEquals(0, transport.withdrawals.size)
+    }
+
+    @Test
+    fun `a review read while a sale was open, swiped after the attempt ended, sells nothing it already sold`() = runTest {
+        val first = reviewMixed()
+        var awaits = 0
+        val stalled = CompletableDeferred<Unit>()
+        transport.onAwait = { if (++awaits == 2) stalled.await() }
+        val swipe = launch { submit(first) }
+        runCurrent()
+        swipe.cancel()
+        runCurrent()
+        val kept = store.attempts.getValue(account)
+        assertEquals(2, kept.sells.size)
+
+        // A review is opened over the balances as they are while the second sale is still open.
+        val authorizer = WithdrawalAuthorizer(transport, store)
+        val inputs = authorizer.review(owner, transport.verifiedRate!!.currency).getOrThrow()
+        val open = authorizer.authorize(owner, inputs, 8_000_000, destination, destinationOwner)
+
+        // The sale finishes and a different review ends the attempt into a result.
+        transport.onAwait = {}
+        transport.finalize(kept.sells.last().swapId)
+        val elsewhere = review(7_000_000)
+        assertNotEquals(first.id, elsewhere.id)
+        assertIs<WithdrawalOutcome.Failed>(submit(elsewhere, SWIPE + 1))
+        assertNull(store.attempts[account])
+        val soldBefore = transport.sells.size
+
+        val late = open.getOrThrow()
+        assertTrue(late.readOverAttempt)
+        val stopped = assertIs<WithdrawalOutcome.Failed>(submit(late, SWIPE + 2))
+        assertEquals(WithdrawalFailure.PreSend, stopped.failure)
+        assertIs<WithdrawalError.StaleAttempt>(stopped.cause)
+
+        assertEquals(soldBefore, transport.sells.size)
+        assertTrue(transport.withdrawals.size <= 1)
     }
 
     @Test

@@ -62,6 +62,9 @@ class WithdrawalAuthorizer @Inject constructor(
         val valued = transport.valued(holdings, rate, fee)
         if (ended()) return accountChanged()
         val current = valued ?: return Result.failure(WithdrawalError.NoRate())
+        // Read with the balances, not after them: an attempt that ends meanwhile still counts.
+        val keptSales = (store.read(owner.withdrawalAccount) as? StoredWithdrawal.Available)
+            ?.attempt?.sells?.isNotEmpty() == true
         val now = current.plan(amountMicros)
         val plan = reviewed.plan(amountMicros)
         // What goes out is the amount entered less the conversion fees; a plan that can't be sized signs nothing.
@@ -113,6 +116,7 @@ class WithdrawalAuthorizer @Inject constructor(
                 sells = sells,
                 destination = destination,
                 destinationOwner = destinationOwner,
+                readOverAttempt = keptSales,
             ),
         )
     }

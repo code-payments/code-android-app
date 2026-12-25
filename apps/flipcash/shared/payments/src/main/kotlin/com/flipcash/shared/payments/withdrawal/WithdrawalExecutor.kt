@@ -338,6 +338,13 @@ class WithdrawalExecutor @Inject constructor(
         stored.result(authorization.id)?.takeIf { it.isFinal }?.let { return replay(it) }
         if (!resumes) stored.result(authorization.id, swipedAtMillis)?.let { return replay(it) }
         if (kept != null) return if (resumes) run(kept, owner) else replaceKept(kept, fresh, owner)
+        if (authorization.readOverAttempt && authorization.sells.isNotEmpty()) {
+            // Read while an attempt's sale was open, and that attempt has ended since: the balances behind this
+            // review may not show what it sold, so selling for it could sell that again.
+            store.finish(account, expected = null, result = unsent)
+            if (ended(owner)) return unsent.outcome(WithdrawalError.AccountChanged(), firstReport = false)
+            return unsent.outcome(WithdrawalError.StaleAttempt(), firstReport = true)
+        }
         if (!store.replace(account, expected = null, next = fresh)) {
             if (ended(owner)) return unsent.outcome(WithdrawalError.AccountChanged(), firstReport = false)
             return unsent.outcome(WithdrawalError.NotKept(), firstReport = true)

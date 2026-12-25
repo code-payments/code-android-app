@@ -62,6 +62,13 @@ data class WithdrawalAuthorization(
     val sells: List<AuthorizedSell>,
     val destination: PublicKey,
     val destinationOwner: PublicKey,
+    /**
+     * Whether the balances this was planned over were read while an attempt with sales was still kept. Those
+     * balances may not show a sale that was open then, so once that attempt has ended this review sells nothing:
+     * it would sell again what the attempt already sold. Held in memory only, since a stored authorization is
+     * already running or over.
+     */
+    val readOverAttempt: Boolean = false,
 ) {
     /** The USDC the destination receives, as signed. */
     val netUsdMicros: Long get() = grossUsdMicros - feeUsdMicros
