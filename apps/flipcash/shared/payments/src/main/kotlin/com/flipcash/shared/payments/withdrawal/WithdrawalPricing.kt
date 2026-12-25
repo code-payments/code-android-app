@@ -40,7 +40,10 @@ data class WithdrawalHolding(
 /**
  * A row in the units it is signed in. [tokenQuarks] is frozen with the review: it is the most that may
  * be sold from the row, and selling it has to bring in [deliveredUsdMicros] or the row needs a new
- * review. Both token figures are null for Dollars.
+ * review. Both token figures are null for Dollars. [takenUsdMicros] is what the row takes of the amount:
+ * [soldUsdMicros], or less on the last row when its sale is worth more than the share left (the surplus
+ * stays in Dollars). [oneQuarkLessWorthUsdMicros] is what one quark fewer would be worth before the fee,
+ * rounded down, on a partly sold row: it proves the row is the fewest quarks that cover the share.
  */
 data class WithdrawalLegQuarks(
     val tokenQuarks: Long?,
@@ -48,6 +51,8 @@ data class WithdrawalLegQuarks(
     val balanceUsdMicros: Long,
     val soldUsdMicros: Long,
     val deliveredUsdMicros: Long,
+    val takenUsdMicros: Long = soldUsdMicros,
+    val oneQuarkLessWorthUsdMicros: Long? = null,
 ) {
     val feeUsdMicros: Long get() = soldUsdMicros - deliveredUsdMicros
 }
@@ -57,14 +62,17 @@ data class WithdrawalLegQuarks(
  * breakdown and the signed sells are one set of figures. It reproduces `pricing_cases` in
  * `test-vectors/withdraw_v2.json` (`WithdrawalPricingVectorsTest`), which iOS also does.
  *
- * - The amount entered becomes USD micros once, half up at the exact rate ([usdMicros]).
- * - The ceiling is the eligible Dollars plus what each other eligible balance brings in when all of it
- *   is sold. The amount screen and the review use the same one.
+ * - The amount entered becomes USD micros once, half up at the exact rate ([usdMicros]). It is the total
+ *   taken from the balances (Decision B): every sale's fee comes out of it, and the send is what is left.
+ * - The ceiling is the eligible Dollars plus what each other eligible balance is worth before its sell fee.
+ *   The amount screen and the review use the same one.
  * - Funding is Dollars first, then the other balances smallest first, ties by id. A balance is sold
- *   whole when it brings in no more than is still needed; otherwise the row is the fewest quarks that
- *   cover the rest. What a row brings in past that stays in Dollars.
+ *   whole when it is worth no more than is still to be taken; otherwise the row is the fewest quarks whose
+ *   exact value before the fee covers the rest (B3). What the last sale is worth past that share stays in
+ *   Dollars (B4).
  * - Eligibility and the server's one-minor-unit minimum are read in the display currency. A sale under
- *   the minimum fails the plan; it is never raised, skipped or tolerated.
+ *   the minimum fails the plan; it is never raised, skipped or tolerated. The send has to reach the flat
+ *   fee plus one minor unit (B6), compared without subtracting on the amount's side.
  */
 object WithdrawalPricing {
 
@@ -131,8 +139,15 @@ object WithdrawalPricing {
             .sortedWith(compareBy({ !it.isDollars }, { it.balanceUsdMicros }, { it.id }))
     }
 
+    /** Dollars plus every other eligible balance at its value before the sell fee. */
     fun ceilingUsdMicros(holdings: List<WithdrawalHolding>, minorDigits: Int, usdRate: Rational): Long =
-        eligible(holdings, minorDigits, usdRate).sumOf { it.deliverableUsdMicros }
+        eligible(holdings, minorDigits, usdRate).sumOf { it.balanceUsdMicros }
+
+    /** The ceiling in whole minor units, rounded down: what the keypad can reach. */
+    fun hintMinorUnits(ceilingUsdMicros: Long, minorDigits: Int, usdRate: Rational): Long {
+        val unit = BigInteger.valueOf(WithdrawalPlanner.minorUnitMicros(minorDigits)) * usdRate.denominator
+        return (BigInteger.valueOf(ceilingUsdMicros) * usdRate.numerator).divide(unit).toLongChecked()
+    }
 
     fun plan(
         amountMicros: Long,
@@ -143,34 +158,52 @@ object WithdrawalPricing {
         usdRate: Rational,
     ): ExecutableWithdrawalPlan {
         val live = eligible(holdings, minorDigits, usdRate)
-        val ceiling = live.sumOf { it.deliverableUsdMicros }
+        val ceiling = live.sumOf { it.balanceUsdMicros }
+        val unit = WithdrawalPlanner.minorUnitMicros(minorDigits)
         val minimum = WithdrawalPlanner.minimumMicros(flatFeeMicros, minorDigits)
-        val send = usdMicros(amountMicros, usdRate)
+        val amount = usdMicros(amountMicros, usdRate)
+        val entryCeiling = largestAmountMicros(ceiling, usdRate)
+        val moneyState = when {
+            ceiling <= 0L -> WithdrawalMoneyState.Zero
+            ceiling - feesOf(ceiling, live) <= flatFeeUsdMicros -> WithdrawalMoneyState.AtOrBelowFee
+            else -> WithdrawalMoneyState.Spendable
+        }
         val raw = WithdrawalPlan(
             amountMicros = amountMicros,
-            ceilingMicros = largestAmountMicros(ceiling, usdRate),
-            moneyState = WithdrawalPlanner.moneyState(ceiling, flatFeeUsdMicros),
+            ceilingMicros = entryCeiling,
+            moneyState = moneyState,
             minMicros = minimum,
-            status = WithdrawalPlanner.status(amountMicros, largestAmountMicros(ceiling, usdRate), minimum),
+            status = if (amount > ceiling) WithdrawalStatus.OverCeiling else WithdrawalStatus.Ok,
         )
         val excluded = (holdings - live.toSet()).map { it.id }.sorted()
-        val refused = when (raw.status) {
-            WithdrawalStatus.OverCeiling -> ExecutableStatus.OverCeiling
-            WithdrawalStatus.BelowMinimum -> ExecutableStatus.BelowMinimum
-            WithdrawalStatus.Ok -> null
+        if (raw.status == WithdrawalStatus.OverCeiling) {
+            return ExecutableWithdrawalPlan(raw, ExecutableStatus.OverCeiling, excluded, failure = null)
         }
-        if (refused != null) return ExecutableWithdrawalPlan(raw, refused, excluded, failure = null)
 
-        val legs = legs(send, live, usdRate)
-        val unit = WithdrawalPlanner.minorUnitMicros(minorDigits)
+        val sized = size(amount, live, usdRate)
+        val fees = sized.legs.sumOf { it.quarks!!.feeUsdMicros }
+        if (isBelowMinimum(amountMicros, amount, fees, flatFeeUsdMicros, unit, usdRate)) {
+            return ExecutableWithdrawalPlan(raw.copy(status = WithdrawalStatus.BelowMinimum), ExecutableStatus.BelowMinimum, excluded, failure = null)
+        }
+
+        val legs = sized.legs
         val short = legs.firstOrNull { it.conversion && !isSellable(it.quarks!!.soldUsdMicros, minorDigits, usdRate) }
-        val conversionFee = displayMicros(legs.sumOf { it.quarks!!.feeUsdMicros }, usdRate)
+        val gross = legs.sumOf { it.quarks!!.soldUsdMicros }
+        val send = amount - fees
         return ExecutableWithdrawalPlan(
             plan = raw.copy(
                 legs = legs,
-                grossMicros = amountMicros + conversionFee + displayMicros(legs.sumOf { it.quarks!!.deliveredUsdMicros } - send, usdRate),
-                conversionFeeMicros = conversionFee,
-                receiveMicros = amountMicros - flatFeeMicros,
+                grossMicros = displayMicros(gross, usdRate),
+                conversionFeeMicros = displayMicros(fees, usdRate),
+                sendMicros = displayMicros(send, usdRate),
+                receiveMicros = displayMicros(send - flatFeeUsdMicros, usdRate),
+                signed = WithdrawalSignedFigures(
+                    grossUsdMicros = gross,
+                    conversionFeeUsdMicros = fees,
+                    surplusUsdMicros = sized.surplusUsdMicros,
+                    sendUsdMicros = send,
+                    flatFeeUsdMicros = flatFeeUsdMicros,
+                ),
             ),
             status = if (short == null) ExecutableStatus.Ok else ExecutableStatus.PreflightFailed,
             excludedSources = excluded,
@@ -178,43 +211,112 @@ object WithdrawalPricing {
         )
     }
 
-    private fun legs(sendUsdMicros: Long, live: List<WithdrawalHolding>, usdRate: Rational): List<WithdrawalLeg> {
-        var needed = sendUsdMicros
-        val legs = ArrayList<WithdrawalLeg>()
-        for (holding in live) {
-            if (needed <= 0L) break
-            val quarks = when {
-                holding.deliverableUsdMicros <= needed -> holding.quarks
-                holding.pricing == null -> needed
-                else -> checkNotNull(WithdrawalSellSizing.smallestQuantity(needed, holding.pricing, holding.quarks))
-            }
-            val leg = leg(holding, quarks, usdRate)
-            legs += leg
-            needed -= leg.quarks!!.deliveredUsdMicros
+    /**
+     * The smallest whole-minor-unit amount, up to the ceiling, whose send reaches the minimum: where the
+     * amount screen's "Minimum withdrawal" reads. Null when no amount does. The send never falls as the amount
+     * rises, so the first one that reaches it is found by halving.
+     */
+    fun minAmountMicros(
+        minorDigits: Int,
+        flatFeeMicros: Long,
+        flatFeeUsdMicros: Long,
+        holdings: List<WithdrawalHolding>,
+        usdRate: Rational,
+    ): Long? {
+        val live = eligible(holdings, minorDigits, usdRate)
+        val unit = WithdrawalPlanner.minorUnitMicros(minorDigits)
+        val minimum = WithdrawalPlanner.minimumMicros(flatFeeMicros, minorDigits)
+        var low = maxOf(1L, (minimum + unit - 1) / unit)
+        var high = hintMinorUnits(live.sumOf { it.balanceUsdMicros }, minorDigits, usdRate)
+        fun reaches(units: Long): Boolean {
+            val micros = Math.multiplyExact(units, unit)
+            val quarks = usdMicros(micros, usdRate)
+            return !isBelowMinimum(micros, quarks, feesOf(quarks, live), flatFeeUsdMicros, unit, usdRate)
         }
-        check(needed <= 0L) { "a withdrawal under its ceiling is $needed short" }
-        return legs
+        if (low > high || !reaches(high)) return null
+        while (low < high) {
+            val mid = low + (high - low) / 2
+            if (reaches(mid)) high = mid else low = mid + 1
+        }
+        return low * unit
     }
 
-    private fun leg(holding: WithdrawalHolding, quarks: Long, usdRate: Rational): WithdrawalLeg {
+    /**
+     * Whether a send of [amountUsdMicros] less [feesUsdMicros] falls short of the flat fee plus one minor unit
+     * (B6). A send that doesn't pass the flat fee is short outright. The rest is compared in exact fractions with
+     * the fees added to the far side, so nothing is subtracted from the amount: `amount − fees·fx < (flat)·fx + unit`
+     * becomes `amount·d < (flat + fees)·n + unit·d` at the rate `n/d`.
+     */
+    internal fun isBelowMinimum(
+        amountMicros: Long,
+        amountUsdMicros: Long,
+        feesUsdMicros: Long,
+        flatFeeUsdMicros: Long,
+        unitMicros: Long,
+        usdRate: Rational,
+    ): Boolean {
+        if (amountUsdMicros - feesUsdMicros <= flatFeeUsdMicros) return true
+        val far = (BigInteger.valueOf(flatFeeUsdMicros) + BigInteger.valueOf(feesUsdMicros)) * usdRate.numerator +
+            BigInteger.valueOf(unitMicros) * usdRate.denominator
+        return BigInteger.valueOf(amountMicros) * usdRate.denominator < far
+    }
+
+    private class Sized(val legs: List<WithdrawalLeg>, val surplusUsdMicros: Long)
+
+    private fun feesOf(amountUsdMicros: Long, live: List<WithdrawalHolding>): Long =
+        size(amountUsdMicros, live, null).legs.sumOf { it.quarks!!.feeUsdMicros }
+
+    /**
+     * The rows that take [amountUsdMicros]: Dollars first, then each balance smallest first. A balance worth no
+     * more than what is left is sold whole; otherwise the row is the fewest quarks whose value before the fee
+     * covers what is left, and what that sale is worth past the share is the surplus. [usdRate] is null where
+     * only the quarks are wanted and no figure is shown.
+     */
+    private fun size(amountUsdMicros: Long, live: List<WithdrawalHolding>, usdRate: Rational?): Sized {
+        var left = amountUsdMicros
+        val legs = ArrayList<WithdrawalLeg>()
+        for (holding in live) {
+            if (left <= 0L) break
+            val pricing = holding.pricing
+            val quarks = when {
+                pricing == null -> minOf(holding.quarks, left)
+                holding.balanceUsdMicros <= left -> holding.quarks
+                else -> checkNotNull(WithdrawalSellSizing.smallestQuantityBeforeFee(left, pricing, holding.quarks)) {
+                    "${holding.id} is worth ${holding.balanceUsdMicros} and covers $left, yet no quantity does"
+                }
+            }
+            val leg = leg(holding, quarks, left, usdRate)
+            legs += leg
+            left -= leg.quarks!!.soldUsdMicros
+        }
+        check(left <= 0L) { "a withdrawal under its ceiling is $left short" }
+        return Sized(legs, -left)
+    }
+
+    private fun leg(holding: WithdrawalHolding, quarks: Long, left: Long, usdRate: Rational?): WithdrawalLeg {
         val pricing = holding.pricing
+        val sold = if (pricing == null) quarks else checkNotNull(pricing.soldUsdMicros(quarks))
         val amounts = WithdrawalLegQuarks(
             tokenQuarks = quarks.takeIf { pricing != null },
             heldTokenQuarks = holding.quarks.takeIf { pricing != null },
             balanceUsdMicros = holding.balanceUsdMicros,
-            soldUsdMicros = if (pricing == null) quarks else checkNotNull(pricing.soldUsdMicros(quarks)),
+            soldUsdMicros = sold,
             deliveredUsdMicros = if (pricing == null) quarks else checkNotNull(pricing.netUsdMicros(quarks)),
+            takenUsdMicros = minOf(sold, left),
+            oneQuarkLessWorthUsdMicros = if (pricing != null && quarks < holding.quarks) pricing.floorUsdMicros(quarks - 1) else null,
         )
+        fun shown(usdMicros: Long): Long = if (usdRate == null) 0L else displayMicros(usdMicros, usdRate)
         return WithdrawalLeg(
             source = holding.id,
             conversion = pricing != null,
-            soldMicros = displayMicros(amounts.soldUsdMicros, usdRate),
-            feeMicros = displayMicros(amounts.feeUsdMicros, usdRate),
-            deliveredMicros = displayMicros(amounts.deliveredUsdMicros, usdRate),
+            soldMicros = shown(amounts.soldUsdMicros),
+            feeMicros = shown(amounts.feeUsdMicros),
+            deliveredMicros = shown(amounts.deliveredUsdMicros),
             sellFeeBps = pricing?.feeBps ?: 0,
-            balanceMicros = displayMicros(amounts.balanceUsdMicros, usdRate),
+            balanceMicros = shown(amounts.balanceUsdMicros),
             partial = quarks < holding.quarks,
             quarks = amounts,
+            takenMicros = shown(amounts.takenUsdMicros),
         )
     }
 

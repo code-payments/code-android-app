@@ -64,7 +64,8 @@ class WithdrawalAuthorizer @Inject constructor(
         val current = valued ?: return Result.failure(WithdrawalError.NoRate())
         val now = current.plan(amountMicros)
         val plan = reviewed.plan(amountMicros)
-        val gross = current.signedGrossUsdMicros(amountMicros)
+        // What goes out is the amount entered less the conversion fees; a plan that can't be sized signs nothing.
+        val gross = (now.signed ?: plan.signed)?.sendUsdMicros ?: 0L
         val unfundable = now.status == ExecutableStatus.OverCeiling || now.status == ExecutableStatus.BelowMinimum
         // A plan made now can fail on a last sale the card doesn't have, so on its own that isn't a reason to stop.
         if (unfundable || gross <= fee || (now.status != ExecutableStatus.Ok && plan.status != ExecutableStatus.Ok)) {
@@ -106,7 +107,7 @@ class WithdrawalAuthorizer @Inject constructor(
                 currency = current.currency,
                 amountMicros = amountMicros,
                 fx = rate.fx,
-                grossUsdMicros = gross,
+                grossUsdMicros = checkNotNull(plan.signed).sendUsdMicros,
                 feeUsdMicros = fee,
                 dollarsUsdMicros = dollars,
                 sells = sells,

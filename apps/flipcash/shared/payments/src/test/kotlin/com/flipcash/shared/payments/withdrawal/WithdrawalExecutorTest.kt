@@ -462,17 +462,18 @@ class WithdrawalExecutorTest {
     }
 
     @Test
-    fun `a 1 percent sell fee is covered by selling more, not by a short send`() = runTest {
+    fun `a 1 percent sell fee comes out of the amount entered, so the send is the amount less the fee`() = runTest {
         transport.hold(bits, 10_000_000, feeBps = 100)
 
         val authorization = review(6_000_000)
 
         val sell = authorization.sells.single()
         val market = transport.pools.getValue(bits).market
-        assertTrue(sell.proceedsUsdMicros >= 6_000_000)
-        assertTrue(WithdrawalSellSizing.netUsdMicros(sell.quarks - 1, market)!! < 6_000_000)
+        assertEquals(6_000_000, market.soldUsdMicros(sell.quarks))
+        assertEquals(100, sell.sellFeeBps)
+        assertEquals(5_940_000, authorization.grossUsdMicros)
         assertIs<WithdrawalOutcome.Sent>(submit(authorization))
-        assertEquals(6_000_000, transport.withdrawals.single().grossUsdMicros)
+        assertEquals(5_940_000, transport.withdrawals.single().grossUsdMicros)
     }
 
     @Test
@@ -488,15 +489,23 @@ class WithdrawalExecutorTest {
     }
 
     @Test
-    fun `a reserve that falls on the second leg starts no sell`() = runTest {
+    fun `a reserve that falls on the second leg within 1 percent still sends the approved quantities`() = runTest {
         val authorization = reviewMixed()
         transport.pools.getValue(bits).supply -= 200 * TOKEN
 
-        val failed = assertFailed(submit(authorization), WithdrawalFailure.StaleRate, WithdrawalScreen.StaleRate)
+        assertIs<WithdrawalOutcome.Sent>(submit(authorization))
 
-        val changed = assertIs<WithdrawalError.SellChanged>(failed.cause)
-        assertEquals(bits, changed.from)
-        assertTrue(changed.currentUsdMicros < changed.reviewedUsdMicros)
+        assertEquals(authorization.sells.map { it.quarks }, transport.sells.map { it.quarks })
+        assertTrue(transport.withdrawals.single().grossUsdMicros < authorization.grossUsdMicros)
+    }
+
+    @Test
+    fun `a reserve that falls on the second leg past 1 percent starts no sell`() = runTest {
+        val authorization = reviewMixed()
+        transport.pools.getValue(bits).supply -= 200_000 * TOKEN
+
+        assertFailed(submit(authorization), WithdrawalFailure.StaleRate, WithdrawalScreen.StaleRate)
+
         assertNothingStarted()
     }
 
@@ -554,7 +563,7 @@ class WithdrawalExecutorTest {
     // region Finding 2: the send is the one that was reviewed
 
     @Test
-    fun `a rate move from 1_40 to 1_45 drops 70_93 to 68_47 and needs a new review`() = runTest {
+    fun `a rate move from 1_40 to 1_45 needs a new review before anything starts`() = runTest {
         transport.verifiedRate = Rate(1.4, CurrencyCode.CAD)
         transport.serverDollars = 90_000_000
         val authorization = review(100_000_000)
@@ -563,9 +572,7 @@ class WithdrawalExecutorTest {
 
         val failed = assertFailed(submit(authorization), WithdrawalFailure.StaleRate, WithdrawalScreen.StaleRate)
 
-        val drop = assertIs<WithdrawalError.QuoteDropped>(failed.cause)
-        assertEquals(7_093, drop.reviewedCents)
-        assertEquals(6_847, drop.currentCents)
+        assertIs<WithdrawalError.ReviewOutdated>(failed.cause)
         assertNothingStarted()
     }
 
@@ -595,20 +602,35 @@ class WithdrawalExecutorTest {
         assertNothingStarted()
     }
 
-    /** Shared vector `exec-refreshed-dollars-one-micro-short-mixed`. */
+    /**
+     * The swipe's send is measured from the Dollars the server holds (ruling C), so a micro short of the
+     * approved Dollars row is inside the 1% and goes ahead with a micro less. The planner's vector
+     * `exec-refreshed-dollars-one-micro-short-mixed` is about planning a review, which this path doesn't run.
+     */
     @Test
-    fun `refreshed Dollars a micro short of a mixed plan start no conversion`() = runTest {
+    fun `Dollars a micro short of a mixed plan send a micro less`() = runTest {
         transport.fee = 250_000
         transport.serverDollars = 4_000_000
         transport.hold(moony, 20_000_000)
         val authorization = review(10_000_000)
         transport.serverDollars = 3_999_999
 
-        val failed = assertFailed(submit(authorization), WithdrawalFailure.BalanceChanged, WithdrawalScreen.BalanceChanged)
+        assertIs<WithdrawalOutcome.Sent>(submit(authorization))
 
-        val short = assertIs<WithdrawalError.DollarsShort>(failed.cause)
-        assertEquals(4_000_000, short.neededUsdMicros)
-        assertEquals(3_999_999, short.heldUsdMicros)
+        assertEquals(authorization.sells.map { it.quarks }, transport.sells.map { it.quarks })
+        assertEquals(authorization.grossUsdMicros - 1, transport.withdrawals.single().grossUsdMicros)
+    }
+
+    @Test
+    fun `Dollars well short of a mixed plan start no conversion`() = runTest {
+        transport.fee = 250_000
+        transport.serverDollars = 4_000_000
+        transport.hold(moony, 20_000_000)
+        val authorization = review(10_000_000)
+        transport.serverDollars = 2_000_000
+
+        assertFailed(submit(authorization), WithdrawalFailure.StaleRate, WithdrawalScreen.StaleRate)
+
         assertNothingStarted()
     }
 
@@ -620,7 +642,20 @@ class WithdrawalExecutorTest {
         assertEquals(emptyList(), authorization.sells)
         transport.serverDollars = 4_999_999
 
-        assertFailed(submit(authorization), WithdrawalFailure.BalanceChanged, WithdrawalScreen.BalanceChanged)
+        assertIs<WithdrawalOutcome.Sent>(submit(authorization))
+
+        assertEquals(4_999_999, transport.withdrawals.single().grossUsdMicros)
+        assertEquals(emptyList(), transport.sells)
+    }
+
+    @Test
+    fun `a Dollars-only review with Dollars well short sends nothing and sells nothing`() = runTest {
+        transport.serverDollars = 5_000_000
+        transport.hold(moony, 10_000_000)
+        val authorization = review(5_000_000)
+        transport.serverDollars = 4_000_000
+
+        assertFailed(submit(authorization), WithdrawalFailure.StaleRate, WithdrawalScreen.StaleRate)
 
         assertNothingStarted()
     }
@@ -791,6 +826,68 @@ class WithdrawalExecutorTest {
         assertEquals(1, transport.withdrawals.size)
     }
 
+    /**
+     * Same-approval cap. The shared interrupted_cases vectors (`interrupted-same-amount-would-sell-more`,
+     * `-one-cent-over-what-is-left`, `-twice-over-what-is-left`, `-swipe-again-on-a-review-that-was-new`,
+     * `-new-review-in-turn-same-amount`) plan a second swipe from the balances it finds and refuse it when it would
+     * take more from other currencies than the review showed. Android never plans a second swipe: a swipe on the
+     * same review resumes the attempt and sells only what the review authorised, so the cap holds by construction.
+     * This pins that, with the wallet holding far more of each token than the review saw.
+     */
+    @Test
+    fun `a swipe on the same review again sells the quarks it approved and no more, whatever the wallet holds now`() = runTest {
+        val authorization = reviewMixed()
+        var awaits = 0
+        val stalled = CompletableDeferred<Unit>()
+        transport.onAwait = { if (++awaits == 2) stalled.await() }
+        val swipe = launch { submit(authorization) }
+        runCurrent()
+        swipe.cancel()
+        runCurrent()
+        assertEquals(2, store.attempts.getValue(account).sells.size)
+
+        transport.hold(moony, 30_000_000)
+        transport.hold(bits, 30_000_000)
+        transport.onAwait = {}
+        recreateProcess()
+        val sent = assertIs<WithdrawalOutcome.Sent>(submit(authorization, SWIPE + 1))
+
+        assertEquals(authorization.sells.map { it.from to it.quarks }, transport.sells.map { it.from to it.quarks })
+        assertEquals(1, transport.withdrawals.size)
+        assertTrue(transport.withdrawals.single().grossUsdMicros <= authorization.grossUsdMicros)
+        assertEquals(authorization.id, sent.receipt.authorizationId)
+    }
+
+    @Test
+    fun `a new review over an attempt with a sale still open sells nothing and sends nothing`() = runTest {
+        val first = reviewMixed()
+        var awaits = 0
+        val stalled = CompletableDeferred<Unit>()
+        transport.onAwait = { if (++awaits == 2) stalled.await() }
+        val swipe = launch { submit(first) }
+        runCurrent()
+        swipe.cancel()
+        runCurrent()
+        val kept = store.attempts.getValue(account)
+        assertEquals(2, kept.sells.size)
+
+        transport.onAwait = {}
+        val second = review(7_000_000)
+        assertNotEquals(first.id, second.id)
+        assertIs<WithdrawalOutcome.Pending>(submit(second, SWIPE + 1))
+        assertEquals(2, transport.sells.size)
+
+        transport.finalize(kept.sells.last().swapId)
+        val stopped = assertFailed(
+            submit(second, SWIPE + 2),
+            WithdrawalFailure.BalanceChanged,
+            WithdrawalScreen.BalanceChanged,
+        )
+        assertIs<WithdrawalError.StaleAttempt>(stopped.cause)
+        assertEquals(2, transport.sells.size)
+        assertEquals(0, transport.withdrawals.size)
+    }
+
     @Test
     fun `a second swipe while one runs is pending and starts no swap`() = runTest {
         val authorization = reviewDollarsOnly()
@@ -843,11 +940,23 @@ class WithdrawalExecutorTest {
     }
 
     @Test
-    fun `a sell that pays less than its quote stops before the send as a partial conversion`() = runTest {
+    fun `a sell that pays a little less than its quote within 1 percent still sends`() = runTest {
         transport.proceedsDelta = -1_000
+
+        assertIs<WithdrawalOutcome.Sent>(submit(reviewOneSell()))
+
+        assertEquals(1, transport.sells.size)
+        assertEquals(1, transport.withdrawals.size)
+    }
+
+    @Test
+    fun `a sell that pays past 1 percent less than its quote stops before the send as a partial conversion`() = runTest {
+        transport.proceedsDelta = -100_000
 
         val failed = assertIs<WithdrawalOutcome.Failed>(submit(reviewOneSell()))
 
+        // The Dollars the sale brought in leave the net more than 1% under the estimate: the money is held, and the
+        // tray says what it is short of.
         assertIs<WithdrawalError.DollarsShort>(failed.cause)
         assertEquals(WithdrawalScreen.PartialConversion, failed.screen)
         assertEquals(1, failed.completedSells)

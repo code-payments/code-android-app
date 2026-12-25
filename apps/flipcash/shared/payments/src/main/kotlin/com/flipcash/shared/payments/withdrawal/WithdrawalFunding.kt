@@ -64,21 +64,25 @@ data class WithdrawalFundingInputs(
             currency = currency,
         )
 
-    /**
-     * The USD micros a withdrawal of [amountMicros] debits from Dollars: the amount at [usdRate], rounded
-     * half up once.
-     */
+    /** The amount entered as USDF quarks, half up in one rounding: what the rows take. */
     fun signedGrossUsdMicros(amountMicros: Long): Long = WithdrawalPricing.usdMicros(amountMicros, usdRate)
 
-    /** The USDC micros a withdrawal of [amountMicros] pays out, as signed: the gross less the flat fee. */
-    fun signedNetUsdMicros(amountMicros: Long): Long = signedGrossUsdMicros(amountMicros) - flatFeeUsdMicros
+    /** What [plan] signs to send, less the flat fee: what the person receives, in USDF quarks. Zero unless the plan is ok. */
+    fun signedNetUsdMicros(plan: ExecutableWithdrawalPlan): Long = plan.signed?.signedNetUsdMicros ?: 0L
 
-    /** [signedNetUsdMicros] as the cards show it. Q45 compares this figure. */
-    fun signedNetCents(amountMicros: Long): Long = WithdrawalUsdc.centsOfUsd(signedNetUsdMicros(amountMicros))
+    /** [signedNetUsdMicros] as the cards show it: whole USDC cents, half up. Q45 compares this figure. */
+    fun signedNetCents(plan: ExecutableWithdrawalPlan): Long = WithdrawalUsdc.centsOfUsd(signedNetUsdMicros(plan))
+
+    /** [WithdrawalPricing.hintMinorUnits] of these balances: the whole minor units the keypad can reach. */
+    fun hintMinorUnits(): Long = WithdrawalPricing.hintMinorUnits(ceilingUsdMicros, minorDigits, usdRate)
+
+    /** Where the amount screen's "Minimum withdrawal" reads, or null when no amount reaches it. */
+    fun minAmountMicros(): Long? =
+        WithdrawalPricing.minAmountMicros(minorDigits, flatFeeMicros, flatFeeUsdMicros, balances, usdRate)
 
     /**
-     * The most that can be entered: Dollars plus what selling each other balance brings in. Balances the
-     * server would refuse to swap are left out. [plan] refuses every amount over it.
+     * The most that can be entered: Dollars plus what each other balance is worth before its sell fee.
+     * Balances the server would refuse to swap are left out. [plan] refuses every amount over it.
      */
     fun ceilingMicros(): Long = WithdrawalPricing.largestAmountMicros(ceilingUsdMicros, usdRate)
 

@@ -44,8 +44,14 @@ data class ExecutableWithdrawalPlan(
     val receiveMicros: Long? get() = if (ok) plan.receiveMicros else null
     val sendMicros: Long? get() = if (ok) plan.sendMicros else null
 
-    /** Where "Minimum withdrawal" reads: the smallest whole-minor-unit amount whose send reaches the minimum. */
+    /**
+     * Where "Minimum withdrawal" reads: the smallest whole-minor-unit amount whose send reaches the minimum.
+     * Only the raw planner sets it; for [WithdrawalPricing] plans ask [WithdrawalPricing.minAmountMicros].
+     */
     val minAmountMicros: Long? get() = plan.minAmountMicros
+
+    /** The plan in the quarks it signs. Set by [WithdrawalPricing] on an ok plan, null otherwise. */
+    val signed: WithdrawalSignedFigures? get() = if (ok) plan.signed else null
 
     /** Dollars alone fund it (3.1, 3.2). False unless [status] is ok. */
     val isDollarsOnly: Boolean get() = ok && plan.isDollarsOnly

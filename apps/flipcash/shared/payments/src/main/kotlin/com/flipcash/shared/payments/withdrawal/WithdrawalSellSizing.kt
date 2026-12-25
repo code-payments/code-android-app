@@ -15,6 +15,12 @@ interface SellPricing {
 
     /** What selling [quarks] delivers after the sell fee, floored. */
     fun netUsdMicros(quarks: Long): Long?
+
+    /**
+     * What [quarks] are worth before the sell fee, rounded down: the whole USD micros the sale is certain to
+     * cover. A pricing whose [soldUsdMicros] is already exact need not override it.
+     */
+    fun floorUsdMicros(quarks: Long): Long? = soldUsdMicros(quarks)
 }
 
 /** The pool state a sell is priced against, on the curve the pool sells on. */
@@ -27,6 +33,8 @@ data class SellMarket(
     override fun soldUsdMicros(quarks: Long): Long? = usdMicros(quarks, feeBps = 0, RoundingMode.HALF_UP)
 
     override fun netUsdMicros(quarks: Long): Long? = usdMicros(quarks, feeBps, RoundingMode.FLOOR)
+
+    override fun floorUsdMicros(quarks: Long): Long? = usdMicros(quarks, feeBps = 0, RoundingMode.FLOOR)
 
     private fun usdMicros(quarks: Long, feeBps: Int, rounding: RoundingMode): Long? {
         // The estimator caps a sell at the supply instead of refusing it.
@@ -56,13 +64,24 @@ object WithdrawalSellSizing {
     fun netUsdMicros(quarks: Long, market: SellPricing): Long? = market.netUsdMicros(quarks)
 
     /** The fewest quarks, up to [heldQuarks], that deliver at least [targetUsdMicros]. Null when all of them fall short. */
-    fun smallestQuantity(targetUsdMicros: Long, market: SellPricing, heldQuarks: Long): Long? {
+    fun smallestQuantity(targetUsdMicros: Long, market: SellPricing, heldQuarks: Long): Long? =
+        smallest(targetUsdMicros, market, heldQuarks) { market.netUsdMicros(it) }
+
+    /**
+     * The fewest quarks, up to [heldQuarks], whose exact value before the sell fee is at least
+     * [targetUsdMicros] (B3): the share a row takes. Compared on the rounded-down value, which reaches a whole
+     * target exactly when the exact value does. Null when all of them fall short.
+     */
+    fun smallestQuantityBeforeFee(targetUsdMicros: Long, market: SellPricing, heldQuarks: Long): Long? =
+        smallest(targetUsdMicros, market, heldQuarks) { market.floorUsdMicros(it) }
+
+    private inline fun smallest(target: Long, market: SellPricing, heldQuarks: Long, worth: (Long) -> Long?): Long? {
         var enough = minOf(heldQuarks, market.supplyQuarks)
-        if ((netUsdMicros(enough, market) ?: return null) < targetUsdMicros) return null
+        if ((worth(enough) ?: return null) < target) return null
         var short = -1L
         while (enough - short > 1L) {
             val middle = short + (enough - short) / 2
-            if ((netUsdMicros(middle, market) ?: return null) >= targetUsdMicros) enough = middle else short = middle
+            if ((worth(middle) ?: return null) >= target) enough = middle else short = middle
         }
         return enough
     }

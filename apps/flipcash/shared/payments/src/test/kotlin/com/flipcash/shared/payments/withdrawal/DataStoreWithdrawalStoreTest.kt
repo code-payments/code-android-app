@@ -238,7 +238,8 @@ class DataStoreWithdrawalStoreTest {
         val older = written.lines().joinToString("\n") { row ->
             when {
                 row.startsWith("leg=") -> row.substringBeforeLast('|').substringBeforeLast('|')
-                row.startsWith("result=") -> row.substringBeforeLast('|')
+                // The sent figure and the seen mark, both written later than the rest.
+                row.startsWith("result=") -> row.substringBeforeLast('|').substringBeforeLast('|')
                 else -> row
             }
         }
@@ -250,6 +251,22 @@ class DataStoreWithdrawalStoreTest {
         assertEquals(listOf(null, null), result.authorization.sells.map { it.soldUsdMicros })
         assertEquals(attempt.authorization.sells.map { it.quarks }, result.authorization.sells.map { it.quarks })
         assertTrue(result.reported && result.seen)
+    }
+
+    @Test
+    fun `what a result sent reads back, and a result from before it was kept reads as the approved send`() {
+        val sent = WithdrawalResult(attempt.authorization, 1, sentUsdMicros = attempt.authorization.grossUsdMicros - 7)
+        val text = WithdrawalCodec.encode(listOf(sent))
+        assertEquals(listOf(sent), WithdrawalCodec.results(text))
+        assertEquals(attempt.authorization.netUsdMicros - 7, WithdrawalCodec.results(text).single().sentNetUsdMicros)
+
+        val older = text.lines().joinToString("\n") { row ->
+            if (row.startsWith("result=")) row.substringBeforeLast('|') else row
+        }
+        assertNotEquals(text, older)
+        val read = WithdrawalCodec.results(older).single()
+        assertEquals(null, read.sentUsdMicros)
+        assertEquals(attempt.authorization.netUsdMicros, read.sentNetUsdMicros)
     }
 
     @Test

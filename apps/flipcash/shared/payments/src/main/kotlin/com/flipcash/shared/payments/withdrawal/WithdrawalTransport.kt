@@ -135,19 +135,13 @@ data class ApprovedSell(
     /** What has to be priced to check this: the quarks of [sell] and of each sale [after] it. */
     val unsold: Map<Mint, Long> get() = (after + sell).associate { it.from to it.quarks }
 
-    /** Why the sales can't run as approved at [prices], which has one for each of [unsold]. Null when they can. */
-    fun mismatch(prices: Map<Mint, PricedSell>): WithdrawalError? {
-        val sales = listOf(sell) + after
-        for (sale in sales) sale.mismatch(prices.getValue(sale.from))?.let { return it }
-        val exceeded = WithdrawalError.SellExceedsReview(from, ReviewFigure.ConversionFee)
-        val fees = sales.fold(chargedFeesUsdMicros) { sum, sale ->
-            val current = prices.getValue(sale.from).feeUsdMicros
-            val fee = if (sale === sell) maxOf(priorFeeUsdMicros, current) else current
-            if (fee > Long.MAX_VALUE - sum) return exceeded
-            sum + fee
-        }
-        return if (rate.showsMore(reviewedFeesUsdMicros, fees)) exceeded else null
-    }
+    /**
+     * Why the sale [sell], or one [after] it, can't be signed at [prices]. Whether the sales as a whole still hold, and what they deliver, is
+     * [WithdrawalApproval]'s to say: this only refuses a sale that is no longer the one approved (another quantity,
+     * a higher pool fee, under a minor unit before the fee) or one that would be signed as another amount.
+     */
+    fun mismatch(prices: Map<Mint, PricedSell>): WithdrawalError? =
+        (listOf(sell) + after).firstNotNullOfOrNull { it.mismatch(prices.getValue(it.from)) }
 
     private fun AuthorizedSell.mismatch(priced: PricedSell): WithdrawalError? {
         val changed = WithdrawalError.SellChanged(
@@ -162,14 +156,9 @@ data class ApprovedSell(
         if (!WithdrawalPricing.isSellable(priced.soldUsdMicros, digits, usdRate)) {
             return WithdrawalError.SellBelowMinimum(from, priced.soldUsdMicros, digits)
         }
-        // Null on a record that lost them, which nothing satisfies.
-        val reviewedSold = soldUsdMicros ?: return changed
-        val reviewedFee = feeUsdMicros ?: return changed
+        // Null on a record that lost it, which nothing satisfies.
         if (sellFeeBps == null || priced.quarks != quarks) return changed
-        if (priced.market.feeBps > sellFeeBps || priced.netUsdMicros < proceedsUsdMicros) return changed
-        if (priced.feeUsdMicros < 0) return changed
-        if (rate.showsMore(reviewedSold, priced.soldUsdMicros)) return WithdrawalError.SellExceedsReview(from, ReviewFigure.Sold)
-        if (rate.showsMore(reviewedFee, priced.feeUsdMicros)) return WithdrawalError.SellExceedsReview(from, ReviewFigure.SellFee)
+        if (priced.market.feeBps > sellFeeBps || priced.feeUsdMicros < 0) return changed
 
         // What is signed holds six decimals, and rounding to those can carry the figure over a half unit.
         val checked = WithdrawalPricing.minorUnits(priced.soldUsdMicros, usdRate, digits)

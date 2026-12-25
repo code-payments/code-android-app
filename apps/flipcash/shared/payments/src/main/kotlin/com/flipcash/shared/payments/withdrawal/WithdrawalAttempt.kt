@@ -40,8 +40,9 @@ private fun saleFee(soldUsdMicros: Long?, proceedsUsdMicros: Long): Long? =
 
 /**
  * The money one review authorises, all of it in the units that are signed. A submit sells exactly
- * [sells], debits exactly [grossUsdMicros] and pays out exactly [netUsdMicros], or it stops: nothing is
- * resized or replanned after the swipe. Built by [WithdrawalAuthorizer].
+ * [sells] and sends at most [grossUsdMicros]: what the sales left in Dollars when it is less, and then only when the
+ * net paid out is within 1% of [netUsdMicros] (see [WithdrawalApproval]), or it stops. Nothing is resized or replanned
+ * after the swipe. Built by [WithdrawalAuthorizer].
  *
  * @property id names this review. Its outcome is kept under it, so only this submission reads it back.
  * @property account the [withdrawalAccount] that reviewed it, and the only one that may sign it.
@@ -139,6 +140,8 @@ data class WithdrawalSellRecord(
 data class WithdrawalSendRecord(
     val swapId: SwapId,
     val fundingIntentId: List<Byte>,
+    /** The Dollars this send was signed for, fee included; null on a record that predates it, which is the approved send. */
+    val sendUsdMicros: Long? = null,
 )
 
 /**
@@ -200,7 +203,12 @@ data class WithdrawalResult(
     val reported: Boolean = false,
     val seen: Boolean = false,
     val heldSales: WithdrawalHeldSales? = null,
+    /** The Dollars the withdrawal was sent for, fee included; null when none was sent, or on a row from before it was kept. */
+    val sentUsdMicros: Long? = null,
 ) {
+    /** The net the receipt shows: what was sent less the flat fee, the approved net when the row kept no figure. */
+    val sentNetUsdMicros: Long get() = (sentUsdMicros ?: authorization.grossUsdMicros) - authorization.feeUsdMicros
+
     /** It moved money, so this authorization never runs again and nothing replaces this result. */
     val isFinal: Boolean get() = failure == null || completedSells > 0
 }

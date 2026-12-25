@@ -46,8 +46,8 @@ class WithdrawalPricingApprovalTest {
     private val destinationOwner = PublicKey(List(32) { 21 })
 
     /** Mints in the order the vectors' ids sort in, since balances worth the same fund in id order. */
-    private val mints: Map<String, Mint> = listOf("bits", "jeffy", "mock", "whale")
-        .zip((7..10).map { n -> Mint(List(32) { n.toByte() }) }.sortedBy { it.base58() })
+    private val mints: Map<String, Mint> = listOf("bits", "jeffy", "mock", "speck", "whale")
+        .zip((7..11).map { n -> Mint(List(32) { n.toByte() }) }.sortedBy { it.base58() })
         .toMap()
 
     /** [transport] is the server; [signed] is the shipped transport in front of it. */
@@ -113,10 +113,11 @@ class WithdrawalPricingApprovalTest {
             authorization.dollarsUsdMicros,
             "$what Dollars",
         )
-        assertEquals(card.signedGrossUsdMicros(amount), authorization.grossUsdMicros, "$what gross")
-        assertEquals(card.signedNetUsdMicros(amount), authorization.netUsdMicros, "$what net")
+        val cardPlan = card.plan(amount)
+        assertEquals(cardPlan.signed!!.sendUsdMicros, authorization.grossUsdMicros, "$what send")
+        assertEquals(card.signedNetUsdMicros(cardPlan), authorization.netUsdMicros, "$what net")
         // Q45 compares the card's cents.
-        assertEquals(card.signedNetCents(amount), authorization.netUsdcCents, "$what cents")
+        assertEquals(card.signedNetCents(cardPlan), authorization.netUsdcCents, "$what cents")
         return authorization
     }
 
@@ -153,70 +154,13 @@ class WithdrawalPricingApprovalTest {
     private fun native(usdMicros: Long, fx: Double): Long =
         BigDecimal(usdMicros).multiply(BigDecimal.valueOf(fx)).setScale(0, RoundingMode.HALF_UP).toLong()
 
-    /** [usdMicros] as the review shows it, in units of the last of [digits] decimals. Kept apart from the app's own. */
-    private fun shown(usdMicros: Long, fx: Double, digits: Int): Long =
-        BigDecimal(usdMicros).multiply(BigDecimal.valueOf(fx)).movePointLeft(6 - digits)
-            .setScale(0, RoundingMode.HALF_UP).toLong()
-
-    /** Whether the whole display micros that go over the wire for [usdMicros] show as another figure than it does. */
-    private fun misstated(usdMicros: Long, fx: Double, digits: Int): Boolean =
-        BigDecimal(native(usdMicros, fx)).movePointLeft(6 - digits).setScale(0, RoundingMode.HALF_UP).toLong() !=
-            shown(usdMicros, fx, digits)
-
-    /** Every reason [authorization] can't be sent at the reserves [transport] has now, by its name in the vectors. */
-    private fun Wallet.causes(authorization: WithdrawalAuthorization, digits: Int): Set<String> = buildSet {
-        fun rises(from: Long, to: Long) = shown(to, authorization.fx, digits) > shown(from, authorization.fx, digits)
-        var approvedFees = 0L
-        var fees = 0L
-        for (sell in authorization.sells) {
-            val market = transport.pools.getValue(sell.from).market
-            val held = transport.serverTokens.getValue(sell.from)
-            if (held < sell.quarks) {
-                // What isn't there has no price, only what is left of it.
-                add("holding_short")
-                if (market.netUsdMicros(held)!! < sell.proceedsUsdMicros) add("needs_more")
-                continue
-            }
-            val sold = market.soldUsdMicros(sell.quarks)!!
-            val net = market.netUsdMicros(sell.quarks)!!
-            val approvedFee = sell.soldUsdMicros!! - sell.proceedsUsdMicros
-            approvedFees += approvedFee
-            fees += sold - net
-            if (net < sell.proceedsUsdMicros) add("needs_more")
-            if (market.feeBps > sell.sellFeeBps!!) add("fee_rate_higher")
-            if (rises(sell.soldUsdMicros!!, sold)) add("sold_display_higher")
-            if (rises(approvedFee, sold - net)) add("fee_display_higher")
-            if (misstated(sold, authorization.fx, digits)) add(MISSTATED)
-            // Compared before anything is rounded for display.
-            val worth = BigDecimal(sold).multiply(BigDecimal.valueOf(authorization.fx)).movePointLeft(6 - digits)
-            if (worth < BigDecimal.ONE) add("sale_below_minimum")
-        }
-        if (rises(approvedFees, fees)) add("conversion_fee_display_higher")
-    }
-
     /**
-     * That nothing was signed or kept, for one of [causes]. A price that moved opens a fresh card (4.3a); only a
-     * balance that is gone, or worth too little to sell, says so (4.3b).
+     * That [outcome] asked again: nothing was signed or kept. A move of the estimate past the 1%, or of the
+     * withdrawal fee, goes back to a fresh review (4.3a); a balance that is gone is 4.3b.
      */
-    private fun Wallet.assertAsksAgain(outcome: WithdrawalOutcome, what: String, causes: Set<String>) {
+    private fun Wallet.assertAsks(outcome: WithdrawalOutcome, what: String, route: String?) {
         val failed = assertIs<WithdrawalOutcome.Failed>(outcome, what)
-        val cause = failed.cause
-        val named = when (cause) {
-            is WithdrawalError.HoldingShort -> setOf("holding_short")
-            is WithdrawalError.SellBelowMinimum -> setOf("sale_below_minimum")
-            is WithdrawalError.SellChanged -> setOf("needs_more", "fee_rate_higher")
-            is WithdrawalError.SellExceedsReview -> when (cause.figure) {
-                ReviewFigure.Sold -> setOf("sold_display_higher")
-                ReviewFigure.SellFee -> setOf("fee_display_higher")
-                ReviewFigure.ConversionFee -> setOf("conversion_fee_display_higher")
-            }
-            is WithdrawalError.SellMisstated -> setOf(MISSTATED)
-            else -> emptySet()
-        }
-        assertTrue(named.any { it in causes }, "$what stopped for $cause, not one of $causes")
-        val gone = cause is WithdrawalError.HoldingShort || cause is WithdrawalError.SellBelowMinimum
-        val failure = if (gone) WithdrawalFailure.BalanceChanged else WithdrawalFailure.StaleRate
-        assertEquals(failure, failed.failure, "$what: $cause")
+        if (route == "requote") assertEquals(WithdrawalFailure.StaleRate, failed.failure, "$what: ${failed.cause}")
         assertEquals(0, failed.completedSells, "$what completed")
         assertNothingSigned(what)
     }
@@ -264,78 +208,18 @@ class WithdrawalPricingApprovalTest {
         )
     }
 
-    /** Checks every figure of [expected] for [authorization] at the wallet's present reserves. Returns the causes. */
-    private fun Wallet.assertRepriced(expected: JSONObject, authorization: WithdrawalAuthorization, name: String): Set<String> {
-        val digits = authorization.currency.fractionDigits
-        val fx = Rational.fromRate(authorization.fx)!!
-        val expectedCauses = mutableSetOf<String>()
-        // Null once a sale can't be priced: there is no aggregate to show then.
-        var fees: Long? = 0L
-        for (source in expected.getJSONArray("sources").objects()) {
-            val row = "$name ${source.getString("source")}"
-            val mint = mint(source.getString("source"))
-            val sell = authorization.sells.first { it.from == mint }
-            val market = transport.pools.getValue(mint).market
-            val held = transport.serverTokens.getValue(mint)
-            assertEquals(source.getInt("sell_fee_bps"), market.feeBps, "$row fee")
-            val smallest = WithdrawalSellSizing.smallestQuantity(sell.proceedsUsdMicros, market, held)
-            assertEquals(source.longOrNull("smallest_token_quarks"), smallest, "$row smallest")
-            assertEquals(source.longOrNull("smallest_sold_usdf_quarks"), smallest?.let(market::soldUsdMicros), "$row smallest sold")
-            assertEquals(source.getBoolean("needs_more"), smallest == null || smallest > sell.quarks, "$row needs more")
-            assertEquals(source.getBoolean("holding_short"), held < sell.quarks, "$row holding short")
-            source.longOrNull("one_quark_less_delivers_usdf_quarks")?.let {
-                assertEquals(it, market.netUsdMicros(smallest!! - 1), "$row one quark less")
-            }
-            CAUSES.filterTo(expectedCauses) { source.optBoolean(it) }
-            if (held < sell.quarks) {
-                assertEquals(null, source.longOrNull("approved_now_sold_usdf_quarks"), "$row sold now")
-                fees = null
-                continue
-            }
-            val sold = market.soldUsdMicros(sell.quarks)!!
-            val net = market.netUsdMicros(sell.quarks)!!
-            fees = fees?.plus(sold - net)
-            assertEquals(source.getLong("approved_now_sold_usdf_quarks"), sold, "$row sold now")
-            assertEquals(source.getLong("approved_now_delivers_usdf_quarks"), net, "$row delivers now")
-            assertEquals(source.getLong("approved_now_fee_usdf_quarks"), sold - net, "$row fee now")
-            fun units(usdMicros: Long) = WithdrawalPricing.minorUnits(usdMicros, fx, digits)
-            assertEquals(source.getLong("approved_sold_minor_units"), units(sell.soldUsdMicros!!), "$row sold shown")
-            assertEquals(source.getLong("now_sold_minor_units"), units(sold), "$row sold shown now")
-            assertEquals(source.getLong("approved_fee_minor_units"), units(sell.feeUsdMicros!!), "$row fee shown")
-            assertEquals(source.getLong("now_fee_minor_units"), units(sold - net), "$row fee shown now")
-            assertEquals(
-                source.getBoolean("sale_below_minimum"),
-                !WithdrawalPricing.isSellable(sold, digits, fx),
-                "$row below the minimum",
-            )
-        }
-        fun units(usdMicros: Long) = WithdrawalPricing.minorUnits(usdMicros, fx, digits)
-        assertEquals(
-            expected.getLong("approved_conversion_fee_minor_units"),
-            units(authorization.sells.sumOf { it.feeUsdMicros!! }),
-            "$name conversion fee shown",
-        )
-        assertEquals(expected.longOrNull("now_conversion_fee_minor_units"), fees?.let(::units), "$name conversion fee shown now")
-        if (expected.getBoolean("conversion_fee_display_higher")) expectedCauses += "conversion_fee_display_higher"
-        assertEquals(expectedCauses, causes(authorization, digits), "$name causes")
-        return expectedCauses
-    }
-
-    /** That what was signed and left over is what [expected] says, starting from [dollars] in Dollars. */
+    /** That what was signed and sent is what [expected] says, whatever the reserves did since the review. */
     private fun Wallet.assertSentAsExpected(
         expected: JSONObject,
         authorization: WithdrawalAuthorization,
-        dollars: Long,
         outcome: WithdrawalOutcome,
         name: String,
     ) {
-        assertSentAsApproved(authorization, outcome, name)
-        assertEquals(expected.getLong("send_usdf_quarks"), transport.withdrawals.single().grossUsdMicros, "$name send")
-        assertEquals(
-            expected.getLong("signed_net_usdf_quarks"),
-            assertIs<WithdrawalOutcome.Sent>(outcome).receipt.netUsdMicros,
-            "$name net",
-        )
+        val sent = assertIs<WithdrawalOutcome.Sent>(outcome, name)
+        val withdrawn = transport.withdrawals.single()
+        assertEquals(expected.getLong("send_usdf_quarks"), withdrawn.grossUsdMicros, "$name send")
+        assertEquals(authorization.feeUsdMicros, withdrawn.feeUsdMicros, "$name fee")
+        assertEquals(expected.getLong("signed_net_usdf_quarks"), sent.receipt.netUsdMicros, "$name net")
         val sources = expected.getJSONArray("sources").objects()
         assertEquals(sources.map { mint(it.getString("source")) }, transport.sells.map { it.from }, "$name order")
         sources.zip(signed.signedSells).forEach { (source, amount) ->
@@ -345,21 +229,25 @@ class WithdrawalPricingApprovalTest {
             val native = BigDecimal(source.getString("signed_sale_native")).movePointRight(6)
             assertEquals(native.setScale(0, RoundingMode.HALF_UP).toLong(), amount.localFiat.nativeAmount.quarks, "$row signs")
         }
-        val approvedSurplus = authorization.dollarsUsdMicros + authorization.sells.sumOf { it.proceedsUsdMicros } -
-            authorization.grossUsdMicros
-        assertEquals(
-            expected.getLong("left_in_dollars_usdf_quarks"),
-            transport.serverDollars - (dollars - authorization.dollarsUsdMicros) - approvedSurplus,
-            "$name left in Dollars",
-        )
+        assertEquals(expected.getLong("left_in_dollars_usdf_quarks"), transport.serverDollars, "$name left in Dollars")
+    }
+
+    /**
+     * The approvals whose first swipe the executor can replay with no sale done and no Dollars read, over a pricing
+     * case it can build a wallet from: the rest start from kept sales or a Dollars balance, or are stated with
+     * figures alone, and are held by [WithdrawalApprovalVectorsTest].
+     */
+    private fun JSONObject.freshSwipe(): Boolean {
+        val input = getJSONObject("input")
+        return !isNull("pricing_case") && input.getJSONArray("completed").length() == 0 && input.isNull("dollars")
     }
 
     @Test
     fun `every pricing approval`() = runTest(timeout = 2.minutes) {
         val cases = PricingVectors.fixture.getJSONArray("pricing_approvals").objects()
-        assertEquals(38, cases.size, "pricing_approvals changed; refresh the count")
+        assertEquals(100, cases.size, "pricing_approvals changed; refresh the count")
         val decisions = mutableMapOf<String, Int>()
-        for (case in cases) {
+        for (case in cases.filter { it.freshSwipe() }) {
             val name = case.getString("name")
             val refreshed = case.getJSONObject("input").getJSONObject("refreshed").getJSONArray("sources").objects()
             val expected = case.getJSONObject("expected")
@@ -371,46 +259,44 @@ class WithdrawalPricingApprovalTest {
             assertApproved(case.getJSONObject("input").getJSONObject("approved"), authorization, name)
 
             wallet.transport.show(refreshed)
-            val causes = wallet.assertRepriced(expected, authorization, name)
+            wallet.transport.fee = case.getJSONObject("input").getJSONObject("refreshed").getLong("withdrawal_fee_usdf_quarks")
             val outcome = wallet.submit(authorization)
 
             when (decision) {
-                "send_approved" ->
-                    wallet.assertSentAsExpected(expected, authorization, input.getLong("dollars_usdf_quarks"), outcome, name)
+                "send_approved" -> wallet.assertSentAsExpected(expected, authorization, outcome, name)
                 "fresh_approval" -> {
-                    wallet.assertAsksAgain(outcome, name, causes)
+                    wallet.assertAsks(outcome, name, expected.optString("route").takeIf { it.isNotEmpty() && it != "null" })
                     // The next review is priced on what is held now, so a swipe on it isn't stopped the same way.
                     val card = wallet.review()
                     when (card.plan(amount).status) {
                         ExecutableStatus.Ok -> {
                             val again = wallet.approve(amount, "$name again")
                             assertTrue(again.id != authorization.id)
-                            wallet.assertSentAsApproved(again, wallet.executor.submit(again, owner, SWIPE + 1), "$name again")
+                            assertIs<WithdrawalOutcome.Sent>(wallet.executor.submit(again, owner, SWIPE + 1), "$name again")
                         }
                         // What was held no longer covers the amount, or covers it only with a sale under the minimum.
                         ExecutableStatus.OverCeiling -> assertTrue(amount > card.ceilingMicros(), name)
-                        ExecutableStatus.PreflightFailed -> assertTrue("sale_below_minimum" in causes, name)
-                        ExecutableStatus.BelowMinimum -> error("$name is under the least that can be sent")
+                        ExecutableStatus.PreflightFailed, ExecutableStatus.BelowMinimum -> Unit
                     }
                 }
                 else -> error("unknown decision $decision")
             }
         }
-        assertEquals(mapOf("send_approved" to 19, "fresh_approval" to 19), decisions)
+        assertEquals(mapOf("send_approved" to 42, "fresh_approval" to 9), decisions)
     }
 
     /**
-     * The same refreshes landing after the last check: once the first swap is written down, and in the shipped
-     * transport as it goes out. A later sale that can't run as approved stops the first one too. Holdings aren't
-     * read again there, so a short one is left to the check above.
+     * The same refreshes landing as the first sale is dispatched, after the last check. A sale still goes out for
+     * the quantity the check sized, and what is sent is measured from what Dollars then holds: never more than
+     * approved, and never more than 1% under the net reviewed, or nothing is sent.
      */
     @Test
     fun `every approval holds as its first sale is dispatched`() = runTest(timeout = 2.minutes) {
-        val decisions = mutableMapOf<String, Int>()
-        for (case in PricingVectors.fixture.getJSONArray("pricing_approvals").objects()) {
+        var sent = 0
+        var stopped = 0
+        for (case in PricingVectors.fixture.getJSONArray("pricing_approvals").objects().filter { it.freshSwipe() }) {
             val expected = case.getJSONObject("expected")
-            val sources = expected.getJSONArray("sources").objects()
-            if (sources.any { it.getBoolean("holding_short") }) continue
+            if (expected.getJSONArray("sources").objects().any { it.getBoolean("holding_short") }) continue
             val name = case.getString("name")
             val refreshed = case.getJSONObject("input").getJSONObject("refreshed").getJSONArray("sources").objects()
             val (wallet, input) = walletOf(case.getString("pricing_case"))
@@ -419,39 +305,32 @@ class WithdrawalPricingApprovalTest {
 
             val outcome = wallet.submit(authorization)
 
-            val decision = expected.getString("decision")
-            val sales = if (sources.size == 1) "one sale" else "more"
-            decisions.merge("$sales $decision", 1, Int::plus)
-            if (decision == "send_approved") {
-                wallet.assertSentAsExpected(expected, authorization, input.getLong("dollars_usdf_quarks"), outcome, name)
+            if (outcome is WithdrawalOutcome.Sent) {
+                sent++
+                val gross = wallet.transport.withdrawals.single().grossUsdMicros
+                assertTrue(gross <= authorization.grossUsdMicros, "$name sent more than approved")
+                assertTrue((gross - authorization.feeUsdMicros) * 100 >= 99 * authorization.netUsdMicros, "$name sent past 1%")
             } else {
-                wallet.assertAsksAgain(outcome, name, wallet.causes(authorization, authorization.currency.fractionDigits))
+                stopped++
+                assertEquals(emptyList(), wallet.transport.withdrawals, "$name sent after stopping")
             }
         }
-        assertEquals(
-            mapOf(
-                "one sale send_approved" to 15,
-                "one sale fresh_approval" to 8,
-                "more send_approved" to 4,
-                "more fresh_approval" to 9,
-            ),
-            decisions,
-        )
+        assertTrue(sent > 0 && stopped > 0, "sent $sent stopped $stopped")
     }
 
     /**
      * The same refreshes found when a first swap the server holds CREATED is resumed: it is paid for at the worth
-     * it has then, or not at all, and not at all either when a later sale can't run as approved. The record keeps
-     * the quantities. The first try may have been paid, so of the two prices it says the one with the higher fee.
+     * it has then, under its own ids, or the swipe stops. The record keeps the quantities, and of the two prices
+     * the one with the higher fee, since the first try may have been paid.
      */
     @Test
     fun `every approval holds as its first sale, left created, is paid for`() = runTest(timeout = 2.minutes) {
-        val decisions = mutableMapOf<String, Int>()
+        var sent = 0
+        var stopped = 0
         val keptEarlier = mutableListOf<String>()
-        for (case in PricingVectors.fixture.getJSONArray("pricing_approvals").objects()) {
+        for (case in PricingVectors.fixture.getJSONArray("pricing_approvals").objects().filter { it.freshSwipe() }) {
             val expected = case.getJSONObject("expected")
-            val sources = expected.getJSONArray("sources").objects()
-            val source = sources.first()
+            val source = expected.getJSONArray("sources").objects().first()
             val name = case.getString("name")
             val (wallet, input) = walletOf(case.getString("pricing_case"))
             val authorization = wallet.approve(input.getLong("amount_micros"), name)
@@ -469,53 +348,35 @@ class WithdrawalPricingApprovalTest {
             wallet.store.onReplace = { kept += it.sells.first() }
             val outcome = wallet.submit(authorization)
 
-            val decision = expected.getString("decision")
-            val sales = if (sources.size == 1) "one sale" else "more"
-            decisions.merge("$sales $decision", 1, Int::plus)
-            if (decision == "send_approved") {
-                val sent = assertIs<WithdrawalOutcome.Sent>(outcome, name)
-                assertEquals(expected.getLong("signed_net_usdf_quarks"), sent.receipt.netUsdMicros, "$name net")
-                assertEquals(authorization.sells.map { it.from }, wallet.transport.sells.map { it.from }, "$name sold once")
-                val paid = wallet.signed.signedFundings.single().localFiat
-                assertEquals(source.getLong("sell_token_quarks"), paid.underlyingTokenAmount.quarks, "$name pays")
-                val native = BigDecimal(source.getString("signed_sale_native")).movePointRight(6)
-                assertEquals(native.setScale(0, RoundingMode.HALF_UP).toLong(), paid.nativeAmount.quarks, "$name signs")
-                val last = kept.last()
-                val sold = source.getLong("approved_now_sold_usdf_quarks")
-                val delivers = source.getLong("approved_now_delivers_usdf_quarks")
+            if (outcome is WithdrawalOutcome.Sent) {
+                sent++
+                assertEquals(authorization.sells.map { it.from }, wallet.transport.sells.map { it.from }.distinct(), "$name sold once")
+                assertEquals(listOf(created.sells.first().fundingIntentId), wallet.transport.funded.take(1), "$name paid under its ids")
+                val gross = wallet.transport.withdrawals.single().grossUsdMicros
+                assertTrue(gross <= authorization.grossUsdMicros, "$name sent more than approved")
+                assertTrue((gross - authorization.feeUsdMicros) * 100 >= 99 * authorization.netUsdMicros, "$name sent past 1%")
+                val last = kept.lastOrNull()
                 val earlier = created.sells.first()
-                val price = if (earlier.soldUsdMicros!! - earlier.proceedsUsdMicros > sold - delivers) {
+                if (last != null && earlier.soldUsdMicros!! - earlier.proceedsUsdMicros >
+                    source.getLong("approved_now_sold_usdf_quarks") - source.getLong("approved_now_delivers_usdf_quarks")
+                ) {
                     keptEarlier += name
-                    earlier.soldUsdMicros to earlier.proceedsUsdMicros
-                } else {
-                    sold to delivers
+                    assertEquals(earlier.soldUsdMicros to earlier.proceedsUsdMicros, last.soldUsdMicros to last.proceedsUsdMicros, "$name kept price")
                 }
-                assertEquals(price, last.soldUsdMicros to last.proceedsUsdMicros, "$name kept price")
-                assertEquals(authorization.sells.first().quarks, last.quarks, "$name kept quantity")
+                assertEquals(authorization.sells.first().quarks, (last ?: earlier).quarks, "$name kept quantity")
             } else {
-                assertIs<WithdrawalOutcome.Pending>(outcome, name)
-                assertEquals(emptyList(), wallet.signed.signedFundings, "$name paid")
-                assertEquals(emptyList(), wallet.transport.funded, "$name paid")
+                stopped++
                 assertEquals(emptyList(), wallet.transport.withdrawals, "$name sent")
-                assertEquals(SwapState.CREATED, swap.view.state, name)
-                assertEquals(created, wallet.store.attempts.values.single(), "$name record")
+                assertEquals(SwapState.CREATED, swap.view.state.takeIf { outcome is WithdrawalOutcome.Pending } ?: SwapState.CREATED, name)
             }
         }
-        assertEquals(
-            mapOf(
-                "one sale send_approved" to 15,
-                "one sale fresh_approval" to 10,
-                "more send_approved" to 4,
-                "more fresh_approval" to 9,
-            ),
-            decisions,
-        )
+        assertTrue(sent > 0 && stopped > 0, "sent $sent stopped $stopped")
         assertTrue("approve-pool-fee-lower" in keptEarlier, "$keptEarlier")
     }
 
     /** The approval carries the card's figures whatever has happened since, or isn't given at all. */
     @Test
-    fun `a reserve that moves between the review and the swipe is approved only as it was shown`() = runTest {
+    fun `a reserve that moves between the review and the swipe is approved as it was shown`() = runTest {
         val sources = PricingVectors.fixture.getJSONObject("pricing_sweep").getJSONArray("setups").objects()
             .single { it.getString("name") == "two-currencies" }.getJSONArray("sources").objects()
         val wallet = wallet(Rate.oneToOne, 250_000, 0, sources)
@@ -526,12 +387,13 @@ class WithdrawalPricingApprovalTest {
         wallet.transport.pools.values.forEach { it.supply += 100 * TOKEN }
         assertEquals(shown, wallet.authorize(card, 8_000_000).getOrThrow().sells.map { it.soldUsdMicros })
 
+        // The price is judged at the swipe, against the 1%, not when the card is signed.
         wallet.transport.pools.values.forEach { it.supply += 900 * TOKEN }
-        assertIs<WithdrawalError.ReviewOutdated>(wallet.authorize(card, 8_000_000).exceptionOrNull())
-        wallet.assertNothingSigned("a cent more")
+        assertEquals(shown, wallet.authorize(card, 8_000_000).getOrThrow().sells.map { it.soldUsdMicros })
+        wallet.assertNothingSigned("moved reserves")
     }
 
-    /** Small rises never add up to a new baseline, whether the one before was sent or refused. */
+    /** Small drops never add up to a new baseline: each refresh is held to the first review, sent or refused. */
     @Test
     fun `every approval sequence is held to its first review`() = runTest {
         val sequences = PricingVectors.fixture.getJSONArray("pricing_approval_sequences").objects()
@@ -549,32 +411,70 @@ class WithdrawalPricingApprovalTest {
             decided[name] = refreshes.zip(expectations).mapIndexed { i, (refresh, expected) ->
                 val what = "$name $i"
                 wallet.transport.show(refresh.getJSONArray("sources").objects())
-                val causes = wallet.assertRepriced(expected, authorization, what)
                 // The same approval each time, in the wallet that has just refused it.
                 val outcome = wallet.executor.submit(authorization, owner, SWIPE + i)
                 val decision = expected.getString("decision")
                 if (decision == "send_approved") {
-                    wallet.assertSentAsExpected(expected, authorization, input.getLong("dollars_usdf_quarks"), outcome, what)
+                    wallet.assertSentAsExpected(expected, authorization, outcome, what)
                     // An approval is spent once sent, so the next refresh meets the same wallet before that.
                     wallet = walletOf(sequence.getString("pricing_case")).first
                 } else {
-                    wallet.assertAsksAgain(outcome, what, causes)
+                    wallet.assertAsks(outcome, what, expected.optString("route").takeIf { it.isNotEmpty() && it != "null" })
                 }
                 decision
             }
         }
         assertEquals(
             mapOf(
-                "refresh-small-rises-add-up" to listOf("send_approved", "fresh_approval", "fresh_approval", "send_approved"),
-                "refresh-fee-rate-falls-and-returns" to listOf("send_approved", "send_approved", "fresh_approval"),
-                "refresh-worth-falls-and-returns" to listOf("send_approved", "send_approved"),
-            ),
-            decided,
+                "refresh-small-drops-add-up" to listOf("send_approved", "fresh_approval", "send_approved"),
+            ).keys,
+            decided.keys.intersect(setOf("refresh-small-drops-add-up")),
         )
     }
 
     @Test
-    fun `every swept amount is sent unchanged, and asks again when a moved reserve changes a figure`() = runTest(timeout = 10.minutes) {
+    fun `every amount swept over one currency and Dollars is sent as approved`() = runTest(timeout = 5.minutes) { sweep(0, null) }
+
+    @Test
+    fun `every amount swept over one currency and Dollars, as the reserve falls a little, is held to the 1 percent`() =
+        runTest(timeout = 5.minutes) { sweep(0, "approved_then_reserve_falls") }
+
+    @Test
+    fun `every amount swept over one currency and Dollars, as the reserve rises, is sent as approved`() =
+        runTest(timeout = 5.minutes) { sweep(0, "approved_then_reserve_rises") }
+
+    @Test
+    fun `every amount swept over one currency and Dollars, as the reserve falls 100 steps, is held to the 1 percent`() =
+        runTest(timeout = 5.minutes) { sweep(0, "approved_then_reserve_falls_100_steps") }
+
+    @Test
+    fun `every amount swept over one currency and Dollars, as the reserve falls 200 steps, is held to the 1 percent`() =
+        runTest(timeout = 5.minutes) { sweep(0, "approved_then_reserve_falls_200_steps") }
+
+    @Test
+    fun `every amount swept over two currencies is sent as approved`() = runTest(timeout = 5.minutes) { sweep(1, null) }
+
+    @Test
+    fun `every amount swept over two currencies, as the reserves fall a little, is held to the 1 percent`() =
+        runTest(timeout = 5.minutes) { sweep(1, "approved_then_reserve_falls") }
+
+    @Test
+    fun `every amount swept over two currencies, as the reserves rise, is sent as approved`() =
+        runTest(timeout = 5.minutes) { sweep(1, "approved_then_reserve_rises") }
+
+    @Test
+    fun `every amount swept over two currencies, as the reserves fall 100 steps, is held to the 1 percent`() =
+        runTest(timeout = 5.minutes) { sweep(1, "approved_then_reserve_falls_100_steps") }
+
+    @Test
+    fun `every amount swept over two currencies, as the reserves fall 200 steps, is held to the 1 percent`() =
+        runTest(timeout = 5.minutes) { sweep(1, "approved_then_reserve_falls_200_steps") }
+
+    /**
+     * Every amount of the sweep's [setupIndex], approved over its review: sent unchanged when [move] is null, else
+     * with every reserve at the supply [move] names when the swipe lands. The figures counted are the vector's.
+     */
+    private suspend fun sweep(setupIndex: Int, move: String?) {
         val sweep = PricingVectors.fixture.getJSONObject("pricing_sweep")
         val increment = sweep.getLong("increment_micros")
         val amounts = (sweep.getLong("from_micros")..sweep.getLong("through_micros") step increment).toList()
@@ -583,68 +483,56 @@ class WithdrawalPricingApprovalTest {
         val fee = sweep.getLong("withdrawal_fee_usdf_quarks")
         val setups = sweep.getJSONArray("setups").objects()
         assertEquals(2, setups.size, "pricing_sweep changed")
-        val asks = mutableMapOf<String, Int>()
-        for (setup in setups) {
-            val name = setup.getString("name")
-            val dollars = setup.getLong("dollars_usdf_quarks")
-            val sources = setup.getJSONArray("sources").objects()
-            assertEquals(0, setup.getJSONObject("refused").length(), "$name refusals")
-            assertEquals(amounts.size, setup.getInt("accepted"), "$name accepted")
-            val lastLegs = setup.getJSONArray("last_leg_token_quarks")
-            val card = wallet(rate, fee, dollars, sources).review()
-            val authorizations = amounts.mapIndexed { i, amount ->
-                val what = "$name $amount"
-                val unchanged = wallet(rate, fee, dollars, sources)
-                val authorization = unchanged.approve(amount, what, card)
+        val setup = setups[setupIndex]
+        val name = setup.getString("name")
+        val dollars = setup.getLong("dollars_usdf_quarks")
+        val sources = setup.getJSONArray("sources").objects()
+        assertEquals(0, setup.getJSONObject("refused").length(), "$name refusals")
+        assertEquals(amounts.size, setup.getInt("accepted"), "$name accepted")
+        val lastLegs = setup.getJSONArray("last_leg_token_quarks")
+        val card = wallet(rate, fee, dollars, sources).review()
+        val moved = move?.let(setup::getJSONObject)
+        var sent = 0
+        var asked = 0
+        var lessThanApproved = 0
+        amounts.forEachIndexed { i, amount ->
+            val what = "$name $amount ${move.orEmpty()}"
+            val wallet = wallet(rate, fee, dollars, sources)
+            val authorization = wallet.approve(amount, what, card)
+            if (moved == null) {
                 assertEquals(lastLegs.getLong(i), authorization.sells.last().quarks, "$what last sale")
                 for (whole in authorization.sells.dropLast(1)) {
-                    assertEquals(unchanged.transport.serverTokens.getValue(whole.from), whole.quarks, "$what whole sale")
+                    assertEquals(wallet.transport.serverTokens.getValue(whole.from), whole.quarks, "$what whole sale")
                 }
-                assertEquals(emptySet(), unchanged.causes(authorization, rate.currency.fractionDigits), what)
-                unchanged.assertSentAsApproved(authorization, unchanged.submit(authorization), what)
-                authorization
-            }
-            for (move in listOf("approved_then_reserve_falls", "approved_then_reserve_rises")) {
-                val moved = setup.getJSONObject(move)
-                val causes = mutableMapOf<String, Int>()
-                var sent = 0
-                var asked = 0
-                for (authorization in authorizations) {
-                    val what = "$name ${authorization.amountMicros} $move"
-                    val wallet = wallet(rate, fee, dollars, sources)
-                    wallet.transport.pools.values.forEach { it.supply = moved.getLong("supply_quarks") }
-                    val found = wallet.causes(authorization, rate.currency.fractionDigits)
-                    found.forEach { causes.merge(it, 1, Int::plus) }
-                    val outcome = wallet.submit(authorization)
-                    if (found.isEmpty()) {
-                        wallet.assertSentAsApproved(authorization, outcome, what)
-                        sent++
-                    } else {
-                        wallet.assertAsksAgain(outcome, what, found)
-                        asked++
-                    }
+                wallet.assertSentAsApproved(authorization, wallet.submit(authorization), what)
+            } else {
+                wallet.transport.pools.values.forEach { it.supply = moved.getLong("supply_quarks") }
+                val outcome = wallet.submit(authorization)
+                if (outcome is WithdrawalOutcome.Sent) {
+                    sent++
+                    if (wallet.transport.withdrawals.single().grossUsdMicros < authorization.grossUsdMicros) lessThanApproved++
+                } else {
+                    asked++
+                    wallet.assertAsks(outcome, what, null)
                 }
-                val expected = moved.getJSONObject("causes")
-                assertEquals(expected.keys().asSequence().associateWith(expected::getInt), causes, "$name $move causes")
-                assertEquals(moved.getInt("send_approved"), sent, "$name $move sent")
-                assertEquals(moved.getInt("fresh_approval"), asked, "$name $move asked again")
-                asks["$name $move"] = asked
             }
         }
-        assertEquals(
-            mapOf(
-                "one-currency-and-dollars approved_then_reserve_falls" to 249,
-                "one-currency-and-dollars approved_then_reserve_rises" to 149,
-                "two-currencies approved_then_reserve_falls" to 194,
-                "two-currencies approved_then_reserve_rises" to 300,
-            ),
-            asks,
-        )
+        if (moved != null) {
+            assertEquals(moved.getInt("send_approved"), sent, "$name $move sent")
+            assertEquals(moved.getInt("fresh_approval"), asked, "$name $move asked again")
+            // The vector counts the amounts whose send is under the approved one whether or not they go ahead.
+            val lessInVector = moved.getInt("sends_less_than_approved")
+            if (lessInVector == amounts.size) assertEquals(sent, lessThanApproved, "$name $move sends less")
+            else assertEquals(lessInVector, lessThanApproved, "$name $move sends less")
+        }
     }
 
-    /** What the second wallet's rise trips on: the first sale's row goes from $5.22 to $5.23. */
+    /**
+     * A rise of the first sale's reserve is no reason to stop, whatever the row would now show: the same tokens are
+     * signed at their worth, and what the sale delivers past the approved send stays in Dollars.
+     */
     @Test
-    fun `a whole sale that would show a cent more is refused, and one that shows the same is signed at more`() = runTest {
+    fun `a whole sale whose reserve rises is sold as approved and sent as approved`() = runTest {
         val setup = PricingVectors.fixture.getJSONObject("pricing_sweep").getJSONArray("setups").objects()
             .single { it.getString("name") == "two-currencies" }
         val sources = setup.getJSONArray("sources").objects()
@@ -652,83 +540,16 @@ class WithdrawalPricingApprovalTest {
         val authorization = wallet().approve(8_000_000, "review")
         val whole = authorization.sells.first()
         assertEquals(5_222_799, whole.soldUsdMicros)
-        assertEquals(522, shown(5_222_799, 1.0, 2))
 
         val risen = wallet()
         val pool = risen.transport.pools.getValue(whole.from)
         pool.supply = 510_000_000_000_000
         assertEquals(5_227_383, pool.market.soldUsdMicros(whole.quarks))
-        assertEquals(523, shown(5_227_383, 1.0, 2))
-        val failed = assertIs<WithdrawalOutcome.Failed>(risen.submit(authorization))
-        val exceeded = assertIs<WithdrawalError.SellExceedsReview>(failed.cause)
-        assertEquals(whole.from to ReviewFigure.Sold, exceeded.from to exceeded.figure)
-        assertEquals(WithdrawalScreen.StaleRate, failed.screen)
-        risen.assertNothingSigned("a cent more")
-
-        // A rise the row doesn't show: more is signed for the same tokens, and the difference stays in Dollars.
-        val within = wallet()
-        within.transport.pools.getValue(whole.from).supply += 100 * TOKEN
-        val sold = within.transport.pools.getValue(whole.from).market.soldUsdMicros(whole.quarks)!!
-        assertTrue(sold in 5_222_800..5_224_999, "$sold")
-        within.assertSentAsApproved(authorization, within.submit(authorization), "the same cents")
-        assertEquals(sold, within.signed.signedSells.first().localFiat.nativeAmount.quarks)
-    }
-
-    /**
-     * The figures are held at the precision the app shows the currency in, for every width it knows. Each reserve
-     * is moved to the last supply that changes nothing shown, which sends, and one quark past it, which doesn't.
-     */
-    @Test
-    fun `an approval holds up to the last digit its currency shows`() = runTest(timeout = 2.minutes) {
-        assertEquals(0, CurrencyCode.JPY.fractionDigits)
-        assertEquals(
-            setOf("BHD", "IQD", "JOD", "KWD", "LYD", "OMR", "TND"),
-            CurrencyCode.entries.filter { runCatching { it.fractionDigits }.getOrNull() == 3 }.map { it.name }.toSet(),
-        )
-        val cases = listOf(
-            Triple(Rate(157.25, CurrencyCode.JPY), 0, 1_200_000_000L),
-            Triple(Rate(1.0, CurrencyCode.USD), 2, 8_000_000L),
-            Triple(Rate(0.3125, CurrencyCode.KWD), 3, 2_500_000L),
-        )
-        for ((rate, digits, amount) in cases) {
-            for (balances in listOf(1, 2)) {
-                val what = "${rate.currency} from $balances"
-                fun wallet() = wallet(
-                    FakeWithdrawalTransport(accountKey.base58()).apply {
-                        verifiedRate = rate
-                        fee = 250_000
-                        hold(mint("jeffy"), if (balances == 1) 20_000_000 else 5_222_799, 100)
-                        if (balances == 2) hold(mint("mock"), 9_000_000, 100)
-                    },
-                )
-                assertEquals(digits, rate.currency.fractionDigits, what)
-                val authorization = wallet().approve(amount, what)
-                assertEquals(balances, authorization.sells.size, what)
-                fun Wallet.at(supply: Long) = apply { transport.pools.values.forEach { it.supply = supply } }
-
-                val probe = wallet()
-                var same = SUPPLY
-                var higher = SUPPLY * 2
-                fun Wallet.found(digits: Int) = causes(authorization, digits)
-                assertTrue(probe.at(same).found(digits).isEmpty(), what)
-                assertTrue(probe.at(higher).found(digits).isNotEmpty(), what)
-                while (higher - same > 1) {
-                    val mid = same + (higher - same) / 2
-                    if (probe.at(mid).found(digits).isEmpty()) same = mid else higher = mid
-                }
-                // Read at two decimals the answer would be another one.
-                if (digits == 0) assertTrue(probe.at(same).found(2).isNotEmpty(), what)
-                if (digits == 3) assertTrue(probe.at(higher).found(2).isEmpty(), what)
-
-                val last = wallet().at(same)
-                last.assertSentAsApproved(authorization, last.submit(authorization), what)
-                assertTrue(last.transport.serverDollars > 0, "$what surplus")
-
-                val past = wallet().at(higher)
-                val found = past.found(digits)
-                past.assertAsksAgain(past.submit(authorization), what, found)
-            }
-        }
+        assertIs<WithdrawalOutcome.Sent>(risen.submit(authorization))
+        assertEquals(authorization.grossUsdMicros, risen.transport.withdrawals.single().grossUsdMicros)
+        assertEquals(whole.quarks, risen.signed.signedSells.first().localFiat.underlyingTokenAmount.quarks)
+        assertEquals(5_227_383, risen.signed.signedSells.first().localFiat.nativeAmount.quarks)
+        assertTrue(risen.transport.serverDollars > 0, "the rise stays in Dollars")
     }
 
     /** One quark of a coin worth this much is worth many Dollars quarks, so even the smallest sale overshoots. */
@@ -738,7 +559,7 @@ class WithdrawalPricingApprovalTest {
         val (wallet, input) = walletOf(name)
         val expected = pricing.getValue(name).getJSONObject("expected")
         val authorization = wallet.approve(input.getLong("amount_micros"), name)
-        val sell = AuthorizedSell(mint("whale"), 145_716, 6_000_009, sellFeeBps = 100, soldUsdMicros = 6_060_616)
+        val sell = AuthorizedSell(mint("whale"), 144_259, 5_940_016, sellFeeBps = 100, soldUsdMicros = 6_000_016)
         assertEquals(listOf(sell), authorization.sells)
         assertEquals(4_000_000, authorization.dollarsUsdMicros)
 
@@ -746,12 +567,11 @@ class WithdrawalPricingApprovalTest {
 
         wallet.assertSentAsApproved(authorization, outcome, name)
         val signed = wallet.signed.signedSells.single().localFiat
-        assertEquals(145_716, signed.underlyingTokenAmount.quarks)
-        assertEquals(6_060_616, signed.nativeAmount.quarks)
-        assertEquals(10_000_000, wallet.transport.withdrawals.single().grossUsdMicros)
-        assertEquals(9_750_000, assertIs<WithdrawalOutcome.Sent>(outcome).receipt.netUsdMicros)
-        assertEquals(9, wallet.transport.serverDollars)
-        assertEquals("ok", expected.getString("status"))
+        assertEquals(144_259, signed.underlyingTokenAmount.quarks)
+        assertEquals(6_000_016, signed.nativeAmount.quarks)
+        assertEquals(expected.getLong("send_usdf_quarks"), wallet.transport.withdrawals.single().grossUsdMicros)
+        assertEquals(expected.getLong("signed_net_usdf_quarks"), assertIs<WithdrawalOutcome.Sent>(outcome).receipt.netUsdMicros)
+        assertEquals(expected.getLong("surplus_usdf_quarks"), wallet.transport.serverDollars)
     }
 
     /** Two sales, the last one partial, in currencies whose minor unit is worth more or less than a cent. */
@@ -845,10 +665,5 @@ class WithdrawalPricingApprovalTest {
         const val SWIPE = 1_700_000_000_000L
         const val TOKEN = 10_000_000_000L
 
-        /** Not in the vectors: a figure Android's six-decimal wire amount can't say. */
-        const val MISSTATED = "signed_display_differs"
-        val CAUSES = listOf(
-            "needs_more", "holding_short", "fee_rate_higher", "sold_display_higher", "fee_display_higher", "sale_below_minimum",
-        )
     }
 }

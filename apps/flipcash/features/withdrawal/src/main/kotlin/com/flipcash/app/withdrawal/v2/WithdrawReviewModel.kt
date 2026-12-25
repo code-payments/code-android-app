@@ -364,7 +364,7 @@ internal class WithdrawReviewModel(
     ): ReviewState? {
         val receiveMicros = plan.receiveMicros ?: 0L
         if (inputs.usdcCents(receiveMicros) == null) return null
-        val cents = if (plan.receiveMicros == null) 0L else inputs.signedNetCents(plan.amountMicros)
+        val cents = if (plan.receiveMicros == null) 0L else inputs.signedNetCents(plan)
         return build(address, plan, inputs, receiveMicros, cents)
     }
 

@@ -10,7 +10,7 @@ class WithdrawalMinimumTransferTest {
 
     @Test
     fun `a partial last row of a few micros is reported and never raised to the minimum`() {
-        // The vector "mixed-one-micro-from-second-currency": Dollars $5.00, Jeffy sells 51 micros.
+        // The vector "mixed-one-micro-from-second-currency": Dollars $5.00, Jeffy sells 50 micros.
         val plan = WithdrawalPlanner.plan(
             amountMicros = 5_000_050L,
             minorDigits = 2,
@@ -27,7 +27,7 @@ class WithdrawalMinimumTransferTest {
         assertEquals(listOf("jeffy"), below.map { it.source })
         assertTrue(below.single().soldMicros < WithdrawalMinimumTransfer.minimumMicros(2))
         // The plan itself is untouched: the raw leg is still the sub-minor sale.
-        assertEquals(51L, plan.legs.last().soldMicros)
+        assertEquals(50L, plan.legs.last().soldMicros)
     }
 
     @Test

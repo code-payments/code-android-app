@@ -11,7 +11,10 @@ import com.getcode.opencode.model.financial.Rate
 import com.getcode.opencode.model.financial.usdf
 import com.getcode.opencode.model.transactions.SwapState
 import com.getcode.opencode.utils.generate
+import com.flipcash.app.tokens.Rational
+import com.getcode.opencode.internal.extensions.fractionDigits
 import com.getcode.solana.keys.Mint
+import com.getcode.solana.keys.base58
 import com.getcode.solana.keys.PublicKey
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
@@ -647,13 +650,13 @@ class WithdrawalExecutor @Inject constructor(
             is Check.Hold -> return Step.Wait(check.cause)
         }
         val terms = attempt.authorization
-        val send = terms.send(ready.rate)
+        val send = ready.approvedSend(terms)
             ?: return Step.End(attempt, WithdrawalFailure.StaleRate, WithdrawalError.ReviewOutdated("rate"))
         // Priced again as it goes out. This one is so an amount that can't be signed never gets a record.
         transport.priceWithdrawal(send)
             .onFailure { return Step.End(attempt, classifyPricing(it), it) }
         if (ended(owner)) return Step.Wait(WithdrawalError.AccountChanged())
-        val record = WithdrawalSendRecord(SwapId.generate(), PublicKey.generate().bytes)
+        val record = WithdrawalSendRecord(SwapId.generate(), PublicKey.generate().bytes, send.grossUsdMicros)
         val dispatched = attempt.copy(withdrawal = record)
         if (!recorded(attempt, dispatched)) {
             return Step.End(attempt, WithdrawalFailure.PreSend, WithdrawalError.NotKept())
@@ -938,7 +941,12 @@ class WithdrawalExecutor @Inject constructor(
         val terms = attempt.authorization
         val debit = when (attempt.withdrawal) {
             null -> checkNotNull(ready.sell).approved
-            else -> terms.send(ready.rate) ?: return unresolved(WithdrawalError.ReviewOutdated("rate"))
+            else -> {
+                // The recorded swap is for the send it was signed at, which the Dollars held now still have to cover.
+                val signed = attempt.withdrawal?.sendUsdMicros ?: terms.grossUsdMicros
+                if ((ready.sendUsdMicros ?: 0L) < signed) return unresolved(WithdrawalError.ReviewOutdated("send"))
+                ready.approvedSend(terms, signed) ?: return unresolved(WithdrawalError.ReviewOutdated("rate"))
+            }
         }
         // It may have moved on during the checks; only a swap that is still CREATED is paid for.
         val again = when (val found = lookup(attempt, owner)) {
@@ -976,7 +984,7 @@ class WithdrawalExecutor @Inject constructor(
             return swap.from == Mint.usdf &&
                 swap.to == Mint.usdc &&
                 swap.withdrawalTo == authorization.destinationOwner &&
-                swap.swapQuarks == authorization.netUsdMicros &&
+                swap.swapQuarks == (withdrawal.sendUsdMicros ?: authorization.grossUsdMicros) - authorization.feeUsdMicros &&
                 swap.feeQuarks == authorization.feeUsdMicros
         }
         return sells.last().matches(swap)
@@ -992,11 +1000,29 @@ class WithdrawalExecutor @Inject constructor(
 
     // region Checks before money moves
 
+    /** The send [Check.Ready] approves: [sendUsdMicros] of Dollars, signed in the display currency at [Check.Ready.rate]. */
+    private fun Check.Ready.approvedSend(
+        terms: WithdrawalAuthorization,
+        sendUsdMicros: Long? = this.sendUsdMicros,
+    ): ApprovedSend? {
+        val send = sendUsdMicros ?: return null
+        val usdRate = Rational.fromRate(rate.fx)?.takeIf { rate.fx == terms.fx } ?: return null
+        // A send of the whole review signs the amount typed; a smaller one signs what it is worth at the rate.
+        val native = if (send == terms.grossUsdMicros) terms.amountMicros else WithdrawalPricing.displayMicros(send, usdRate)
+        return ApprovedSend(send, native, terms.feeUsdMicros, rate)
+    }
+
     private data class CheckedSell(val approved: ApprovedSell, val priced: PricedSell, val heldQuarks: Long)
 
     private sealed interface Check {
         /** The authorised quantities still cover the authorised debit. [sell] is the next one to run, if any is left. */
-        data class Ready(val rate: Rate, val sell: CheckedSell?, val dollarsUsdMicros: Long) : Check
+        data class Ready(
+            val rate: Rate,
+            val sell: CheckedSell?,
+            val dollarsUsdMicros: Long,
+            /** The Dollars the send takes, fee included, as [WithdrawalApproval] reads them now; null when there is none to say. */
+            val sendUsdMicros: Long? = null,
+        ) : Check
 
         data class Stop(
             val failure: WithdrawalFailure,
@@ -1016,17 +1042,17 @@ class WithdrawalExecutor @Inject constructor(
     }
 
     /**
-     * Names the first sell sent whose record can't say what it was charged: the fee is missing, shows as more than
-     * the one reviewed, which is never signed, or is more than can be added up. The review's fee is a guess at
-     * what was charged and today's price another, so neither stands in for it. Null when every record says.
+     * Names the first sell sent whose record can't say what it was charged: the fee is missing, is more than the
+     * whole sale was reviewed at, or is more than can be added up. Whether a fee that is only higher than the one
+     * reviewed still goes ahead is not asked here: the swipe's own rules ([WithdrawalApproval]) say. Null when
+     * every record says.
      */
     private fun WithdrawalAttempt.unknownFee(): WithdrawalError.SellFeeUnknown? {
-        val rate = Rate(authorization.fx, authorization.currency)
         var left = Long.MAX_VALUE - (authorization.reviewedFeesUsdMicros ?: Long.MAX_VALUE)
         sells.forEachIndexed { index, sell ->
             val fee = sell.feeUsdMicros
-            val reviewed = authorization.sells.getOrNull(index)?.feeUsdMicros
-            if (fee == null || reviewed == null || fee > left || rate.showsMore(reviewed, fee)) {
+            val reviewedSale = authorization.sells.getOrNull(index)?.soldUsdMicros
+            if (fee == null || reviewedSale == null || fee > reviewedSale || fee > left) {
                 return WithdrawalError.SellFeeUnknown(sell.from)
             }
             left -= fee
@@ -1042,6 +1068,7 @@ class WithdrawalExecutor @Inject constructor(
         attempt: WithdrawalAttempt,
         owner: AccountCluster,
         proofRead: Map<Mint, Long>? = null,
+        waitEnded: Boolean = false,
     ): Check {
         val terms = attempt.authorization
         val done = attempt.completedSells
@@ -1126,10 +1153,6 @@ class WithdrawalExecutor @Inject constructor(
             val failure = if (fee >= terms.grossUsdMicros) WithdrawalFailure.FeeExceedsAmount else WithdrawalFailure.StaleRate
             return Check.Stop(failure, WithdrawalError.FeeChanged(terms.feeUsdMicros, fee))
         }
-        val cents = inputs.signedNetCents(terms.amountMicros)
-        if (WithdrawalQuoteLanding.requiresAccept(terms.netUsdcCents, cents)) {
-            return Check.Stop(WithdrawalFailure.StaleRate, WithdrawalError.QuoteDropped(terms.netUsdcCents, cents))
-        }
 
         // The amount typed and every figure on the review are at its own rate, so at any other nothing goes out.
         if (rate.fx != terms.fx) {
@@ -1160,19 +1183,85 @@ class WithdrawalExecutor @Inject constructor(
         // Last, after every read: someone else may have signed in meanwhile.
         if (ended(owner)) return over
 
-        if (done == 0 && dollars < terms.dollarsUsdMicros) {
-            val cause = WithdrawalError.DollarsShort(terms.dollarsUsdMicros, dollars)
-            return Check.Stop(WithdrawalFailure.BalanceChanged, cause)
+        val decided = approve(attempt, rate, fee, holdings, sell, prices, waitEnded)
+        return when (decided.decision) {
+            WithdrawalApproval.Decision.Send -> Check.Ready(rate, sell, dollars, decided.sendQuarks)
+            WithdrawalApproval.Decision.Wait -> Check.Stop(
+                WithdrawalFailure.BalanceChanged,
+                WithdrawalError.DollarsShort(decided.waitTargetQuarks ?: 0L, decided.dollarsHeldQuarks ?: 0L),
+                waitsForBalance = true,
+            )
+            WithdrawalApproval.Decision.Ask, WithdrawalApproval.Decision.Part -> stopOf(terms, decided)
         }
-        // Until a sell has run, only the Dollars the review showed count towards the debit. A sell still to run
-        // counts for its reviewed share, whatever more it would bring in.
-        val available = (if (done == 0) terms.dollarsUsdMicros else dollars) + remaining.sumOf { it.proceedsUsdMicros }
-        if (available < terms.grossUsdMicros) {
-            val failure = if (sell == null) WithdrawalFailure.BalanceChanged else WithdrawalFailure.StaleRate
-            val cause = WithdrawalError.DollarsShort(terms.grossUsdMicros, available)
-            return Check.Stop(failure, cause, waitsForBalance = done > 0)
+    }
+
+    /** [WithdrawalApproval]'s reading of what is in the wallet now against what the swipe approved. */
+    private fun approve(
+        attempt: WithdrawalAttempt,
+        rate: Rate,
+        fee: Long,
+        holdings: WithdrawalHoldings,
+        sell: CheckedSell?,
+        prices: Map<Mint, PricedSell>,
+        waitEnded: Boolean,
+    ): WithdrawalApproval.Verdict {
+        val terms = attempt.authorization
+        val done = attempt.completedSells
+        val usdRate = checkNotNull(Rational.fromRate(terms.fx)) { "a rate the review was made at can't be read" }
+        val legs = terms.sells.map {
+            WithdrawalApproval.Leg(it.from.base58(), true, it.quarks, it.proceedsUsdMicros, it.sellFeeBps)
+        } + listOfNotNull(
+            terms.dollarsUsdMicros.takeIf { it > 0 }
+                ?.let { WithdrawalApproval.Leg(WithdrawalFunding.DOLLARS_ID, false, 0L, it, null) },
+        )
+        val approved = WithdrawalApproval.Terms(
+            amountMicros = terms.amountMicros,
+            amountUsdfQuarks = WithdrawalPricing.usdMicros(terms.amountMicros, usdRate),
+            sendUsdfQuarks = terms.grossUsdMicros,
+            flatFeeUsdfQuarks = terms.feeUsdMicros,
+            signedNetUsdfQuarks = terms.netUsdMicros,
+            signedNetCents = terms.netUsdcCents,
+            usdRate = usdRate,
+            minorDigits = terms.currency.fractionDigits,
+            legs = legs,
+        )
+        val remaining = terms.sells.drop(done)
+        val dollarsRead = if (terms.sells.isNotEmpty() && done == terms.sells.size) {
+            WithdrawalApproval.DollarsRead(attempt.sells.firstOrNull()?.dollarsUsdMicros, holdings.dollarsUsdMicros, waitEnded)
+        } else {
+            null
         }
-        return Check.Ready(rate, sell, dollars)
+        return WithdrawalApproval.decide(
+            approved,
+            WithdrawalApproval.Readings(
+                flatFeeUsdfQuarks = fee,
+                finished = attempt.sells.take(done).associate { it.from.base58() to it.proceedsUsdMicros },
+                sources = remaining.associate {
+                    it.from.base58() to WithdrawalApproval.Source(holdings.heldQuarks(it.from), prices.getValue(it.from).market)
+                },
+                dollars = dollarsRead,
+                dollarsHeldBeforeSales = holdings.dollarsUsdMicros.takeIf { done == 0 },
+            ),
+        )
+    }
+
+    /** What stops the swipe when [WithdrawalApproval] asks again or ends it as partly converted. */
+    private fun stopOf(terms: WithdrawalAuthorization, verdict: WithdrawalApproval.Verdict): Check.Stop = when {
+        // The Dollars were read after every sale: what they hold is what the credit brought, and it is short.
+        verdict.estimateTooLow && verdict.dollarsHeldQuarks != null -> Check.Stop(
+            WithdrawalFailure.BalanceChanged,
+            WithdrawalError.DollarsShort(verdict.waitTargetQuarks ?: terms.grossUsdMicros, verdict.dollarsHeldQuarks),
+        )
+        verdict.estimateTooLow -> Check.Stop(
+            WithdrawalFailure.StaleRate,
+            WithdrawalError.QuoteDropped(terms.netUsdcCents, verdict.nowCents ?: 0L),
+        )
+        verdict.sendBelowMinimum -> {
+            val send = verdict.nowSendQuarks ?: 0L
+            val failure = if (send <= terms.feeUsdMicros) WithdrawalFailure.FeeExceedsAmount else WithdrawalFailure.BalanceChanged
+            Check.Stop(failure, WithdrawalError.DollarsShort(terms.grossUsdMicros, send), balanceAtOrBelowFee = false)
+        }
+        else -> Check.Stop(WithdrawalFailure.StaleRate, WithdrawalError.ReviewOutdated("sales"))
     }
 
     /**
@@ -1201,7 +1290,8 @@ class WithdrawalExecutor @Inject constructor(
         while (wait && latest is Check.Stop && latest.waitsForBalance && rechecks < BALANCE_RECHECKS) {
             pause.pause(BALANCE_RECHECK_INTERVAL)
             rechecks++
-            latest = check(attempt, owner)
+            // The last read may end the wait: a Dollars balance still short of the sales after it is final.
+            latest = check(attempt, owner, waitEnded = rechecks >= BALANCE_RECHECKS)
         }
         return latest
     }
@@ -1246,6 +1336,7 @@ class WithdrawalExecutor @Inject constructor(
             failure = failure,
             completedSells = completedSells,
             balanceAtOrBelowFee = balanceAtOrBelowFee,
+            sentUsdMicros = withdrawal?.sendUsdMicros.takeIf { failure == null },
             heldSales = sells.filter { it.state != WithdrawalSellState.Dispatched }
                 .takeIf { failure != null && it.isNotEmpty() }
                 ?.let { released ->
@@ -1263,8 +1354,8 @@ class WithdrawalExecutor @Inject constructor(
                 amount = authorization.analyticsAmount(),
                 receipt = WithdrawalReceipt(
                     authorizationId = authorization.id,
-                    netUsdMicros = authorization.netUsdMicros,
-                    netUsdcCents = authorization.netUsdcCents,
+                    netUsdMicros = sentNetUsdMicros,
+                    netUsdcCents = WithdrawalUsdc.centsOfUsd(sentNetUsdMicros),
                     destination = authorization.destination,
                     destinationOwner = authorization.destinationOwner,
                 ),

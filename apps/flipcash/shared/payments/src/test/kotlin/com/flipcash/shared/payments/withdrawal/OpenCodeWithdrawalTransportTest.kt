@@ -604,13 +604,19 @@ class OpenCodeWithdrawalTransportTest {
     }
 
     @Test
-    fun `a reserve that falls below the approved proceeds during the last check sells nothing`() = runTest {
-        for ((what, dispatch) in paying().filterKeys { it.endsWith("sell") }) {
-            saveReserve()
-            onMetadata = { saveReserve(SUPPLY / 10 * 9) }
-            assertIs<WithdrawalError.SellChanged>(stopped(what, dispatch))
-        }
-        verifyNothingMoved()
+    fun `a reserve that falls during the last check signs its own proof, for the same quantity`() = runTest {
+        val sell = approvedSell()
+        val fallen = SUPPLY / 10 * 9
+        val signed = slot<VerifiedFiat>()
+        coEvery { transactions.sell(any(), capture(signed), any(), any(), any(), any()) } returns Result.success(swapId)
+        onMetadata = { saveReserve(fallen) }
+
+        transport.sell(owner, sell, swapId, fundingId) { true }.getOrThrow()
+
+        // Whether the move is worth a swipe is for WithdrawalApproval; the transport signs what it proved.
+        assertEquals(fallen, signed.captured.verifiedState?.reserveSupplyFromBonding)
+        assertEquals(SOLD, signed.captured.localFiat.underlyingTokenAmount.quarks)
+        assertEquals(SellMarket(fallen, 10, 0).soldUsdMicros(SOLD)!!, signed.captured.localFiat.nativeAmount.quarks)
     }
 
     @Test
@@ -634,17 +640,6 @@ class OpenCodeWithdrawalTransportTest {
         val worth = SellMarket(risen, 10, 0).soldUsdMicros(SOLD)!!
         assertTrue(worth > sell.sell.soldUsdMicros!!)
         assertEquals(worth, signed.captured.localFiat.nativeAmount.quarks)
-    }
-
-    @Test
-    fun `a reserve that rises past what the review showed during the last check moves nothing`() = runTest {
-        for ((what, dispatch) in paying().filterKeys { it.endsWith("sell") }) {
-            saveReserve()
-            onMetadata = { saveReserve(SUPPLY / 10 * 11) }
-            val exceeded = assertIs<WithdrawalError.SellExceedsReview>(stopped(what, dispatch))
-            assertEquals(moony to ReviewFigure.Sold, exceeded.from to exceeded.figure)
-        }
-        verifyNothingMoved()
     }
 
     /** A sale reviewed at CA$5.21 and 1% on a supply of 500000000000000, in CAD at 1.2. */
@@ -781,20 +776,6 @@ class OpenCodeWithdrawalTransportTest {
         }
         check(market.soldUsdMicros(low) == soldUsdMicros)
         return low
-    }
-
-    @Test
-    fun `a refreshed worth of 5_22 is over the 5_21 reviewed and moves nothing`() = runTest {
-        val sell = approvedAtFiveTwentyOne()
-        saveReserve(500_006_000_000_000L)
-        val sold = transport.priceSell(moony, REVIEWED_QUARKS, CAD_1_20).getOrThrow().soldUsdMicros
-        assertEquals(522L, WithdrawalPricing.minorUnits(sold, Rational.fromRate(CAD_1_20.fx)!!, 2))
-
-        for ((what, dispatch) in sent(sell)) {
-            val exceeded = assertIs<WithdrawalError.SellExceedsReview>(stopped(what, dispatch))
-            assertEquals(ReviewFigure.Sold, exceeded.figure, what)
-        }
-        verifyNothingMoved()
     }
 
     @Test

@@ -216,8 +216,8 @@ class WithdrawalBalanceWaitTest {
     @Test
     fun `balance_wait_two_sales`() = runTest {
         val authorization = reviewTwoSells()
-        // Each sale's Dollars show up one read late: the proving read is short, the next shows them.
-        fake.vaultLagAfterSale = 1
+        // As in the vector: the proving read and the next are short, the third shows both sales' Dollars.
+        fake.vaultLagAfterSale = 2
 
         assertIs<WithdrawalOutcome.Sent>(submit(authorization))
 
@@ -225,12 +225,13 @@ class WithdrawalBalanceWaitTest {
         assertEquals(2, fake.sells.size)
         assertEquals(1, fake.withdrawals.size)
         assertEquals(8_000_000, fake.withdrawals.single().grossUsdMicros)
-        // After the second sale: the proving read, then one re-read that repeats the proof of both sales first.
+        // After the second sale: the proving read, then two re-reads that each repeat the proof of both sales first.
         val afterLastSale = fake.events.drop(fake.events.lastIndexOf("sell"))
         val firstRead = afterLastSale.indexOf("vaults")
         val reRead = afterLastSale.drop(firstRead + 1)
         assertEquals(listOf("swap", "swap"), reRead.takeWhile { it != "vaults" }.filter { it == "swap" })
-        assertEquals(1, reRead.count { it == "vaults" })
+        assertEquals(2, reRead.count { it == "vaults" })
+        assertEquals(4, reRead.count { it == "swap" })
     }
 
     @Test
@@ -598,7 +599,8 @@ class WithdrawalBalanceWaitTest {
 
         val failed = assertIs<WithdrawalOutcome.Failed>(submit(authorization))
 
-        assertIs<WithdrawalError.DollarsShort>(failed.cause)
+        // Dollars are measured before the first sale, and with the sale's net they are far below the estimate.
+        assertIs<WithdrawalError.QuoteDropped>(failed.cause)
         assertEquals(0, failed.completedSells)
         assertNeverWaited()
         assertEquals(emptyList(), fake.sells)
@@ -972,8 +974,8 @@ class WithdrawalBalanceWaitTest {
         val authorization = reviewTwoSells()
         val before = fake.serverDollars
         fake.onSell = {
-            // The Dollars of the sale that just ran: shown one read late for the first, never for the second.
-            val lag = if (fake.sells.size == 1) 1 else Int.MAX_VALUE
+            // The Dollars of the sale that just ran: shown at once for the first, never for the second.
+            val lag = if (fake.sells.size == 1) 0 else Int.MAX_VALUE
             fake.vaultLagAfterSale = lag
             fake.lagAfterSale = lag
         }

@@ -27,6 +27,8 @@ data class WithdrawalLeg(
     val partial: Boolean,
     /** What the row signs, from [WithdrawalPricing]. The raw planner works in fiat and has none. */
     val quarks: WithdrawalLegQuarks? = null,
+    /** What the row takes of the amount: the sold figure, or less when the last sale is worth more than its share. */
+    val takenMicros: Long = soldMicros,
 )
 
 /** Money's reading of the ceiling alone (1.1a, 1.1b). */
@@ -34,6 +36,22 @@ enum class WithdrawalMoneyState { Zero, AtOrBelowFee, Spendable }
 
 /** What the amount entered is: over what can be funded, under the minimum, or fine. */
 enum class WithdrawalStatus { OverCeiling, BelowMinimum, Ok }
+
+/**
+ * What an Ok plan signs, in USDF quarks. [grossUsdMicros] is what the sales are worth before their fees (the
+ * amount entered plus the surplus), [conversionFeeUsdMicros] what the sales cost, [surplusUsdMicros] what the last sale is worth above its
+ * share (it stays in Dollars), [sendUsdMicros] the gross less the conversion fees, and [signedNetUsdMicros]
+ * the send less the flat fee: what the destination receives.
+ */
+data class WithdrawalSignedFigures(
+    val grossUsdMicros: Long,
+    val conversionFeeUsdMicros: Long,
+    val surplusUsdMicros: Long,
+    val sendUsdMicros: Long,
+    val flatFeeUsdMicros: Long,
+) {
+    val signedNetUsdMicros: Long get() = sendUsdMicros - flatFeeUsdMicros
+}
 
 /**
  * What a Withdraw to Wallet amount comes to. Every value is an integer count of fiat micros of the
@@ -61,6 +79,8 @@ data class WithdrawalPlan(
      * amount screen's "Minimum withdrawal" reads. Null when none does.
      */
     val minAmountMicros: Long? = null,
+    /** The same plan in the USDF quarks it is signed in. Only [WithdrawalPricing] sets it. */
+    val signed: WithdrawalSignedFigures? = null,
 ) {
     /** Dollars alone fund it (3.1, 3.2), as opposed to a mix that sells other currencies. */
     val isDollarsOnly: Boolean get() = status == WithdrawalStatus.Ok && legs.none { it.conversion }

@@ -73,7 +73,7 @@ class WithdrawalPricingVectorsTest {
     @Test
     fun `every pricing case`() = with(PricingVectors) {
         val cases = fixture.getJSONArray("pricing_cases").objects()
-        assertEquals(52, cases.size, "pricing_cases changed; refresh the count")
+        assertEquals(74, cases.size, "pricing_cases changed; refresh the count")
         val statuses = mutableMapOf<ExecutableStatus, Int>()
         var unpinned = 0
         for (case in cases) {
@@ -85,15 +85,19 @@ class WithdrawalPricingVectorsTest {
             val plan = inputs.plan(amount)
             statuses.merge(plan.status, 1, Int::plus)
 
-            // A null figure in the display currency isn't pinned when the amount isn't a whole USDF quark.
-            val inexact = !input.isExact(input.getLong("amount_usdf_quarks"))
-            if (inexact) unpinned++
+            // A null figure in the display currency isn't pinned: truncating and rounding it half up disagree.
             fun display(json: JSONObject, key: String, actual: Long?, what: String) {
-                if (json.isNull(key) && inexact) return
-                assertEquals(json.longOrNull(key), actual, "$name $what")
+                if (json.isNull(key)) {
+                    unpinned++
+                    return
+                }
+                assertEquals(json.getLong(key), actual, "$name $what")
             }
 
-            assertEquals(input.getLong("amount_usdf_quarks"), inputs.signedGrossUsdMicros(amount), "$name gross signed")
+            assertEquals(input.getLong("amount_usdf_quarks"), inputs.signedGrossUsdMicros(amount), "$name amount in quarks")
+            assertEquals(expected.getLong("hint_minor_units"), inputs.hintMinorUnits(), "$name hint")
+            assertEquals(expected.getString("money_state"), plan.moneyState.name.lowercase(), "$name money state")
+            assertEquals(expected.longOrNull("min_amount_micros"), inputs.minAmountMicros(), "$name min amount")
             assertEquals(
                 expected.getLong("ceiling_usdf_quarks"),
                 WithdrawalPricing.ceilingUsdMicros(inputs.balances, inputs.minorDigits, inputs.usdRate),
@@ -126,11 +130,14 @@ class WithdrawalPricingVectorsTest {
                 assertEquals(leg.getLong("balance_usdf_quarks"), quarks.balanceUsdMicros, "$row balance")
                 assertEquals(leg.getInt("sell_fee_bps"), actual.sellFeeBps, "$row bps")
                 assertEquals(leg.getBoolean("partial"), actual.partial, "$row partial")
-                leg.longOrNull("one_quark_less_delivers_usdf_quarks")?.let { less ->
+                assertEquals(leg.getLong("taken_usdf_quarks"), quarks.takenUsdMicros, "$row taken")
+                assertEquals(leg.longOrNull("one_quark_less_worth_usdf_quarks"), quarks.oneQuarkLessWorthUsdMicros, "$row one quark less")
+                leg.longOrNull("one_quark_less_worth_usdf_quarks")?.let { less ->
                     val pricing = inputs.balances.first { it.id == actual.source }.pricing!!
-                    assertEquals(less, pricing.netUsdMicros(quarks.tokenQuarks!! - 1), "$row one quark less")
-                    if (actual.partial) assertTrue(less < quarks.deliveredUsdMicros, "$row isn't the smallest")
+                    assertEquals(less, pricing.floorUsdMicros(quarks.tokenQuarks!! - 1), "$row one quark less, priced again")
+                    if (actual.partial) assertTrue(less < quarks.takenUsdMicros, "$row isn't the smallest")
                 }
+                display(leg, "taken_micros", actual.takenMicros, "leg $n taken shown")
                 display(leg, "balance_micros", actual.balanceMicros, "leg $n balance shown")
                 display(leg, "sold_micros", actual.soldMicros, "leg $n sold shown")
                 display(leg, "fee_micros", actual.feeMicros, "leg $n fee shown")
@@ -138,14 +145,21 @@ class WithdrawalPricingVectorsTest {
             }
 
             val rows = plan.legs.map { it.quarks!! }
-            expected.longOrNull("gross_usdf_quarks")?.let { assertEquals(it, rows.sumOf { row -> row.soldUsdMicros }, "$name gross") }
-            expected.longOrNull("conversion_fee_usdf_quarks")?.let { assertEquals(it, rows.sumOf { row -> row.feeUsdMicros }, "$name fees") }
-            expected.longOrNull("surplus_usdf_quarks")?.let {
-                assertEquals(it, rows.sumOf { row -> row.deliveredUsdMicros } - inputs.signedGrossUsdMicros(amount), "$name surplus")
+            val signed = plan.signed
+            if (status == ExecutableStatus.Ok) {
+                assertNotNull(signed, "$name signs figures")
+                assertEquals(expected.getLong("gross_usdf_quarks"), signed.grossUsdMicros, "$name gross")
+                assertEquals(expected.getLong("gross_usdf_quarks"), rows.sumOf { row -> row.soldUsdMicros }, "$name gross, summed")
+                assertEquals(expected.getLong("conversion_fee_usdf_quarks"), signed.conversionFeeUsdMicros, "$name fees")
+                assertEquals(expected.getLong("conversion_fee_usdf_quarks"), rows.sumOf { row -> row.feeUsdMicros }, "$name fees, summed")
+                assertEquals(expected.getLong("surplus_usdf_quarks"), signed.surplusUsdMicros, "$name surplus")
+                assertEquals(expected.getLong("send_usdf_quarks"), signed.sendUsdMicros, "$name send")
+                assertEquals(expected.getLong("signed_net_usdf_quarks"), signed.signedNetUsdMicros, "$name net")
+                assertEquals(expected.getLong("signed_net_usd_cents"), inputs.signedNetCents(plan), "$name cents")
+                display(expected, "send_micros", plan.sendMicros, "send shown")
+            } else {
+                assertNull(signed, "$name signs nothing")
             }
-            expected.longOrNull("send_usdf_quarks")?.let { assertEquals(it, inputs.signedGrossUsdMicros(amount), "$name send") }
-            expected.longOrNull("signed_net_usdf_quarks")?.let { assertEquals(it, inputs.signedNetUsdMicros(amount), "$name net") }
-            expected.longOrNull("signed_net_usd_cents")?.let { assertEquals(it, inputs.signedNetCents(amount), "$name cents") }
             display(expected, "gross_micros", plan.grossMicros, "gross shown")
             display(expected, "conversion_fee_micros", plan.conversionFeeMicros, "fees shown")
             display(expected, "receive_micros", plan.receiveMicros, "receive shown")
@@ -169,9 +183,9 @@ class WithdrawalPricingVectorsTest {
         }
         assertEquals(
             mapOf(
-                ExecutableStatus.Ok to 41,
-                ExecutableStatus.OverCeiling to 3,
-                ExecutableStatus.BelowMinimum to 3,
+                ExecutableStatus.Ok to 58,
+                ExecutableStatus.OverCeiling to 2,
+                ExecutableStatus.BelowMinimum to 9,
                 ExecutableStatus.PreflightFailed to 5,
             ),
             statuses,
@@ -196,6 +210,32 @@ class WithdrawalPricingVectorsTest {
             val less = market.netUsdMicros(quarks - 1)
             assertEquals(case.longOrNull("one_quark_less_delivers_usdf_quarks"), less, "$name one quark less")
             assertTrue(less!! < need, "$name isn't the smallest")
+        }
+    }
+
+    @Test
+    fun `every sale sized before its fee`() = with(PricingVectors) {
+        val cases = fixture.getJSONArray("pricing_sale_quantities").objects()
+        assertEquals(14, cases.size, "pricing_sale_quantities changed; refresh the count")
+        for (case in cases) {
+            val name = case.getString("name")
+            val market = SellMarket(case.getLong("supply_quarks"), DECIMALS, case.feeBps("sell_fee_bps"))
+            val held = case.getLong("held_token_quarks")
+            val target = case.getLong("target_usdf_quarks")
+            assertEquals(case.getLong("balance_usdf_quarks"), market.soldUsdMicros(held), "$name balance")
+            val partial = case.getBoolean("partial")
+            val quarks = if (partial) WithdrawalSellSizing.smallestQuantityBeforeFee(target, market, held) else held
+            assertEquals(case.getLong("token_quarks"), quarks, "$name quarks")
+            val sold = assertNotNull(market.soldUsdMicros(quarks!!), name)
+            assertEquals(case.getLong("sold_usdf_quarks"), sold, "$name sold")
+            assertEquals(case.getLong("delivered_usdf_quarks"), market.netUsdMicros(quarks), "$name delivered")
+            assertEquals(case.getLong("fee_usdf_quarks"), sold - market.netUsdMicros(quarks)!!, "$name fee")
+            assertEquals(case.getLong("surplus_usdf_quarks"), maxOf(0L, sold - target), "$name surplus")
+            assertEquals(case.getLong("still_to_take_usdf_quarks"), maxOf(0L, target - sold), "$name still to take")
+            case.longOrNull("one_quark_less_worth_usdf_quarks")?.let { less ->
+                assertEquals(less, market.floorUsdMicros(quarks - 1), "$name one quark less")
+                assertTrue(less < target, "$name isn't the smallest")
+            }
         }
     }
 
@@ -249,8 +289,4 @@ class WithdrawalPricingVectorsTest {
         }
         assertEquals(34_536_159L, WithdrawalPricing.largestAmountMicros(24_668_685, Rational.parse("1.4")!!))
     }
-
-    private fun JSONObject.isExact(usdfQuarks: Long): Boolean =
-        getString("fx_rate").toBigDecimal().multiply(usdfQuarks.toBigDecimal())
-            .compareTo(getLong("amount_micros").toBigDecimal()) == 0
 }

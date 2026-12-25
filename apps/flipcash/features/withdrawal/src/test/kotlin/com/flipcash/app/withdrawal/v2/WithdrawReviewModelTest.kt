@@ -55,9 +55,10 @@ class WithdrawReviewModelTest {
         assertEquals(ReviewCard.Mixed, rig.state.card)
         assertEquals(ReviewPhase.Ready, rig.state.phase)
         assertTrue(rig.state.canSwipe && rig.state.showsWarning && !rig.state.showsAccept)
-        // Receive is the entered amount less the flat fee, whatever the conversion fees are.
-        assertEquals(6_000_000 - 250_000, rig.state.receiveMicros)
-        assertTrue(rig.state.conversionFeeMicros > 0)
+        // The amount entered is what leaves the balance: the 1% sale fee on the $2.00 sold and the
+        // flat fee both come out of it.
+        assertEquals(20_000L, rig.state.conversionFeeMicros)
+        assertEquals(6_000_000 - 250_000 - 20_000, rig.state.receiveMicros)
         rig.scope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
     }
 
@@ -135,8 +136,8 @@ class WithdrawReviewModelTest {
         val landed = rig.state
         assertEquals(ReviewPhase.Ready, landed.phase)
         assertEquals(QuotePill.Updated, landed.pill)
-        assertEquals(6_000_000 - 200_000, landed.receiveMicros)
-        assertEquals(580L, landed.receiveUsdcCents)
+        assertEquals(6_000_000 - 200_000 - 20_000, landed.receiveMicros)
+        assertEquals(578L, landed.receiveUsdcCents)
         assertEquals(before, landed.rollFromUsdcCents)
         assertTrue(landed.canSwipe)
         advanceTimeBy(1_999)
@@ -147,7 +148,11 @@ class WithdrawReviewModelTest {
         rig.scope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
     }
 
-    /** 10.00 withdrawn on a 2.50 flat fee receives 9.75 (975 cents); 1% of that is 9.75 cents. */
+    /**
+     * 10.00 withdrawn with 4.00 in Dollars sells 6.00 of the token at a 1% fee (0.06) and pays a
+     * 2.50 flat fee, so it receives 9.69 (969 cents); 1% of that is 9.69 cents. Every receive in
+     * these tests is 9.94 less the flat fee.
+     */
     private fun tenDollarRig(test: TestScope, flat: Long = 250_000) = Rig(test, ten(flat), 10_000_000)
 
     private fun ten(flat: Long, rate: Rational = AT_PAR, currency: CurrencyCode = CurrencyCode.USD) =
@@ -157,73 +162,73 @@ class WithdrawReviewModelTest {
         )
 
     @Test
-    fun `nine cents down on 975 is 3_5b and ten cents is 3_5c, whatever the micros underneath`() = runTest {
+    fun `nine cents down on 969 is 3_5b and ten cents is 3_5c, whatever the micros underneath`() = runTest {
         val within = tenDollarRig(this)
-        // 9.66 receives 966 cents: 9 down, under 1% of 975 (9.75 cents).
+        // 9.60 receives 960 cents: 9 down, under 1% of 969 (9.69 cents).
         within.emit(ten(340_000))
         advanceTimeBy(WithdrawReviewModel.DEFAULT_REFRESH_MILLIS + 1)
         assertEquals(ReviewPhase.Ready, within.state.phase)
         assertEquals(QuotePill.Updated, within.state.pill)
-        assertEquals(966L, within.state.receiveUsdcCents)
+        assertEquals(960L, within.state.receiveUsdcCents)
         within.scope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
 
         val past = tenDollarRig(this)
-        // 9.65 receives 965 cents: 10 down, past 9.75 cents.
+        // 9.59 receives 959 cents: 10 down, past 9.69 cents.
         past.emit(ten(350_000))
         advanceTimeBy(WithdrawReviewModel.DEFAULT_REFRESH_MILLIS + 1)
         assertEquals(ReviewPhase.Dropped, past.state.phase)
-        assertEquals(QuoteDrop(previousCents = 975, newCents = 965), past.state.drop)
+        assertEquals(QuoteDrop(previousCents = 969, newCents = 959), past.state.drop)
         assertTrue(past.state.showsAccept && !past.state.showsWarning && !past.state.canSwipe)
         past.scope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
     }
 
     @Test
     fun `exactly 1 percent down is 3_5b and one cent more is 3_5c`() = runTest {
-        // 10.00 flat 0 receives 1000 cents, so 1% is exactly 10 cents.
-        val exact = tenDollarRig(this, flat = 0)
-        exact.emit(ten(100_000))
+        // A 0.94 flat fee receives 9.00 (900 cents), so 1% is exactly 9 cents.
+        val exact = tenDollarRig(this, flat = 940_000)
+        exact.emit(ten(1_030_000))
         advanceTimeBy(WithdrawReviewModel.DEFAULT_REFRESH_MILLIS + 1)
-        assertEquals(990L, exact.state.receiveUsdcCents)
+        assertEquals(891L, exact.state.receiveUsdcCents)
         assertEquals(ReviewPhase.Ready, exact.state.phase)
         exact.scope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
 
-        val over = tenDollarRig(this, flat = 0)
-        over.emit(ten(110_000))
+        val over = tenDollarRig(this, flat = 940_000)
+        over.emit(ten(1_040_000))
         advanceTimeBy(WithdrawReviewModel.DEFAULT_REFRESH_MILLIS + 1)
-        assertEquals(989L, over.state.receiveUsdcCents)
+        assertEquals(890L, over.state.receiveUsdcCents)
         assertEquals(ReviewPhase.Dropped, over.state.phase)
         over.scope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
     }
 
     @Test
     fun `sub-cent movement is measured on the cents shown, rounding half up`() = runTest {
-        // 9.895 is a tie that rounds up to 990, so it is still exactly 1% down.
-        val tie = tenDollarRig(this, flat = 0)
-        tie.emit(ten(105_000))
+        // From 9.00 (900 cents), 8.905 is a tie that rounds up to 891, so it is still exactly 1% down.
+        val tie = tenDollarRig(this, flat = 940_000)
+        tie.emit(ten(1_035_000))
         advanceTimeBy(WithdrawReviewModel.DEFAULT_REFRESH_MILLIS + 1)
-        assertEquals(990L, tie.state.receiveUsdcCents)
+        assertEquals(891L, tie.state.receiveUsdcCents)
         assertEquals(ReviewPhase.Ready, tie.state.phase)
         tie.scope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
 
-        // One micro under the tie rounds down to 989: past 1%.
-        val under = tenDollarRig(this, flat = 0)
-        under.emit(ten(105_001))
+        // One micro under the tie rounds down to 890: past 1%.
+        val under = tenDollarRig(this, flat = 940_000)
+        under.emit(ten(1_035_001))
         advanceTimeBy(WithdrawReviewModel.DEFAULT_REFRESH_MILLIS + 1)
-        assertEquals(989L, under.state.receiveUsdcCents)
+        assertEquals(890L, under.state.receiveUsdcCents)
         assertEquals(ReviewPhase.Dropped, under.state.phase)
         under.scope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
 
         // A change that moves the micros but not the cents shown is not a change at all.
-        val same = tenDollarRig(this, flat = 0)
-        same.emit(ten(2_000))
+        val same = tenDollarRig(this, flat = 940_000)
+        same.emit(ten(942_000))
         advanceTimeBy(WithdrawReviewModel.DEFAULT_REFRESH_MILLIS + 1)
-        assertEquals(1000L, same.state.receiveUsdcCents)
+        assertEquals(900L, same.state.receiveUsdcCents)
         assertEquals(ReviewPhase.Ready, same.state.phase)
         same.scope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
     }
 
     @Test
-    fun `CA 300 at 1_40 less CA 0_70 receives 213_79 USDC and a rate move alone can drop it`() = runTest {
+    fun `CA 300 at 1_40 less CA 0_70 and the sale fee receives 212_36 USDC and a rate move alone can drop it`() = runTest {
         fun cad(flat: Long, rate: Rational) = WithdrawalFundingInputs(
             CurrencyCode.CAD, 2, flat,
             listOf(dollars(100_000_000, rate), token("tok-a", 1_000_000_000, rate)),
@@ -231,15 +236,20 @@ class WithdrawReviewModelTest {
         )
         val rig = Rig(this, cad(700_000, AT_1_40), 300_000_000)
         assertEquals(CurrencyCode.CAD, rig.state.currency)
-        assertEquals(299_300_000L, rig.state.receiveMicros)
-        assertEquals(21_379L, rig.state.receiveUsdcCents)
+        // CA$200 of the token sells at 1%, so CA$2.00 of fee comes out of the amount as well as the flat fee.
+        // The sale is priced in whole USDF quarks, the fee rounds up there (1,428,572 of 142,857,143), and
+        // 2,000,000.8 display micros is a figure the vectors leave unpinned (`shown`: truncating and half-up
+        // differ), so the display receive is held to a micro. The USDC shown is pinned:
+        // 214,285,714 - 1,428,572 - 500,000 = 212,357,142 quarks, 21,236 cents.
+        assertTrue(kotlin.math.abs(rig.state.receiveMicros - 297_300_000L) <= 1L)
+        assertEquals(21_236L, rig.state.receiveUsdcCents)
 
-        // The fiat receive is unchanged; only the rate moved, 1.40 -> 1.45: 206.41 USDC, 3.5% down.
+        // The fiat receive is unchanged; only the rate moved, 1.40 -> 1.45: 205.03 USDC, 3.5% down.
         rig.emit(cad(700_000, Rational.parse("1.45")!!))
         advanceTimeBy(WithdrawReviewModel.DEFAULT_REFRESH_MILLIS + 1)
-        assertEquals(299_300_000L, rig.state.receiveMicros)
+        assertTrue(kotlin.math.abs(rig.state.receiveMicros - 297_300_000L) <= 1L)
         assertEquals(ReviewPhase.Dropped, rig.state.phase)
-        assertEquals(QuoteDrop(previousCents = 21_379, newCents = 20_641), rig.state.drop)
+        assertEquals(QuoteDrop(previousCents = 21_236, newCents = 20_503), rig.state.drop)
         rig.scope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
     }
 
@@ -257,7 +267,7 @@ class WithdrawReviewModelTest {
         )
         val rig = Rig(this, inputs, 107_650_000)
 
-        assertEquals(77_865_000L, inputs.signedNetUsdMicros(107_650_000))
+        assertEquals(77_865_000L, inputs.signedNetUsdMicros(inputs.plan(107_650_000)))
         assertEquals(7_787L, rig.state.receiveUsdcCents)
         rig.scope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
     }
@@ -269,11 +279,11 @@ class WithdrawReviewModelTest {
         advanceTimeBy(WithdrawReviewModel.DEFAULT_REFRESH_MILLIS + 1)
         assertEquals(ReviewPhase.Dropped, rig.state.phase)
         val generation = rig.state.generation
-        // Back to 974 cents: within 1% of 975, but nobody accepted the 956.
+        // Back to 968 cents: within 1% of 969, but nobody accepted the 950.
         rig.emit(ten(260_000))
         advanceTimeBy(WithdrawReviewModel.DEFAULT_REFRESH_MILLIS + 1)
         assertEquals(ReviewPhase.Dropped, rig.state.phase)
-        assertEquals(QuoteDrop(975, 974), rig.state.drop)
+        assertEquals(QuoteDrop(969, 968), rig.state.drop)
         assertEquals(generation, rig.state.generation)
         assertTrue(rig.state.showsAccept && !rig.state.canSwipe)
         assertFalse(rig.model.onConfirm(rig.state.generation))
@@ -317,7 +327,7 @@ class WithdrawReviewModelTest {
         rig.model.onAccept()
         assertNotEquals(dropGeneration, rig.state.generation)
         assertFalse(rig.model.onConfirm(dropGeneration))
-        // 956 accepted -> 955 is a cent down.
+        // 950 accepted -> 949 is a cent down.
         rig.emit(ten(450_000))
         advanceTimeBy(WithdrawReviewModel.DEFAULT_REFRESH_MILLIS + 1)
         assertEquals(ReviewPhase.Ready, rig.state.phase)
@@ -344,7 +354,7 @@ class WithdrawReviewModelTest {
         )
         advanceTimeBy(WithdrawReviewModel.DEFAULT_REFRESH_MILLIS + 1)
         assertEquals(ReviewPhase.Dropped, rig.state.phase)
-        assertEquals(QuoteDrop(100, 98), rig.state.drop)
+        assertEquals(QuoteDrop(99, 97), rig.state.drop)
         rig.scope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
     }
 
@@ -383,11 +393,11 @@ class WithdrawReviewModelTest {
         rig.emit(ten(445_000))
         advanceTimeBy(WithdrawReviewModel.DEFAULT_REFRESH_MILLIS + 1)
         assertEquals(ReviewPhase.Dropped, rig.state.phase)
-        // 0.5% back up from the dropped value, still more than 1% under the 9.75 baseline.
+        // 0.5% back up from the dropped value, still more than 1% under the 9.69 baseline.
         rig.emit(ten(400_000))
         advanceTimeBy(WithdrawReviewModel.DEFAULT_REFRESH_MILLIS + 1)
         assertEquals(ReviewPhase.Dropped, rig.state.phase)
-        assertEquals(QuoteDrop(975, 960), rig.state.drop)
+        assertEquals(QuoteDrop(969, 954), rig.state.drop)
         rig.scope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
     }
 
@@ -400,7 +410,7 @@ class WithdrawReviewModelTest {
         rig.model.onAccept()
         val s = rig.state
         assertEquals(ReviewPhase.Ready, s.phase)
-        assertEquals(10_000_000 - 445_000, s.receiveMicros)
+        assertEquals(10_000_000 - 445_000 - 60_000, s.receiveMicros)
         assertEquals(QuotePill.None, s.pill)
         assertNull(s.drop)
         assertTrue(s.canSwipe && s.showsWarning)
@@ -423,7 +433,7 @@ class WithdrawReviewModelTest {
         assertEquals(ReviewPhase.Refreshing, rig.state.phase)
         advanceTimeBy(WithdrawReviewModel.DEFAULT_REFRESH_MILLIS)
         assertEquals(ReviewPhase.Ready, rig.state.phase)
-        assertEquals(10_000_000 - 200_000, rig.state.receiveMicros)
+        assertEquals(10_000_000 - 200_000 - 60_000, rig.state.receiveMicros)
         rig.scope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
     }
 
@@ -463,7 +473,7 @@ class WithdrawReviewModelTest {
     @Test
     fun `a periodic emission overlapping the shake keeps the 1 percent baseline and Accept after the hold`() = runTest {
         val rig = tenDollarRig(this)
-        // The fee-change refresh starts landing a >1% drop (975 to 956) ...
+        // The fee-change refresh starts landing a >1% drop (969 to 950) ...
         rig.emit(ten(445_000))
         assertEquals(ReviewPhase.Refreshing, rig.state.phase)
         val before = rig.state.generation
@@ -478,7 +488,7 @@ class WithdrawReviewModelTest {
         rig.emit(ten(445_000))
         advanceTimeBy(WithdrawReviewModel.DEFAULT_REFRESH_MILLIS + 1)
         assertEquals(ReviewPhase.Dropped, rig.state.phase)
-        assertEquals(QuoteDrop(975, 956), rig.state.drop)
+        assertEquals(QuoteDrop(969, 950), rig.state.drop)
         assertTrue(rig.state.showsAccept && !rig.state.canSwipe)
         assertFalse(rig.model.onConfirm(rig.state.generation))
         // Only an explicit Accept re-arms it, on a fresh generation, and the swipe carries the shown inputs.
@@ -502,7 +512,7 @@ class WithdrawReviewModelTest {
         rig.emit(ten(445_000))
         advanceTimeBy(WithdrawReviewModel.DEFAULT_REFRESH_MILLIS + 1)
         assertEquals(ReviewPhase.Dropped, rig.state.phase)
-        assertEquals(QuoteDrop(975, 956), rig.state.drop)
+        assertEquals(QuoteDrop(969, 950), rig.state.drop)
         assertTrue(rig.state.showsAccept)
         assertTrue(rig.confirmations.isEmpty())
         stop(rig)

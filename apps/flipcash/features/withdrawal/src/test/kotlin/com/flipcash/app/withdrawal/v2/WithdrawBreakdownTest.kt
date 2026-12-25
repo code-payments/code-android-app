@@ -83,7 +83,7 @@ class WithdrawBreakdownTest {
             assertTrue(rows.dropLast(1).none { it.partial }, name)
             checked++
         }
-        assertEquals(41, checked)
+        assertEquals(58, checked)
     }
 
     @Test

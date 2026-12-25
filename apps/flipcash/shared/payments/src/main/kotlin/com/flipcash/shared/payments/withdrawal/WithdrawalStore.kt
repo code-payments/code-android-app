@@ -217,14 +217,14 @@ internal object WithdrawalCodec {
                 sell.soldUsdMicros ?: NOT_KEPT,
             )
         }
-        attempt.withdrawal?.let { row("send", hex(it.swapId), it.fundingIntentId.toByteArray().toHexString()) }
+        attempt.withdrawal?.let { row("send", hex(it.swapId), it.fundingIntentId.toByteArray().toHexString(), it.sendUsdMicros ?: NOT_KEPT) }
     }
 
     fun encode(results: List<WithdrawalResult>): String = document {
         for (result in results) {
             row(
                 "result", result.startedAtMillis, result.failure?.name ?: SENT, result.completedSells,
-                result.balanceAtOrBelowFee, result.reported, result.seen,
+                result.balanceAtOrBelowFee, result.reported, result.seen, result.sentUsdMicros ?: NOT_KEPT,
             )
             authorization(result.authorization)
             // The time, the Dollars each sale was made over, then `mint:quarks` for each token sold. A row from before
@@ -257,7 +257,10 @@ internal object WithdrawalCodec {
                 soldUsdMicros = it.getOrNull(8).kept()?.toLong(),
             )
         }
-        val send = rows.all("send", 2).map { WithdrawalSendRecord(SwapId(bytes(it[0])), bytes(it[1])) }
+        val send = rows.all("send", 2..3).map {
+            // Two fields: written before the send could be less than the approved one.
+            WithdrawalSendRecord(SwapId(bytes(it[0])), bytes(it[1]), it.getOrNull(2).kept()?.toLong())
+        }
         rows.done()
         require(send.size <= 1) { "more than one send" }
         require(sells.map { it.from to it.quarks } == authorization.sells.take(sells.size).map { it.from to it.quarks }) {
@@ -270,7 +273,7 @@ internal object WithdrawalCodec {
         val rows = Rows(text)
         val results = buildList {
             while (rows.next == "result") {
-                val fields = rows.take("result", 5..6)
+                val fields = rows.take("result", 5..7)
                 add(
                     WithdrawalResult(
                         startedAtMillis = fields[0].toLong(),
@@ -280,6 +283,7 @@ internal object WithdrawalCodec {
                         reported = fields[4].toBooleanStrict(),
                         // Five fields: written when one mark meant both.
                         seen = (fields.getOrNull(5) ?: fields[4]).toBooleanStrict(),
+                        sentUsdMicros = fields.getOrNull(6).kept()?.toLong(),
                         authorization = rows.authorization(),
                         // Absent on a result that kept no sale, and on one written before sales were remembered.
                         heldSales = if (rows.next == "held") {

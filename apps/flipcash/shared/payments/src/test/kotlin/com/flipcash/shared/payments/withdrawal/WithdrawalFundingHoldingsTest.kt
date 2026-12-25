@@ -64,7 +64,7 @@ class WithdrawalFundingHoldingsTest {
             inputs.balances,
         )
         assertEquals(emptyList(), inputs.unpriced)
-        val ceiling = 4_000_000 + market.netUsdMicros(quarks)!!
+        val ceiling = 4_000_000 + market.soldUsdMicros(quarks)!!
         assertEquals(WithdrawalPricing.largestAmountMicros(ceiling, inputs.usdRate), inputs.ceilingMicros())
     }
 
