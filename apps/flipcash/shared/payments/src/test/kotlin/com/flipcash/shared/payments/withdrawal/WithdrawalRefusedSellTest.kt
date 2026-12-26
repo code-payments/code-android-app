@@ -1,6 +1,7 @@
 package com.flipcash.shared.payments.withdrawal
 
 import com.flipcash.shared.payments.withdrawal.FakeWithdrawalTransport.Submit
+import com.getcode.opencode.internal.solana.model.SwapId
 import com.getcode.opencode.model.accounts.AccountCluster
 import com.getcode.opencode.model.core.errors.SubmitIntentError
 import com.getcode.opencode.model.transactions.SwapState
@@ -149,6 +150,54 @@ abstract class RefusedSellScenarios(private val refusal: Throwable) {
         assertEquals(emptyList(), transport.funded)
         assertIs<WithdrawalOutcome.Failed>(outcome, "new review over $refusal: $outcome")
         assertNull(store.attempts[account], "the old attempt ended, so nothing holds the screen")
+    }
+
+    // endregion
+
+    // region The server lets go of the kept swap
+
+    /**
+     * Funding stays refused and a new review waits on the kept swap. Then [release] is what the server does to it,
+     * and the next fresh review has to go through with one sale that finishes: the kept swap was never funded, so
+     * it is not that sale.
+     */
+    private suspend fun assertFreshReviewGoesThroughOnceTheServerLetsGo(release: (SwapId) -> Unit) {
+        refusedFirstSwipe()
+        val kept = transport.sells.single()
+        val waiting = review()
+        assertIs<WithdrawalOutcome.Pending>(submit(waiting, SWIPE + 10), "new review over $refusal while it is created")
+
+        release(kept.swapId)
+        // The swipe that finds it gone may still be answered as the old review's; what counts is what comes next.
+        val finding = submit(waiting, SWIPE + 11)
+        assertTrue(finding !is WithdrawalOutcome.Pending, "still pending after the server let go of the swap: $finding")
+
+        val fresh = review()
+        val outcome = submit(fresh, SWIPE + 12)
+
+        assertIs<WithdrawalOutcome.Sent>(outcome, "fresh review over $refusal after the server let go: $outcome")
+        assertEquals(2, transport.sells.size, "the refused sale and one new sale: ${transport.sells}")
+        assertEquals(kept, transport.sells.first())
+        assertEquals(1, transport.withdrawals.size)
+        assertEquals(emptyList(), transport.funded.filter { it == kept.fundingIntentId }, "the kept swap was never funded")
+        assertEquals(
+            2,
+            transport.swaps.values.count { it.view.state == SwapState.FINALIZED },
+            "one sale and one send finalised: ${transport.swaps.values.map { it.view.state }}",
+        )
+        assertNull(store.attempts[account])
+    }
+
+    @Test
+    fun `a fresh review goes through once the server cancels the kept swap`() = runTest {
+        assertFreshReviewGoesThroughOnceTheServerLetsGo { id ->
+            transport.swaps.getValue(id).let { it.view = it.view.copy(state = SwapState.CANCELLED) }
+        }
+    }
+
+    @Test
+    fun `a fresh review goes through once the kept swap fails`() = runTest {
+        assertFreshReviewGoesThroughOnceTheServerLetsGo { id -> transport.fail(id) }
     }
 
     // endregion
