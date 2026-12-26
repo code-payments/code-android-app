@@ -36,7 +36,7 @@ THRESHOLD_MIN=0.50   # very different screen (e.g. Fold → phone)
 # need a lower bar so cross-device runs aren't perpetually red.
 declare -A SCREEN_THRESHOLDS=(
   ["cash_bill.png"]=0.30                    # animated bill graphic varies by aspect ratio
-  ["withdraw_destination_filled.png"]=0.30  # device-specific keyboard visible
+  ["withdraw_address_filled.png"]=0.30  # device-specific keyboard visible
 )
 
 # ──────────────────────────────────────────────
@@ -335,7 +335,7 @@ run_compare() {
       compare_cand="$device_diffs/scanner_candidate_masked.png"
       mask_camera_region "$baseline_file" "$compare_base"
       mask_camera_region "$normalized" "$compare_cand"
-    elif [[ "$name" == withdraw_destination* ]]; then
+    elif [[ "$name" == withdraw_address* ]]; then
       # Mask keyboard region (bottom 40% of screen)
       compare_base="$device_diffs/${name%.png}_baseline_masked.png"
       compare_cand="$device_diffs/${name%.png}_candidate_masked.png"

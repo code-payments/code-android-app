@@ -11,6 +11,7 @@ import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
+import java.util.Optional
 import javax.inject.Singleton
 
 @Module
@@ -40,19 +41,23 @@ object ConnectivityModule {
     fun providesNetworkObserver(
         connectivityManager: ConnectivityManager,
         telephonyManager: TelephonyManager,
-        wifiManager: WifiManager
-    ): NetworkConnectivityListener = when (Build.VERSION.SDK_INT) {
-        in Build.VERSION_CODES.N..Build.VERSION_CODES.P -> {
-            Api24NetworkObserver(
-                wifiManager,
+        wifiManager: WifiManager,
+        observerOverride: Optional<NetworkObserverOverride> = Optional.empty(),
+    ): NetworkConnectivityListener {
+        val observer = when (Build.VERSION.SDK_INT) {
+            in Build.VERSION_CODES.N..Build.VERSION_CODES.P -> {
+                Api24NetworkObserver(
+                    wifiManager,
+                    connectivityManager,
+                    telephonyManager
+                )
+            }
+
+            else -> Api29NetworkObserver(
                 connectivityManager,
                 telephonyManager
             )
         }
-
-        else -> Api29NetworkObserver(
-            connectivityManager,
-            telephonyManager
-        )
+        return observerOverride.orElse(null)?.observer(observer) ?: observer
     }
 }

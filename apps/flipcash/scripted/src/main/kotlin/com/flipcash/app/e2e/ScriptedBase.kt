@@ -28,13 +28,21 @@ internal fun ScriptedCalls.registerBase() {
     // Android's login stays on the landing screen until the account reads as registered.
     reply("flipcash.account.v1.Account/GetUserFlags") {
         FlipcashAccountService.GetUserFlagsRequest.parseFrom(request)
-        FlipcashAccountService.GetUserFlagsResponse.newBuilder()
-            .setResult(FlipcashAccountService.GetUserFlagsResponse.Result.OK)
-            .setUserFlags(FlipcashAccountService.UserFlags.newBuilder().setIsRegisteredAccount(true))
-            .build().toByteArray()
+        // A feature cannot replace this method, so a withdrawal's flat fee is read from its state.
+        val withdrawal = state.withdrawal
+        val response = FlipcashAccountService.GetUserFlagsResponse.newBuilder()
+        if (withdrawal?.flagsDenied == true) {
+            response.setResult(FlipcashAccountService.GetUserFlagsResponse.Result.DENIED)
+        } else {
+            val flags = FlipcashAccountService.UserFlags.newBuilder().setIsRegisteredAccount(true)
+            withdrawal?.let { flags.setWithdrawalFeeAmount(it.flatFeeQuarks) }
+            response.setResult(FlipcashAccountService.GetUserFlagsResponse.Result.OK).setUserFlags(flags)
+        }
+        response.build().toByteArray()
     }
 
     reply("flipcash.account.v1.Account/Login") {
+        state.withdrawal?.refuseIfReadOnly()
         val auth = FlipcashAccountService.LoginRequest.parseFrom(request).auth
         // The first login's owner key is the payer; a later login with another key cannot pay.
         if (state.owner == null && auth.hasKeyPair()) state.owner = auth.keyPair.pubKey.value.takeIf { it.size() == 32 }
@@ -59,6 +67,7 @@ internal fun ScriptedCalls.registerBase() {
     reply(SUBMIT_INTENT, admit = {
         // Accepts only the open-accounts intent a login submits, without verifying it, so no
         // payment can look like it went through.
+        state.withdrawal?.refuseIfReadOnly()
         val parsed = OcpTransactionService.SubmitIntentRequest.parseFrom(request)
         val isOpenAccounts = parsed.requestCase == OcpTransactionService.SubmitIntentRequest.RequestCase.SUBMIT_ACTIONS &&
             parsed.submitActions.metadata.typeCase == OcpTransactionService.Metadata.TypeCase.OPEN_ACCOUNTS

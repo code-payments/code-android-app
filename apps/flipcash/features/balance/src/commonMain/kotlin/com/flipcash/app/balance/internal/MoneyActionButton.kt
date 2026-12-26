@@ -23,10 +23,12 @@ internal fun MoneyActionButton(
     text: String,
     primary: Boolean,
     modifier: Modifier,
+    enabled: Boolean = true,
     onClick: () -> Unit,
 ) = FlipcashButton(
     text = text,
     modifier = modifier,
+    enabled = enabled,
     style = if (primary) FlipcashButtonStyle.Filled else FlipcashButtonStyle.Subtle,
     onClick = onClick,
 )

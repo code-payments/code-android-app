@@ -90,6 +90,8 @@ internal fun AmountTextAnimated(
     horizontalArrangement: Arrangement.Horizontal = Arrangement.Center,
     /** Applied to the amount itself (its symbol and digits), not the full-width row around it. */
     amountModifier: Modifier = Modifier,
+    /** False draws each digit, comma, point and placeholder at once, with no enter, exit or size transition. */
+    digitTransitions: Boolean = true,
 ) {
     uiModel ?: return
 
@@ -353,7 +355,8 @@ internal fun AmountTextAnimated(
                 density = density,
                 placeholderEnter = zeroEnter,
                 placeholderExit = zeroExit,
-                placeholderColor = contentColor
+                placeholderColor = contentColor,
+                animated = digitTransitions,
             )
 
             for (i in 1 until maxDigits) {
@@ -363,13 +366,15 @@ internal fun AmountTextAnimated(
                     text = GROUPING_SEPARATOR.toString(),
                     fontSize = textSize,
                     density = density,
+                    animated = digitTransitions,
                 )
                 Digit(
                     modifier = Modifier.fillMaxHeight(),
                     isVisible = digitVisibility[i],
                     text = getValue(0, i) ?: getLastValue(0, i) ?: "",
                     fontSize = textSize,
-                    density = density
+                    density = density,
+                    animated = digitTransitions,
                 )
             }
 
@@ -381,6 +386,7 @@ internal fun AmountTextAnimated(
                 density = density,
                 enter = decimalEnter,
                 exit = decimalExit,
+                animated = digitTransitions,
             )
 
             for (i in 0 until totalDecimals) {
@@ -394,6 +400,7 @@ internal fun AmountTextAnimated(
                     placeholderEnter = decimalZeroEnter,
                     placeholderExit = decimalZeroExit,
                     modifier = Modifier.fillMaxHeight(),
+                    animated = digitTransitions,
                 )
             }
         }

@@ -3,6 +3,7 @@ package com.getcode.opencode.internal.network.executors
 import com.codeinc.opencode.gen.common.v1.Model
 import com.codeinc.opencode.gen.transaction.v1.OcpTransactionService.ErrorDetails
 import com.codeinc.opencode.gen.transaction.v1.OcpTransactionService.InvalidSignatureErrorDetails
+import com.codeinc.opencode.gen.transaction.v1.OcpTransactionService.SubmitIntentRequest
 import com.codeinc.opencode.gen.transaction.v1.OcpTransactionService.SubmitIntentResponse
 import com.getcode.ed25519kmp.Ed25519
 import com.getcode.opencode.internal.network.api.TransactionApi
@@ -34,6 +35,7 @@ import kotlinx.coroutines.test.runTest
 import org.junit.Test
 import java.util.concurrent.TimeoutException
 import kotlin.test.assertContains
+import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertSame
@@ -169,6 +171,77 @@ class IntentExecutorTest {
             TraceManager.removeSink(slowSink)
         }
         assertTrue(logged, "the server's error was logged")
+    }
+
+    /** Answers the opened stream with its parameters after [beforeParameters], then accepts the signatures. */
+    private fun serverTakes(received: MutableList<SubmitIntentRequest>, beforeParameters: () -> Unit = {}) {
+        every { api.submitIntent(any()) } answers {
+            val requests = firstArg<Flow<SubmitIntentRequest>>()
+            flow {
+                requests.collect { request ->
+                    received += request
+                    if (request.hasSubmitActions()) {
+                        beforeParameters()
+                        emit(
+                            SubmitIntentResponse.newBuilder()
+                                .setServerParameters(SubmitIntentResponse.ServerParameters.getDefaultInstance())
+                                .build(),
+                        )
+                    } else {
+                        emit(
+                            SubmitIntentResponse.newBuilder()
+                                .setSuccess(SubmitIntentResponse.Success.getDefaultInstance())
+                                .build(),
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    private fun TestScope.submitWhile(maySubmit: () -> Boolean) =
+        async { executor.execute(backgroundScope, TestIntent(), owner, maySubmit = maySubmit) }
+
+    @Test
+    fun `an intent that may be submitted sends its actions and then its signatures`() = runTest {
+        val received = mutableListOf<SubmitIntentRequest>()
+        serverTakes(received)
+
+        val submitting = submitWhile { true }
+        runCurrent()
+        assertTrue(submitting.await().isSuccess)
+        assertEquals(listOf(true, false), received.map { it.hasSubmitActions() })
+        assertTrue(received.last().hasSubmitSignatures())
+    }
+
+    @Test
+    fun `an intent withheld before its stream opens sends nothing`() = runTest {
+        val received = mutableListOf<SubmitIntentRequest>()
+        serverTakes(received)
+
+        val submitting = submitWhile { false }
+        runCurrent()
+        assertTrue(submitting.isCompleted, "ended without waiting")
+        val error = submitting.await().exceptionOrNull()
+        assertIs<SubmitIntentError.Withheld>(error)
+        assertFalse(error.isUnansweredSubmission())
+        assertEquals(emptyList(), received)
+    }
+
+    @Test
+    fun `an intent withheld before its signatures never sends them`() = runTest {
+        val received = mutableListOf<SubmitIntentRequest>()
+        var allowed = true
+        serverTakes(received, beforeParameters = { allowed = false })
+
+        val submitting = submitWhile { allowed }
+        runCurrent()
+        assertTrue(submitting.isCompleted, "ended without waiting")
+        assertIs<SubmitIntentError.Withheld>(submitting.await().exceptionOrNull())
+
+        advanceTimeBy(60_000)
+        runCurrent()
+        assertTrue(received.single().hasSubmitActions())
     }
 
     private fun bytes(size: Int) = ByteString.copyFrom(ByteArray(size) { 0xFF.toByte() })

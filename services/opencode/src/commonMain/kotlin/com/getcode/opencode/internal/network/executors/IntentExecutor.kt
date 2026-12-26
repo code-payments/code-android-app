@@ -23,6 +23,7 @@ import com.getcode.utils.TraceType
 import com.getcode.utils.maskedSuffix
 import com.getcode.utils.trace
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
@@ -42,12 +43,16 @@ class IntentExecutor(
     /**
      * Submits [intent] on a stream that fails with a [TimeoutException] cause when the server sends
      * nothing for [streamTimeout], or for the stream's default when it is null.
+     *
+     * [maySubmit] is asked as the stream opens and again as the signatures, which are what move money, are
+     * about to go. Once it says no nothing more is sent, and this fails with [SubmitIntentError.Withheld].
      */
     suspend fun execute(
         scope: CoroutineScope,
         intent: IntentType,
         owner: KeyPair,
         streamTimeout: Duration? = null,
+        maySubmit: () -> Boolean = { true },
     ): Result<IntentType> = suspendCancellableCoroutine { cont ->
         trace(
             tag = "SubmitIntent",
@@ -78,7 +83,7 @@ class IntentExecutor(
 
         scope.launch {
             try {
-                val result = openIntentStream(streamReference, intent, owner)
+                val result = openIntentStream(streamReference, intent, owner, maySubmit)
                 cont.resume(result)
             } catch (e: Exception) {
                 trace(
@@ -114,6 +119,7 @@ class IntentExecutor(
         streamRef: OcpIntentStreamReference,
         intent: IntentType,
         owner: KeyPair,
+        maySubmit: () -> Boolean,
     ): Result<IntentType> = openBidirectionalStreamForResult(
         streamRef = streamRef,
         apiCall = { request ->
@@ -122,7 +128,7 @@ class IntentExecutor(
                 tag = "SubmitIntent",
                 message = "submitting intent ${if (LiveSecrets.isLive(id)) id.maskedSuffix() else id.redact()}"
             )
-            api.submitIntent(request)
+            api.submitIntent(request).onStart { if (!maySubmit()) throw SubmitIntentError.Withheld() }
         },
         initialRequest = { intent.requestToSubmitActions(owner) },
         responseHandler = { response, onResult, requestChannel ->
@@ -131,7 +137,14 @@ class IntentExecutor(
                     handleServerParameters(
                         intent = intent,
                         onResult = onResult,
-                        requestChannel = requestChannel,
+                        requestChannel = { signatures ->
+                            if (maySubmit()) {
+                                requestChannel(signatures)
+                            } else {
+                                onResult(Result.failure(SubmitIntentError.Withheld()))
+                                streamRef.cancel()
+                            }
+                        },
                         serverParameters = response.serverParameters.serverParametersList
                     )
                 }

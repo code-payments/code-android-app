@@ -134,7 +134,7 @@ internal fun PendingPayment.verifySignatures(request: ByteArray) {
         id = 0,
         serverParameter = ServerParameter(0, null, listOf(ServerParameter.Config(nonce, blockhash))),
         signer = Ed25519.createKeyPair(),
-        mint = Mint.usdf,
+        mint = mint,
         amount = Fiat(quarks = quarks),
         source = source,
         destination = destination,

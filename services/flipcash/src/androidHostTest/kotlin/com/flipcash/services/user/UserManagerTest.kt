@@ -23,7 +23,10 @@ import org.junit.Before
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.test.assertNotNull
+import kotlin.test.assertNotSame
 import kotlin.test.assertNull
+import kotlin.test.assertSame
 
 class UserManagerTest {
 
@@ -145,6 +148,34 @@ class UserManagerTest {
         assertNull(um.accountCluster)
         assertNull(um.entropy)
         assertNull(um.userFlags)
+    }
+
+    /** A withdrawal tells its own session from a later one by the cluster being the same instance. */
+    @Test
+    fun `establishing the active session again keeps its cluster`() {
+        every { AccountCluster.newInstance(any(), any()) } answers { mockk(relaxed = true) }
+        val um = createUserManager().withCluster()
+        val cluster = assertNotNull(um.accountCluster)
+
+        um.withCluster()
+
+        assertSame(cluster, um.accountCluster)
+        assertSame(cluster, um.state.value.cluster)
+    }
+
+    @Test
+    fun `signing the same account back in makes a new cluster`() {
+        every { AccountCluster.newInstance(any(), any()) } answers { mockk(relaxed = true) }
+        val um = createUserManager().withCluster()
+        val cluster = assertNotNull(um.accountCluster)
+        val entropy = um.entropy
+
+        um.clear()
+        assertNull(um.accountCluster)
+        um.withCluster()
+
+        assertEquals(entropy, um.entropy)
+        assertNotSame(cluster, assertNotNull(um.accountCluster))
     }
 
     @Test

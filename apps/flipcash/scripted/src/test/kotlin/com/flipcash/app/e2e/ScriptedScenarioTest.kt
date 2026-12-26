@@ -232,6 +232,7 @@ class ScriptedScenarioTest {
         val reply = responder().respond("ocp.account.v1.Account/GetTokenAccountInfos", request)
         assertIs<ScriptedReply.Response>(reply)
         val info = OcpAccountService.GetTokenAccountInfosResponse.parseFrom(reply.bytes).tokenAccountInfosMap.values.single()
+        assertEquals(OcpAccountService.TokenAccountInfo.BalanceSource.BALANCE_SOURCE_BLOCKCHAIN, info.balanceSource)
         assertEquals(OcpAccountService.TokenAccountInfo.ManagementState.MANAGEMENT_STATE_LOCKED, info.managementState)
         assertEquals(OcpAccountService.TokenAccountInfo.BlockchainState.BLOCKCHAIN_STATE_EXISTS, info.blockchainState)
         assertEquals(25_000_000L, info.balance)

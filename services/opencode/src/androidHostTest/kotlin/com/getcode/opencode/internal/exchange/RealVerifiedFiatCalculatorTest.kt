@@ -507,6 +507,35 @@ class RealVerifiedFiatCalculatorTest {
         assertEquals(Mint.usdf, result.localFiat.mint)
     }
 
+    @Test
+    fun `computeForQuarks keeps token quarks and their value apart at 1_3737 CAD`() = runTest {
+        // CA$4.21 of a mixed Withdraw. The quarks are 12_452 times the micros they sell for, so a
+        // payment planner that adds underlyingTokenAmount to Dollars is wrong by that much.
+        val supply = 50_000_500_000_000_000L
+        val token = bondingCurveToken(supply = supply)
+        val cad = Rate(1.3737, CurrencyCode.CAD)
+        stubVerifiedState(CurrencyCode.CAD, testMint, supply)
+
+        val sold = calculator.computeForQuarks(quarks = 24_903_966_599L, token = token, rate = cad).getOrThrow()
+
+        assertEquals(24_903_966_599L, sold.localFiat.underlyingTokenAmount.quarks)
+        assertEquals(2_747_402L, sold.localFiat.nativeAmount.quarks)
+        assertEquals(CurrencyCode.CAD, sold.localFiat.nativeAmount.currencyCode)
+    }
+
+    @Test
+    fun `computeForQuarks values the last quark either side of a cent`() = runTest {
+        val supply = 50_000_500_000_000_000L
+        val token = bondingCurveToken(supply = supply)
+        stubVerifiedState(CurrencyCode.USD, testMint, supply)
+
+        val below = calculator.computeForQuarks(quarks = 124_519_708L, token = token, rate = Rate.oneToOne).getOrThrow()
+        val at = calculator.computeForQuarks(quarks = 124_519_709L, token = token, rate = Rate.oneToOne).getOrThrow()
+
+        assertEquals(9_999L, below.localFiat.nativeAmount.quarks)
+        assertEquals(10_000L, at.localFiat.nativeAmount.quarks)
+    }
+
     // endregion
 
     // region a collection payment after a buy, at the Seeker's 2026-11-22 numbers

@@ -31,6 +31,10 @@ import kotlin.time.Instant
  *
  * Layout: [avatar slot] · [title + relative time (weight 1)] · [signed amount]
  *
+ * A withdrawal reads as it does in Money (see [withdrawalTitle]): "Withdrawal" over "Processing ·
+ * time" or "USDC on Solana · time", or "Withdrawal failed". Every other entry, converts included,
+ * keeps its own title and the time alone.
+ *
  * @param onClick Opens the entry's details (Figma node 9708:105260). Null leaves the row inert —
  * the wallet's preview and the full history both pass one, but a row can also be drawn purely as a
  * summary.
@@ -56,14 +60,15 @@ fun ActivityFeedRow(
             verticalArrangement = Arrangement.spacedBy(CodeTheme.dimens.grid.x1),
         ) {
             Text(
-                text = item.title,
+                text = withdrawalTitle(item) ?: item.title,
                 style = CodeTheme.typography.textMedium,
                 color = CodeTheme.colors.textMain,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+            val time = formatActivityTimestamp(item.timestamp)
             Text(
-                text = formatActivityTimestamp(item.timestamp),
+                text = withdrawalSubtitleLead(item)?.let { moneyActivitySubtitle(it, time) } ?: time,
                 style = CodeTheme.typography.textSmall,
                 color = CodeTheme.colors.textSecondary,
             )

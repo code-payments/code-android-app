@@ -6,6 +6,7 @@ import com.flipcash.app.analytics.FlipcashAnalytics
 import com.flipcash.app.tokens.TokenCoordinator
 import com.flipcash.app.userflags.UserFlagsCoordinator
 import com.flipcash.services.user.UserManager
+import com.flipcash.shared.payments.withdrawal.LegacyWithdrawalGuard
 import com.getcode.manager.BottomBarManager
 import com.getcode.opencode.controllers.TransactionOperations
 import com.getcode.opencode.exchange.Exchange
@@ -66,6 +67,7 @@ class WithdrawalViewModelErrorTest {
             activityFeedCoordinator = activityFeedCoordinator,
             analytics = analytics,
             tokenCoordinator = tokenCoordinator,
+            withdrawalGuard = mockk<LegacyWithdrawalGuard>(relaxed = true),
             dispatchers = dispatchers,
         )
     }

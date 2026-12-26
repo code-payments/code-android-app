@@ -1,0 +1,85 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Withdraw to Wallet v2. Copy as drawn, mixed apostrophes included. -->
+    <string name="withdrawV2_amount_title">Amount to Withdraw</string>
+    <string name="withdrawV2_amount_next">Next</string>
+    <string name="withdrawV2_amount_enterUpTo">Enter up to %1$s</string>
+    <string name="withdrawV2_amount_minimum">Minimum withdrawal %1$s</string>
+    <string name="withdrawV2_amount_tooSmall_title">Withdrawal Amount Too Small</string>
+    <string name="withdrawV2_amount_tooSmall_body">Your withdrawal amount is too small to cover the fee. Please try a different amount</string>
+
+    <string name="withdrawV2_address_title">Withdraw to Wallet</string>
+    <string name="withdrawV2_address_heading">You’ll receive USDC on Solana</string>
+    <string name="withdrawV2_address_body">In your wallet or exchange, choose Receive or Deposit. Copy your address for USDC on Solana.</string>
+    <string name="withdrawV2_address_label">Solana address</string>
+    <string name="withdrawV2_address_placeholder">Enter address</string>
+    <string name="withdrawV2_address_paste">Paste</string>
+    <string name="withdrawV2_address_clear">Clear</string>
+    <string name="withdrawV2_address_noWallet">I Don’t Have a Wallet</string>
+    <string name="withdrawV2_address_next">Next</string>
+    <string name="withdrawV2_address_checking">Checking address…</string>
+    <string name="withdrawV2_address_valid">Valid Solana address</string>
+    <string name="withdrawV2_address_invalid">That isn’t a valid Solana address. Check it and try again.</string>
+    <string name="withdrawV2_address_tokenAccount">That’s a token account. Enter your wallet’s main address.</string>
+    <string name="withdrawV2_address_checkFailed">Couldn’t check this address. Try again.</string>
+    <string name="withdrawV2_address_retry">Retry</string>
+
+    <string name="withdrawV2_tray_wallet_title">You’ll Need a Wallet</string>
+    <string name="withdrawV2_tray_wallet_body">To withdraw, you’ll need a wallet or exchange that accepts USDC on Solana. You can keep your money in Flipcash until you’re ready.</string>
+    <string name="withdrawV2_tray_ok">OK</string>
+
+    <string name="withdrawV2_tray_larger_title">Enter a Larger Amount</string>
+    <string name="withdrawV2_tray_larger_body">The %1$s fee covers your entire %2$s withdrawal. Enter a larger amount to continue.</string>
+    <string name="withdrawV2_tray_larger_cancel">Cancel</string>
+    <string name="withdrawV2_tray_larger_change">Change Amount</string>
+
+    <string name="withdrawV2_review_title">Review Withdrawal</string>
+    <string name="withdrawV2_review_toAddress">To Solana address</string>
+    <string name="withdrawV2_review_amount">Withdrawal amount</string>
+    <string name="withdrawV2_review_conversionFees">Conversion fees</string>
+    <string name="withdrawV2_review_conversionFeesInfo">About conversion fees</string>
+    <string name="withdrawV2_review_fee">Less fee</string>
+    <string name="withdrawV2_review_receive">You receive</string>
+    <string name="withdrawV2_review_estimatedReceive">Estimated to receive</string>
+    <string name="withdrawV2_review_warning">Withdrawals are irreversible once sent</string>
+    <string name="withdrawV2_review_swipe">Swipe to Withdraw</string>
+    <string name="withdrawV2_submit_retry">Swipe didn\'t go through. Swipe again to retry.</string>
+    <string name="withdrawV2_review_updating">Updating quote…</string>
+    <string name="withdrawV2_review_updated">Updated</string>
+    <string name="withdrawV2_review_changed_title">Receive amount changed</string>
+    <string name="withdrawV2_review_changed_body">Updated from %1$s to %2$s USDC (%3$s). Accept the new amount to continue.</string>
+    <string name="withdrawV2_review_accept">Accept New Amount</string>
+
+    <string name="withdrawV2_breakdown_title">Withdrawal Amount</string>
+    <string name="withdrawV2_breakdown_lead">Your Dollars are used first, then your other currencies from smallest balance to largest</string>
+    <string name="withdrawV2_breakdown_dollars">Dollars</string>
+    <string name="withdrawV2_breakdown_partial">%1$s of %2$s</string>
+
+    <string name="withdrawV2_tray_fees_title">Conversion Fees</string>
+    <string name="withdrawV2_tray_fees_body">A %1$s conversion fee applies when you convert currencies to Dollars</string>
+    <!-- Withdraw to Wallet v2: submit, receipt and failures (4.1 to 4.4). -->
+    <string name="withdrawV2_submit_submitting">Submitting withdrawal…</string>
+    <string name="withdrawV2_submit_processing_title">Still Processing</string>
+    <string name="withdrawV2_submit_processing_body">This is taking longer than usual. Your withdrawal will show in Recent Activity once it settles.</string>
+    <string name="withdrawV2_submit_processing_done">Done</string>
+    <string name="withdrawV2_submit_processing_check">Check Status</string>
+    <string name="withdrawV2_submit_rate_title">Rate Unavailable</string>
+    <string name="withdrawV2_submit_rate_body">Couldn\'t get a fresh rate. Please try again.</string>
+    <string name="withdrawV2_submit_cancel">Cancel</string>
+    <string name="withdrawV2_submit_tryAgain">Try Again</string>
+    <string name="withdrawV2_submit_balance_title">Insufficient Balance</string>
+    <string name="withdrawV2_submit_balance_body">Your balance changed before this withdrawal could be sent.</string>
+    <string name="withdrawV2_submit_changeAmount">Change Amount</string>
+    <string name="withdrawV2_submit_failed_title">Couldn’t Complete Withdrawal</string>
+    <string name="withdrawV2_submit_failed_body">Please try again.</string>
+    <string name="withdrawV2_submit_done">Done</string>
+    <string name="withdrawV2_pending_title">Another Transaction Is Pending</string>
+    <string name="withdrawV2_pending_body">A pending transaction has to finish before you can make this withdrawal. Try again later.</string>
+    <string name="withdrawV2_submit_partial_title">Withdrawal Couldn\'t Be Sent</string>
+    <string name="withdrawV2_submit_partial_body">Some currencies were converted to Dollars, and your money is safe in Flipcash. Review your updated balance to try again.</string>
+    <string name="withdrawV2_submit_partial_review">Review Again</string>
+    <string name="withdrawV2_receipt_title">Withdrawal Sent</string>
+    <string name="withdrawV2_receipt_amount">%1$s USDC</string>
+    <string name="withdrawV2_receipt_sentTo">Sent on Solana to %1$s</string>
+    <string name="withdrawV2_receipt_done">Done</string>
+</resources>

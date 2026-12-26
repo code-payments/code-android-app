@@ -14,4 +14,7 @@ dependencies {
 
     implementation(libs.bundles.hilt)
     ksp(libs.bundles.hilt.compiler)
+
+    testImplementation(libs.kotlinx.coroutines.test)
+    testImplementation(libs.mockk)
 }

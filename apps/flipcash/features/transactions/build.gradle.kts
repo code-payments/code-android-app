@@ -9,6 +9,7 @@ android {
 dependencies {
     testImplementation(kotlin("test"))
     testImplementation(libs.bundles.unit.testing)
+    testImplementation(libs.robolectric)
     testImplementation(project(":ui:resources:test-fixtures"))
     testImplementation(libs.mockito.kotlin)
 

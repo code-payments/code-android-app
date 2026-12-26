@@ -151,11 +151,32 @@ sealed interface MessageMetadata {
     /**
      * @param swapMetadata When the withdrawal was executed as a swap, the metadata for that swap;
      * null for a plain withdrawal.
+     * @param swapState The server's deprecated per-withdrawal swap state, kept as a fallback for a
+     * notification whose [swapMetadata] is missing or reads [SwapState.UNKNOWN]. Null when the
+     * server sent no such state, and defaulted so a row persisted before this field existed still
+     * decodes. Read it through [effectiveSwapState], never directly.
+     * @param feeCarried Whether the server sent a readable fee for the swap. False when the fee was
+     * unset or unreadable, so [SwappedCryptoMetadata.fee] is only a placeholder; an explicit zero
+     * fee is carried. Defaulted so a row persisted before this field existed still decodes, as
+     * carried.
      */
     @Serializable
     data class WithdrewCrypto(
         val swapMetadata: SwappedCryptoMetadata? = null,
-    ) : MessageMetadata
+        val swapState: SwapState? = null,
+        val feeCarried: Boolean = true,
+    ) : MessageMetadata {
+        /**
+         * What the entry knows about its swap: the swap metadata's own state when it is a known
+         * one, else the deprecated state, else [SwapState.UNKNOWN] when swap metadata arrived but
+         * could not be read, else null (a legacy withdrawal that never carried a swap).
+         */
+        val effectiveSwapState: SwapState?
+            get() = swapMetadata?.swapState?.takeIf { it != SwapState.UNKNOWN }
+                ?: swapState?.takeIf { it != SwapState.UNKNOWN }
+                ?: swapMetadata?.let { SwapState.UNKNOWN }
+                ?: swapState
+    }
 
     @Serializable
     data object DepositedCrypto : MessageMetadata

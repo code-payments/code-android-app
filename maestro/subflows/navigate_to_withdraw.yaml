@@ -1,25 +1,12 @@
-# Wallet → Withdraw Dollars → pick Dollars → (USDC path) → amount entry.
+# Money tab → Withdraw → amount entry (Withdraw v2).
 appId: com.flipcash.app.android
 ---
-# Withdraw Dollars is a wallet action tile now, below the card deck and recent activity.
+# Withdraw is a button in Money's header. Tapping it opens v2 on the amount keypad; the
+# currency picker and the "Withdraw as USDC" step of the earlier flow are gone. The button is
+# disabled with nothing to withdraw, so this needs an account holding more than the flat fee.
 - runFlow: navigate_to_wallet.yaml
-- runFlow:
-    file: ../helpers/scroll_wallet_to_tile.yaml
-    env:
-      TILE: "Withdraw Dollars"
-- tapOn: "Withdraw Dollars"
-# No preselected mint, so the flow opens on the currency picker.
+- tapOn: "Withdraw"
 - extendedWaitUntil:
     visible:
-      id: withdrawal_screen
-    timeout: 8000
-- tapOn: "Dollars"
-- extendedWaitUntil:
-    visible:
-      text: "Withdraw as USDC"
-    timeout: 8000
-- tapOn: "Next"
-- extendedWaitUntil:
-    visible:
-      id: withdraw_entry_screen
+      id: keypad_0
     timeout: 8000

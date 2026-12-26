@@ -18,6 +18,8 @@ import com.flipcash.app.userflags.UserFlagsCoordinator
 import com.flipcash.features.withdrawal.R
 import com.flipcash.libs.coroutines.DispatcherProvider
 import com.flipcash.services.user.UserManager
+import com.flipcash.shared.payments.withdrawal.LegacyWithdrawalGuard
+import com.flipcash.shared.payments.withdrawal.blockedByPendingTransaction
 import com.flipcash.shared.amountentry.AmountEntryDelegate
 import com.flipcash.shared.amountentry.AmountEntryLabel
 import com.flipcash.shared.amountentry.AmountEntryStyle
@@ -25,6 +27,7 @@ import com.getcode.manager.BottomBarAction
 import com.getcode.manager.BottomBarManager
 import com.getcode.opencode.controllers.TransactionOperations
 import com.getcode.opencode.exchange.Exchange
+import com.getcode.opencode.internal.solana.model.SwapId
 import com.getcode.opencode.exchange.VerifiedFiat
 import com.getcode.opencode.exchange.VerifiedFiatCalculator
 import com.getcode.opencode.model.financial.Fiat
@@ -79,6 +82,7 @@ internal class WithdrawalViewModel @Inject constructor(
     activityFeedCoordinator: ActivityFeedCoordinator,
     analytics: FlipcashAnalytics,
     private val tokenCoordinator: TokenCoordinator,
+    private val withdrawalGuard: LegacyWithdrawalGuard,
     dispatchers: DispatcherProvider,
 ) : BaseViewModel<WithdrawalViewModel.State, WithdrawalViewModel.Event>(
     initialState = State(),
@@ -558,12 +562,23 @@ internal class WithdrawalViewModel @Inject constructor(
                     )
                 } ?: LocalFiat.fromUsd(0.00.toFiat(), rate = amount.localFiat.rate)
 
+                // A withdrawal already listed for this destination owner, from here or from the Money flow, blocks
+                // this one whatever its amount. Nothing is created, retried or adopted: once the listing clears
+                // the person confirms again. The list is only what awaits a client action, so this narrows the
+                // window between two withdrawals without closing it.
+                withdrawalGuard.check(owner, rawDestination).onFailure { error ->
+                    return@mapNotNull Result.failure<SwapId>(error)
+                }
+
                 transactionController.withdrawUsdf(
                     amount = amount,
                     owner = owner,
                     destination = resolvedDestination,
                     destinationOwner = rawDestination,
                     fee = fee,
+                    // The session this confirmation started under, by instance: funding stops if it ends,
+                    // even when the same account signs in again.
+                    mayFund = { userManager.accountCluster === owner },
                 )
             }.onResult(
                 onSuccess = {
@@ -585,10 +600,20 @@ internal class WithdrawalViewModel @Inject constructor(
                         TransferEvents.withdrawal(AnalyticsState.FAILURE, stateFlow.value.selectedAmount.localFiat.analytics, it.analytics)
                     )
                     dispatchEvent(Event.UpdateWithdrawalState(loading = false))
-                    BottomBarManager.showError(
-                        title = resources.getString(R.string.error_title_failedWithdrawal),
-                        message = resources.getString(R.string.error_description_failedWithdrawal)
-                    )
+                    // A listed withdrawal to this owner, or a pending entry the list can't read, is a wait, not a
+                    // failure; a list that couldn't be fetched keeps the failed-withdrawal copy. Dismissing
+                    // returns to the amount screen: the person confirms again once it has cleared.
+                    if (it.blockedByPendingTransaction()) {
+                        BottomBarManager.showError(
+                            title = resources.getString(R.string.withdrawV2_pending_title),
+                            message = resources.getString(R.string.withdrawV2_pending_body),
+                        )
+                    } else {
+                        BottomBarManager.showError(
+                            title = resources.getString(R.string.error_title_failedWithdrawal),
+                            message = resources.getString(R.string.error_description_failedWithdrawal)
+                        )
+                    }
                 }
             )
             .launchIn(viewModelScope)

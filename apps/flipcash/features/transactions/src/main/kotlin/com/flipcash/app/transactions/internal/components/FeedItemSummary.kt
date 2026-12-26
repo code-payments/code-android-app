@@ -13,6 +13,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import com.flipcash.app.core.feed.ActivityFeedMessage
 import com.flipcash.app.core.ui.ActivityAmount
+import com.flipcash.shared.transactionhistory.TransactionListItem
+import com.flipcash.shared.transactionhistory.moneyActivitySubtitle
+import com.flipcash.shared.transactionhistory.withdrawalSubtitleLead
+import com.flipcash.shared.transactionhistory.withdrawalTitle
 import com.getcode.theme.CodeTheme
 import com.getcode.ui.core.addIf
 import com.getcode.ui.core.noRippleClickable
@@ -28,16 +32,29 @@ internal fun FeedItemSummary(
     modifier: Modifier = Modifier,
     onViewDetails: () -> Unit,
     onCancel: () -> Unit,
+    /** The withdrawal this entry is, read as Money reads it; null for every other entry. */
+    withdrawal: TransactionListItem? = null,
+    onOpenWithdrawal: () -> Unit = {},
 ) {
+    // A withdrawal opens its Details whether or not the details flag is on; everything else keeps
+    // the flag-gated expansion, or the cancel prompt without it.
+    val isWithdrawal = withdrawal != null
+    val time = message.timestamp.formatRelativeToToday()
+    // The server's "Withdrew" names the debit, written before the swap settled or failed.
+    val title = withdrawal?.let { withdrawalTitle(it) } ?: message.text
+    val subtitle = withdrawal?.let { moneyActivitySubtitle(withdrawalSubtitleLead(it), time) } ?: time
     Row(
         modifier = modifier
-            .addIf(canViewDetails) {
+            .addIf(isWithdrawal) {
+                Modifier.noRippleClickable(onClick = onOpenWithdrawal)
+            }
+            .addIf(!isWithdrawal && canViewDetails) {
                 Modifier.noRippleClickable(
                     enabled = message.isTransaction,
                     onClick = onViewDetails
                 )
             }
-            .addIf(!canViewDetails) {
+            .addIf(!isWithdrawal && !canViewDetails) {
                 Modifier.clickable(
                     enabled = message.canCancel,
                     onClick = onCancel
@@ -53,12 +70,12 @@ internal fun FeedItemSummary(
             modifier = Modifier.weight(1f),
         ) {
             Text(
-                text = message.text,
+                text = title,
                 style = CodeTheme.typography.textMedium,
                 color = CodeTheme.colors.textMain
             )
             Text(
-                text = message.timestamp.formatRelativeToToday(),
+                text = subtitle,
                 style = CodeTheme.typography.textSmall,
                 color = CodeTheme.colors.textSecondary
             )

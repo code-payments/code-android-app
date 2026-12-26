@@ -47,6 +47,8 @@ fun TileButton(
         TileButtonStyle.Centered -> PaddingValues(vertical = CodeTheme.dimens.grid.x6)
         TileButtonStyle.Spread -> PaddingValues(CodeTheme.dimens.grid.x4)
     },
+    /** A disabled tile still draws, but reports itself disabled and ignores taps. */
+    enabled: Boolean = true,
     onClick: () -> Unit,
 ) {
     Box(
@@ -56,7 +58,7 @@ fun TileButton(
                 color = CodeTheme.colors.surfaceVariant,
                 shape = CodeTheme.shapes.extraSmall,
             )
-            .clickable(onClick = onClick)
+            .clickable(enabled = enabled, onClick = onClick)
             .padding(contentPadding),
         contentAlignment = Alignment.Center,
     ) {

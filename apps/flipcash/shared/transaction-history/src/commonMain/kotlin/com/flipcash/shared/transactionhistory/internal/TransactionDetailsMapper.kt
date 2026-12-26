@@ -10,6 +10,9 @@ import com.flipcash.shared.transactionhistory.TransactionDetails
 import com.flipcash.shared.transactionhistory.TransactionKind
 import com.flipcash.shared.transactionhistory.TransactionStatus
 import com.flipcash.shared.transactionhistory.TransactionSubtitles
+import com.flipcash.shared.transactionhistory.WithdrawalSettlement
+import com.flipcash.shared.transactionhistory.settlement
+import com.flipcash.shared.transactionhistory.toStatus
 import com.flipcash.shared.transactionhistory.convertOf
 import com.getcode.opencode.mapper.Mapper
 import com.getcode.opencode.model.financial.Fiat
@@ -49,6 +52,7 @@ internal class TransactionDetailsMapper @Inject constructor(
 
         val counterparty = userIdOf(meta)?.let { profiles[it.hexEncodedString()] }
         val convert = convertOf(meta)
+        val withdrawal = meta as? MessageMetadata.WithdrewCrypto
         val kind = kindOf(meta, msg.text)
         val boost = boostedReactionOf(meta)
         val counterpartyName = counterparty?.displayName?.takeIf { it.isNotBlank() }
@@ -97,13 +101,19 @@ internal class TransactionDetailsMapper @Inject constructor(
             // only that money left or arrived, so there is nothing to put in the To/From row until
             // the notification metadata carries the account.
             account = null,
-            status = statusOf(msg.state, convert?.swapState),
+            status = withdrawal?.settlement(msg.state)?.toStatus()
+                ?: statusOf(msg.state, convert?.swapState),
             exchangeRate = msg.amount?.rate?.fx,
             tokenAmount = tokenAmountOf(msg.amount?.underlyingTokenAmount, token),
-            fee = convert?.fee,
+            // A withdrawal's swap is not a convert, so its fee and destination amount come off the
+            // withdrawal's own swap evidence. `received` is the "Amount sent" row: only once the
+            // swap has confirmed, never beside a pending, failed or unreadable one.
+            fee = convert?.fee ?: withdrawal?.takeIf { it.feeCarried }?.swapMetadata?.fee,
             // A pending swap has no destination amount yet, which is exactly when the row is left
             // out rather than shown as zero.
-            received = convert?.toAmount?.nativeAmount,
+            received = convert?.toAmount?.nativeAmount
+                ?: withdrawal?.takeIf { it.settlement(msg.state) == WithdrawalSettlement.Completed }
+                    ?.swapMetadata?.toAmount?.nativeAmount,
             canCancel = (meta as? MessageMetadata.IndirectlySentCrypto)?.canCancel == true,
             // The counterpart action opens a conversation or a profile, and both need somebody to
             // open it with.

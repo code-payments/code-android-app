@@ -20,6 +20,7 @@ internal class SwapFunding @Inject constructor(
         scope: CoroutineScope,
         owner: AccountCluster,
         request: StatefulSwapRequest,
+        mayFund: () -> Boolean = { true },
     ): Result<IntentType> = fund(
         scope = scope,
         owner = owner,
@@ -28,11 +29,13 @@ internal class SwapFunding @Inject constructor(
         amount = request.totalTransferAmount,
         from = request.route.sourceMint,
         verifiedState = request.verifiedState,
+        mayFund = mayFund,
     )
 
     /**
      * Submits the funding intent [intentId] moving [amount] of [from] out of [sourceCluster] into
-     * the swap's PDA. [amount] is the swap's amount plus its fee.
+     * the swap's PDA. [amount] is the swap's amount plus its fee. [mayFund] can still stop it, as
+     * [IntentExecutor.execute] asks.
      */
     suspend fun fund(
         scope: CoroutineScope,
@@ -42,6 +45,7 @@ internal class SwapFunding @Inject constructor(
         amount: LocalFiat,
         from: Token,
         verifiedState: VerifiedExchangeState,
+        mayFund: () -> Boolean = { true },
     ): Result<IntentType> {
         val fundingIntent = IntentFundSwap.create(
             intentId = intentId,
@@ -52,6 +56,6 @@ internal class SwapFunding @Inject constructor(
         )
 
         val executor = IntentExecutor(transactionApi)
-        return executor.execute(scope, fundingIntent, owner.authority.keyPair)
+        return executor.execute(scope, fundingIntent, owner.authority.keyPair, maySubmit = mayFund)
     }
 }

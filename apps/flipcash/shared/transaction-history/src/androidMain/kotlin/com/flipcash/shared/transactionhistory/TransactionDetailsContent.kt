@@ -72,13 +72,18 @@ fun TransactionDetailsContent(
     onCancel: () -> Unit = { },
     iconOverride: @Composable ((Any?) -> Any?) = { it },
 ) {
+    // A withdrawal's Details carry only what the feed does: no exchange rate, token quantity or
+    // id, and a title that names it.
+    val isWithdrawal = details.kind == TransactionKind.Withdraw
     Column(
         modifier = modifier
             .fillMaxSize()
             .background(CodeTheme.colors.backgroundMain),
     ) {
         AppBarWithTitle(
-            title = stringResource(R.string.title_txnDetails),
+            title = stringResource(
+                if (isWithdrawal) R.string.title_txnDetails_withdrawalDetails else R.string.title_txnDetails
+            ),
             titleAlignment = Alignment.CenterHorizontally,
             onBackIconClicked = onBack,
             endContent = {
@@ -105,9 +110,12 @@ fun TransactionDetailsContent(
         ) {
             Header(details = details, iconOverride = iconOverride)
 
-            DetailCard(details = details)
-
-            IdCard(id = details.id, onCopyId = onCopyId)
+            if (isWithdrawal) {
+                WithdrawalCard(details = details)
+            } else {
+                DetailCard(details = details)
+                IdCard(id = details.id, onCopyId = onCopyId)
+            }
 
             if (details.boostedReaction != null) {
                 FlipcashButton(
@@ -296,6 +304,52 @@ private fun DetailCard(details: TransactionDetails, modifier: Modifier = Modifie
             label = stringResource(R.string.label_txnDetails_status),
             amount = composeStringResource(details.status.labelRes),
         )
+    }
+}
+
+/**
+ * A withdrawal's rows: its status, when, and the amount entered, then the fee and the amount sent
+ * only when the entry carries them. "Processing" is the word for a pending one, and the result row
+ * is the mapper's to leave out until the swap has confirmed.
+ */
+@Composable
+private fun WithdrawalCard(details: TransactionDetails, modifier: Modifier = Modifier) {
+    DetailsCard(modifier = modifier) {
+        ReceiptLineItem(
+            modifier = Modifier.fillMaxWidth(),
+            label = stringResource(R.string.label_txnDetails_status),
+            amount = if (details.status == TransactionStatus.Pending) {
+                stringResource(R.string.label_activity_processing)
+            } else {
+                composeStringResource(details.status.labelRes)
+            },
+        )
+        ReceiptLineItem(
+            modifier = Modifier.fillMaxWidth(),
+            label = stringResource(R.string.label_txnDetails_date),
+            amount = details.timestamp.format("MMM d, yyyy '·' h:mm a"),
+        )
+        details.amount?.let {
+            ReceiptLineItem(
+                modifier = Modifier.fillMaxWidth(),
+                label = stringResource(R.string.label_txnDetails_withdrawalAmount),
+                amount = it.inDisplayCurrency().formatted(),
+            )
+        }
+        details.fee?.let {
+            ReceiptLineItem(
+                modifier = Modifier.fillMaxWidth(),
+                label = stringResource(R.string.label_txnDetails_fee),
+                amount = it.inDisplayCurrency().formatted(),
+            )
+        }
+        details.received?.let {
+            ReceiptLineItem(
+                modifier = Modifier.fillMaxWidth(),
+                label = stringResource(R.string.label_txnDetails_amountSent),
+                amount = it.inDisplayCurrency().formatted(),
+            )
+        }
     }
 }
 

@@ -353,6 +353,21 @@ class ScriptedPaymentTest {
     }
 
     @Test
+    fun `a payment run's held price stream is never pinged`() {
+        val pinging = ScriptedServer(armed, pingMillis = 20) { violations += it }
+        try {
+            val out = Replies()
+            pinging.handle(rates, out)
+            val opening = out.messages.size
+            Thread.sleep(200)
+            assertEquals(opening, out.messages.size)
+            assertEquals(0 to 0, pinging.openLiveStreams)
+        } finally {
+            pinging.shutdown()
+        }
+    }
+
+    @Test
     fun `half-closing after the signatures still settles on release`() {
         assertEquals(Status.Code.OK, halfClosed(cancel = false))
         assertEquals(15_000_000L, balance())

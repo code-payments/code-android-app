@@ -130,4 +130,80 @@ class ActivityFeedMessageTest {
         val json = """{"type":"com.flipcash.app.core.feed.MessageMetadata.WithdrewCrypto"}"""
         assertEquals(MessageMetadata.WithdrewCrypto(swapMetadata = null), MessageMetadata.from(json))
     }
+
+    // --- Withdrawal swap evidence ---
+
+    private fun withdrawalSwap(state: SwapState) = SwappedCryptoMetadata(
+        from = LocalFiat(usdf = Fiat(quarks = 5_000_000L), nativeAmount = Fiat(fiat = 5.0)),
+        toMint = PublicKey(ByteArray(32) { it.toByte() }.toList()),
+        toAmount = null,
+        fee = Fiat(fiat = 0.1),
+        swapState = state,
+    )
+
+    // The three readings a withdrawal can have must stay distinct all the way through persistence.
+    @Test
+    fun withdrawalKeepsUnknownAndAbsentApartAcrossARoundTrip() {
+        val unknown: MessageMetadata = MessageMetadata.WithdrewCrypto(withdrawalSwap(SwapState.UNKNOWN))
+        val legacy: MessageMetadata = MessageMetadata.WithdrewCrypto()
+        val deprecatedOnly: MessageMetadata = MessageMetadata.WithdrewCrypto(swapState = SwapState.FAILED)
+
+        val unknownBack = MessageMetadata.from(Json.encodeToString(unknown)) as MessageMetadata.WithdrewCrypto
+        val legacyBack = MessageMetadata.from(Json.encodeToString(legacy)) as MessageMetadata.WithdrewCrypto
+        val deprecatedBack = MessageMetadata.from(Json.encodeToString(deprecatedOnly)) as MessageMetadata.WithdrewCrypto
+
+        assertEquals(SwapState.UNKNOWN, unknownBack.effectiveSwapState)
+        assertNull(legacyBack.effectiveSwapState)
+        assertEquals(SwapState.FAILED, deprecatedBack.effectiveSwapState)
+    }
+
+    // A swap withdrawal persisted before `swapState` existed (the literal JSON below has no such
+    // key) still decodes with its swap intact.
+    @Test
+    fun withdrawalPersistedBeforeTheDeprecatedStateFieldStillDecodes() {
+        val swapJson = Json.encodeToString(withdrawalSwap(SwapState.PENDING))
+        val json = """{"type":"com.flipcash.app.core.feed.MessageMetadata.WithdrewCrypto","swapMetadata":$swapJson}"""
+
+        val decoded = MessageMetadata.from(json) as MessageMetadata.WithdrewCrypto
+
+        assertEquals(withdrawalSwap(SwapState.PENDING), decoded.swapMetadata)
+        assertNull(decoded.swapState)
+        assertEquals(SwapState.PENDING, decoded.effectiveSwapState)
+    }
+
+    @Test
+    fun effectiveSwapStatePrefersAKnownMetadataStateThenTheDeprecatedOne() {
+        // A known metadata state wins over the deprecated one.
+        assertEquals(
+            SwapState.SUCCEEDED,
+            MessageMetadata.WithdrewCrypto(withdrawalSwap(SwapState.SUCCEEDED), SwapState.FAILED).effectiveSwapState,
+        )
+        // An unknown metadata state falls back to the deprecated one.
+        assertEquals(
+            SwapState.FAILED,
+            MessageMetadata.WithdrewCrypto(withdrawalSwap(SwapState.UNKNOWN), SwapState.FAILED).effectiveSwapState,
+        )
+        // No metadata at all falls back to the deprecated one.
+        assertEquals(
+            SwapState.PENDING,
+            MessageMetadata.WithdrewCrypto(null, SwapState.PENDING).effectiveSwapState,
+        )
+        // Unreadable evidence stays unknown, never absent.
+        assertEquals(
+            SwapState.UNKNOWN,
+            MessageMetadata.WithdrewCrypto(withdrawalSwap(SwapState.UNKNOWN), null).effectiveSwapState,
+        )
+        // A legacy withdrawal carries no evidence.
+        assertNull(MessageMetadata.WithdrewCrypto(null, null).effectiveSwapState)
+    }
+
+    // Characterises the downgrade path: a swap state name this build does not know collapses the
+    // whole metadata, which is why the service layer only ever persists names the client knows.
+    @Test
+    fun anUnknownPersistedSwapStateNameCollapsesToUnknownMetadata() {
+        val swapJson = Json.encodeToString(withdrawalSwap(SwapState.PENDING)).replace("PENDING", "FUTURE_STATE")
+        val json = """{"type":"com.flipcash.app.core.feed.MessageMetadata.WithdrewCrypto","swapMetadata":$swapJson}"""
+
+        assertEquals(MessageMetadata.Unknown, MessageMetadata.from(json))
+    }
 }

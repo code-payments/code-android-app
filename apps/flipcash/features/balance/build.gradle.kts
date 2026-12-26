@@ -46,6 +46,7 @@ kotlin {
             implementation(libs.bundles.compose)
             implementation(libs.compose.paging)
             implementation(project(":apps:flipcash:shared:featureflags"))
+            implementation(project(":apps:flipcash:shared:payments"))
             implementation(project(":libs:datetime"))
             implementation(project(":libs:messaging"))
             implementation(project(":libs:permissions:bindings"))

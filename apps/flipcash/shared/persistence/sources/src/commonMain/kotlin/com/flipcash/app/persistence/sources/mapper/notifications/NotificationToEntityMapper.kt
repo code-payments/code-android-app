@@ -75,7 +75,11 @@ class MetadataMapper @Inject constructor(): Mapper<NotificationMetadata?, Messag
             is NotificationMetadata.ReceivedCrypto -> MessageMetadata.ReceivedCrypto(from.phoneNumber, from.userId, from.boostedReaction, from.requestedPayment, from.returnedPayment)
             is NotificationMetadata.IndirectlySentCrypto -> MessageMetadata.IndirectlySentCrypto(from.creator, from.canCancel)
             NotificationMetadata.Unknown -> MessageMetadata.Unknown
-            is NotificationMetadata.WithdrewCrypto -> MessageMetadata.WithdrewCrypto(from.swapMetadata?.toMessage())
+            is NotificationMetadata.WithdrewCrypto -> MessageMetadata.WithdrewCrypto(
+                from.swapMetadata?.toMessage(),
+                from.swapState?.toMessage(),
+                from.feeCarried,
+            )
             NotificationMetadata.DepositedCrypto -> MessageMetadata.DepositedCrypto
             NotificationMetadata.BoughtToken -> MessageMetadata.BoughtToken
             NotificationMetadata.SoldToken -> MessageMetadata.SoldToken
@@ -90,14 +94,16 @@ class MetadataMapper @Inject constructor(): Mapper<NotificationMetadata?, Messag
             toMint = toMint,
             toAmount = toAmount,
             fee = fee,
-            swapState = when (swapState) {
-                ServiceSwapState.UNKNOWN -> MessageSwapState.UNKNOWN
-                ServiceSwapState.PENDING -> MessageSwapState.PENDING
-                ServiceSwapState.SUCCEEDED -> MessageSwapState.SUCCEEDED
-                ServiceSwapState.FAILED -> MessageSwapState.FAILED
-                ServiceSwapState.NONE -> MessageSwapState.NONE
-            },
+            swapState = swapState.toMessage(),
         )
+
+    private fun ServiceSwapState.toMessage(): MessageSwapState = when (this) {
+        ServiceSwapState.UNKNOWN -> MessageSwapState.UNKNOWN
+        ServiceSwapState.PENDING -> MessageSwapState.PENDING
+        ServiceSwapState.SUCCEEDED -> MessageSwapState.SUCCEEDED
+        ServiceSwapState.FAILED -> MessageSwapState.FAILED
+        ServiceSwapState.NONE -> MessageSwapState.NONE
+    }
 }
 
 private data class AmountHolder(

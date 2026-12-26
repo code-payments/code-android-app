@@ -133,7 +133,7 @@ maestro/run.sh maestro/tipping_setup.yaml
 - `account_navigation.yaml` — You tab → Settings (the gear)
 - `wallet_token_info.yaml` — wallet → token info + market-cap chart
 - `discovery_leaderboard.yaml` — Money → "N currencies" → Currency Leaderboard tile → leaderboard → token info
-- `withdraw.yaml` — wallet → Withdraw Dollars → USDC → amount entry (fund-safe)
+- `withdraw.yaml` — Money → Withdraw → amount keypad (fund-safe; needs more than the flat fee)
 - `deposit.yaml` — wallet → Add Dollars → Other Wallet → USDC deposit (fund-safe)
 - `tipping_setup.yaml` — create account → set up tip card → tip card renders
 - `tip_chat.yaml` — open the tip conversation from the Chats tab and send a message
