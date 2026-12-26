@@ -55,8 +55,11 @@ sealed interface StoredWithdrawal {
  *
  * Every write reads the record again and changes it in one step that no other write can come between. One that
  * returned true survives the app being killed: it was synced to a scratch file, which then took the record's place.
- * The folder isn't synced after that, so a power loss can bring back the record from before the write. What the
- * lookups find on the server then settles its swap in flight.
+ * The folder isn't synced after that, so a phone that loses power or restarts without shutting down can bring back
+ * an older record, or none: on f2fs, whatever the file held at the last checkpoint. When that record names the swap
+ * in flight, what the lookups find on the server settles it. When it doesn't, nothing on the phone knows the swap.
+ * The attempt then ends as not sent, or nothing is shown, though its funding may have been signed, and only the
+ * balance checks stand in the way of a second withdrawal.
  *
  * What the record says about paying a swap ([WithdrawalSwapFunding]) is only changed by [allowFunding] and [letGo].
  * A copy read before one of them still names the same record, and saving it leaves that as it is.
