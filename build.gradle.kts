@@ -103,3 +103,43 @@ tasks.register("flipcashTestDebug") {
     // Fails on colour literals outside ui/theme (-Pflipcash.colourLiterals.strict=false only warns).
     dependsOn("checkColourLiterals")
 }
+
+// ---- CI shards of flipcashTestDebug ----
+// The pull_request "Unit tests" job runs `flipcashTestShard1..N` in parallel instead of
+// `flipcashTestDebug`. `.github/ci/unit-test-shards.txt` assigns each module's test task and each
+// extra check to one shard; `scripts/ci/check-unit-test-shards.py` fails CI when a task is in no
+// shard or in two. Entries for modules that no longer have a test task are skipped here (so a stale
+// line cannot break an unrelated build) and reported by that script.
+val unitTestShardAssignments: Map<Int, List<String>> = providers
+    .fileContents(layout.projectDirectory.file(".github/ci/unit-test-shards.txt"))
+    .asText
+    .orElse("")
+    .get()
+    .lineSequence()
+    .map { it.substringBefore('#').trim() }
+    .filter { it.isNotEmpty() }
+    .map { it.split(Regex("\\s+")) }
+    .filter { it.size == 2 && it[0].toIntOrNull() != null }
+    .groupBy({ it[0].toInt() }, { it[1] })
+val unitTestTaskNameByModule: Map<String, String> =
+    androidUnitTestModules.associateWith { "testDebugUnitTest" } +
+        jvmUnitTestModules.associateWith { "test" } +
+        kmpUnitTestModules.associateWith { "testAndroidHostTest" }
+unitTestShardAssignments.forEach { (shard, keys) ->
+    tasks.register("flipcashTestShard$shard") {
+        description = "CI shard $shard of flipcashTestDebug (see .github/ci/unit-test-shards.txt)"
+        keys.forEach { key ->
+            when (key) {
+                "extra:build-logic-tests" ->
+                    dependsOn(gradle.includedBuild("build-logic").task(":convention:test"))
+                "extra:analytics-events-page" -> dependsOn(":libs:analytics-events:checkAnalyticsEventsPage")
+                "extra:curve-assets" -> dependsOn(":apps:flipcash:app:checkDebugCurveAssets")
+                "extra:colour-literals" -> dependsOn("checkColourLiterals")
+                // jsNodeTest, kotlinStorePackageLock and generateEmojiList are CLI-level tasks that
+                // exist per module; scripts/ci/unit-test-shard-args.sh adds them to this shard's command.
+                "extra:js-node-tests" -> Unit
+                else -> unitTestTaskNameByModule[key]?.let { dependsOn("$key:$it") }
+            }
+        }
+    }
+}

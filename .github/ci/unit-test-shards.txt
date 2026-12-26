@@ -1,0 +1,109 @@
+# Which CI shard runs each unit-test task of flipcashTestDebug.
+#
+# CI splits the pull_request "Unit tests" job into three parallel shards (.github/workflows/ci.yml).
+# Each line is `<shard> <module or extra>`. A module line runs that module's test task
+# (testDebugUnitTest, testAndroidHostTest or test, whichever settings.gradle.kts picked for it).
+# Every module that flipcashTestDebug tests must appear exactly once;
+# scripts/ci/check-unit-test-shards.py fails the "Unit test shards" job otherwise and names the line to add.
+#
+# Balance: weight = 5 s + 0.054 s per @Test + 8 s when the module uses Robolectric. The 0.054 s comes
+# from :apps:flipcash:features:messenger (2,265 tests, about 123 s on one JVM in CI). It is an estimate,
+# not a per-module timing; re-balance from the shard job durations when they drift.
+# Estimated weight: shard 1 ~495 s, shard 2 ~495 s, shard 3 ~495 s (shard 3 also carries the Node suites).
+
+# Extras that flipcashTestDebug or the old CI step ran besides module tests.
+3 extra:js-node-tests          # generateEmojiList kotlinStorePackageLock jsNodeTest (CLI, see unit-test-shard-args.sh)
+3 extra:build-logic-tests
+3 extra:analytics-events-page
+3 extra:curve-assets
+3 extra:colour-literals
+
+# Shard 1
+1 :apps:flipcash:app
+1 :apps:flipcash:core
+1 :apps:flipcash:core-ui
+1 :apps:flipcash:features:contact-verification
+1 :apps:flipcash:features:login
+1 :apps:flipcash:features:messenger
+1 :apps:flipcash:features:scanner
+1 :apps:flipcash:features:search
+1 :apps:flipcash:scripted
+1 :apps:flipcash:shared:analytics
+1 :apps:flipcash:shared:bills
+1 :apps:flipcash:shared:contacts
+1 :apps:flipcash:shared:invite
+1 :apps:flipcash:shared:ksp
+1 :apps:flipcash:shared:payments
+1 :apps:flipcash:shared:persistence:sources
+1 :apps:flipcash:shared:phone
+1 :apps:flipcash:shared:session
+1 :apps:flipcash:shared:tipping
+1 :apps:flipcash:shared:transaction-history
+1 :libs:codes:kikcode
+1 :libs:datetime
+1 :libs:emojis
+1 :libs:encryption:base58
+1 :libs:encryption:utils
+1 :libs:reporting
+1 :libs:wire-canonical
+1 :services:opencode-model
+
+# Shard 2
+2 :apps:flipcash:features:cash
+2 :apps:flipcash:features:deposit
+2 :apps:flipcash:features:menu
+2 :apps:flipcash:features:myaccount
+2 :apps:flipcash:features:tipping
+2 :apps:flipcash:features:transactions
+2 :apps:flipcash:features:user-profile
+2 :apps:flipcash:shared:amount-entry
+2 :apps:flipcash:shared:appsettings
+2 :apps:flipcash:shared:authentication
+2 :apps:flipcash:shared:blob
+2 :apps:flipcash:shared:chat
+2 :apps:flipcash:shared:chat-ui
+2 :apps:flipcash:shared:common-ui
+2 :apps:flipcash:shared:notifications
+2 :apps:flipcash:shared:onramp:deeplinks
+2 :apps:flipcash:shared:persistence:db
+2 :apps:flipcash:shared:persistence:provider
+2 :apps:flipcash:shared:shareable
+2 :apps:flipcash:shared:theme
+2 :apps:flipcash:shared:tokens
+2 :apps:flipcash:shared:workers
+2 :libs:analytics-events
+2 :libs:biometrics
+2 :libs:crypto:solana
+2 :libs:currency-math:discrete-curve
+2 :libs:logging
+2 :libs:network:connectivity:public
+2 :libs:parcelable
+
+# Shard 3
+3 :apps:flipcash:features:backupkey
+3 :apps:flipcash:features:balance
+3 :apps:flipcash:features:chat-list
+3 :apps:flipcash:features:currency-creator
+3 :apps:flipcash:features:lab
+3 :apps:flipcash:features:notification-status
+3 :apps:flipcash:features:tokens
+3 :apps:flipcash:features:withdrawal
+3 :apps:flipcash:shared:accesskey
+3 :apps:flipcash:shared:appupdates
+3 :apps:flipcash:shared:blocklist
+3 :apps:flipcash:shared:featureflags
+3 :apps:flipcash:shared:funding
+3 :apps:flipcash:shared:onramp:coinbase
+3 :apps:flipcash:shared:router
+3 :apps:flipcash:shared:userflags
+3 :libs:currency-math
+3 :libs:encryption:hmac
+3 :libs:encryption:keys
+3 :libs:encryption:sha256
+3 :libs:encryption:sha512
+3 :libs:logging:grpc
+3 :libs:network:coinbase:onramp
+3 :libs:text-format
+3 :services:flipcash
+3 :services:opencode
+3 :services:opencode-solana
