@@ -19,6 +19,7 @@ import com.getcode.opencode.internal.solana.model.SwapId
 import com.getcode.opencode.model.accounts.AccountCluster
 import com.getcode.opencode.model.accounts.AccountInfo
 import com.getcode.opencode.model.accounts.AccountType
+import com.getcode.opencode.model.core.errors.SubmitIntentError
 import com.getcode.opencode.model.financial.CurrencyCode
 import com.getcode.opencode.model.financial.Fiat
 import com.getcode.opencode.model.financial.Rate
@@ -82,19 +83,29 @@ class SignedWithdrawalTransport(
 
     private val transactions = mockk<TransactionOperations> {
         coEvery { sell(any(), any(), any(), any(), any(), any()) } coAnswers {
-            signedSells += secondArg<VerifiedFiat>()
-            Result.success(arg(3))
+            signedIfAllowed(arg(5)) {
+                signedSells += secondArg<VerifiedFiat>()
+                Result.success(arg(3))
+            }
         }
         coEvery { withdrawUsdf(any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers {
-            signedSends += firstArg<VerifiedFiat>()
-            Result.success(arg(5))
+            signedIfAllowed(arg(7)) {
+                signedSends += firstArg<VerifiedFiat>()
+                Result.success(arg(5))
+            }
         }
         coEvery { fundSwap(any(), any(), any(), any(), any()) } coAnswers {
-            signedFundings += thirdArg<VerifiedFiat>()
-            fundingIntents += arg<List<Byte>>(3)
-            onFund()
+            signedIfAllowed(arg(4)) {
+                signedFundings += thirdArg<VerifiedFiat>()
+                fundingIntents += arg<List<Byte>>(3)
+                onFund()
+            }
         }
     }
+
+    /** [sign]s once [mayFund] says so, as the network client does. */
+    private suspend fun <T> signedIfAllowed(mayFund: () -> Boolean, sign: suspend () -> Result<T>): Result<T> =
+        if (mayFund()) sign() else Result.failure(SubmitIntentError.Withheld())
 
     private val shipped = OpenCodeWithdrawalTransport(
         transactions = network ?: transactions,
@@ -226,13 +237,14 @@ class SignedWithdrawalTransport(
         sell: ApprovedSell,
         swapId: SwapId,
         fundingIntentId: List<Byte>,
+        mayFund: suspend () -> Boolean,
         willSign: suspend (PricedSell) -> Boolean,
     ): Result<Unit> {
         onDispatch()
         stream()
-        shipped.sell(owner, sell, swapId, fundingIntentId, willSign).onFailure { return Result.failure(it) }
+        shipped.sell(owner, sell, swapId, fundingIntentId, mayFund, willSign).onFailure { return Result.failure(it) }
         if (network != null) return Result.success(Unit)
-        return fake.sell(owner, sell, swapId, fundingIntentId) { true }
+        return fake.sell(owner, sell, swapId, fundingIntentId, mayFund) { true }
     }
 
     override suspend fun withdraw(
@@ -242,26 +254,28 @@ class SignedWithdrawalTransport(
         destinationOwner: PublicKey,
         swapId: SwapId,
         fundingIntentId: List<Byte>,
+        mayFund: suspend () -> Boolean,
     ): Result<Unit> {
         onDispatch()
         stream()
-        shipped.withdraw(owner, send, destination, destinationOwner, swapId, fundingIntentId)
+        shipped.withdraw(owner, send, destination, destinationOwner, swapId, fundingIntentId, mayFund)
             .onFailure { return Result.failure(it) }
         if (network != null) return Result.success(Unit)
-        return fake.withdraw(owner, send, destination, destinationOwner, swapId, fundingIntentId)
+        return fake.withdraw(owner, send, destination, destinationOwner, swapId, fundingIntentId, mayFund)
     }
 
     override suspend fun fund(
         owner: AccountCluster,
         debit: ApprovedDebit,
         fundingIntentId: List<Byte>,
+        mayFund: suspend () -> Boolean,
         willSign: suspend (PricedSell) -> Boolean,
     ): Result<Unit> {
         onDispatch()
         stream()
-        shipped.fund(owner, debit, fundingIntentId, willSign).onFailure { return Result.failure(it) }
+        shipped.fund(owner, debit, fundingIntentId, mayFund, willSign).onFailure { return Result.failure(it) }
         if (network != null) return Result.success(Unit)
-        return fake.fund(owner, debit, fundingIntentId) { true }
+        return fake.fund(owner, debit, fundingIntentId, mayFund) { true }
     }
 
     private fun account(owner: AccountCluster, mint: Mint, quarks: Long) = AccountInfo(

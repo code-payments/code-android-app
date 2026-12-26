@@ -149,6 +149,39 @@ enum class WithdrawalSellState {
 }
 
 /**
+ * What the record says about paying one swap. Only [WithdrawalStore.allowFunding] and [WithdrawalStore.letGo]
+ * change it, so that paying for a swap and giving up on it can never both happen.
+ */
+data class WithdrawalSwapFunding(
+    /**
+     * False from before the server is asked to start the swap, and true from before its funding is signed, for
+     * good. So false says that nothing was signed. Null on a record that predates it, which says nothing.
+     */
+    val maySign: Boolean? = null,
+
+    /** The swap was given up on. Nothing pays for it any more, whatever the server later shows. */
+    val released: Boolean = false,
+) {
+    /** Nothing was signed and nothing will be, so the record only has to be cleared. */
+    internal val isLetGo: Boolean get() = released && maySign == false
+
+    internal companion object {
+        /** A swap nobody has been asked to start yet. */
+        val NotSigned = WithdrawalSwapFunding(maySign = false)
+    }
+}
+
+/** A swap the record names: one of the sales, or the send. */
+internal interface WithdrawalSwapRecord {
+    val swapId: SwapId
+    val fundingIntentId: List<Byte>
+    val funding: WithdrawalSwapFunding
+}
+
+internal fun WithdrawalSwapRecord.isSameSwap(other: WithdrawalSwapRecord): Boolean =
+    swapId == other.swapId && fundingIntentId == other.fundingIntentId
+
+/**
  * A sell of [AuthorizedSell.quarks] under ids chosen before the call. It was priced at [soldUsdMicros],
  * delivering [proceedsUsdMicros]. When it may have been signed at more than one price, these are the ones with
  * the highest fee. [soldUsdMicros] is null on a record written before it was kept. [heldQuarks] of [from] and
@@ -158,26 +191,28 @@ enum class WithdrawalSellState {
  */
 data class WithdrawalSellRecord(
     val from: Mint,
-    val swapId: SwapId,
-    val fundingIntentId: List<Byte>,
+    override val swapId: SwapId,
+    override val fundingIntentId: List<Byte>,
     val quarks: Long,
     val proceedsUsdMicros: Long,
     val heldQuarks: Long,
     val dollarsUsdMicros: Long,
     val state: WithdrawalSellState = WithdrawalSellState.Dispatched,
     val soldUsdMicros: Long? = null,
-) {
+    override val funding: WithdrawalSwapFunding = WithdrawalSwapFunding(),
+) : WithdrawalSwapRecord {
     /** The highest conversion fee it may have been charged; null when the record doesn't say, or can't be right. */
     internal val feeUsdMicros: Long? get() = saleFee(soldUsdMicros, proceedsUsdMicros)
 }
 
 /** The Dollars to USDC withdrawal, under ids chosen before the call. What it signs is the authorization. */
 data class WithdrawalSendRecord(
-    val swapId: SwapId,
-    val fundingIntentId: List<Byte>,
+    override val swapId: SwapId,
+    override val fundingIntentId: List<Byte>,
     /** The Dollars this send was signed for, fee included; null on a record that predates it, which is the approved send. */
     val sendUsdMicros: Long? = null,
-)
+    override val funding: WithdrawalSwapFunding = WithdrawalSwapFunding(),
+) : WithdrawalSwapRecord
 
 /**
  * A swipe and everything it may have started. [sells] is a prefix of the authorised sells: a sell with
@@ -200,6 +235,36 @@ data class WithdrawalAttempt(
         get() = sells.indexOfFirst {
             it.state == WithdrawalSellState.Finalized || it.state == WithdrawalSellState.Settled
         }
+
+    internal val legs: List<WithdrawalSwapRecord> get() = sells + listOfNotNull(withdrawal)
+
+    /** The swap that may still be in flight: the send, or else the last sale until it is known to be final. */
+    internal val inFlight: WithdrawalSwapRecord?
+        get() = withdrawal ?: sells.lastOrNull()?.takeIf { it.state == WithdrawalSellState.Dispatched }
+
+    /** Whether one of its swaps was let go, so nothing more is sold, sent or paid for. */
+    internal val isReleased: Boolean get() = legs.any { it.funding.released }
+
+    /** Whether this is the swipe [other] records, however far each has got. */
+    internal fun isSameSwipe(other: WithdrawalAttempt): Boolean =
+        startedAtMillis == other.startedAtMillis && authorization.id == other.authorization.id
+
+    /** This attempt with [funding] on [swap], which is the last one unless another is named. */
+    internal fun withFunding(funding: WithdrawalSwapFunding, swap: WithdrawalSwapRecord = legs.last()): WithdrawalAttempt =
+        copy(
+            sells = sells.map { if (it.isSameSwap(swap)) it.copy(funding = funding) else it },
+            withdrawal = withdrawal?.let { if (it.isSameSwap(swap)) it.copy(funding = funding) else it },
+        )
+
+    /** This attempt with what [stored] says about paying each swap the two share, whatever this copy of it says. */
+    internal fun caughtUp(stored: WithdrawalAttempt?): WithdrawalAttempt {
+        if (stored == null || !isSameSwipe(stored)) return this
+        fun WithdrawalSwapRecord.stored() = stored.legs.firstOrNull { it.isSameSwap(this) }?.funding ?: funding
+        return copy(
+            sells = sells.map { it.copy(funding = it.stored()) },
+            withdrawal = withdrawal?.let { it.copy(funding = it.stored()) },
+        )
+    }
 }
 
 /**

@@ -765,8 +765,10 @@ class WithdrawalExecutorTest {
     }
 
     @Test
-    fun `an unanswered send the server never shows is never started again`() = runTest {
-        transport.withdrawScripts += Submit.Unanswered(landed = false)
+    fun `an unanswered send that may be paid for and never shows is never started again`() = runTest {
+        transport.withdrawScripts += Submit.Unanswered(landed = true)
+        transport.getSwapMissing = true
+        transport.pendingMissing = true
         val authorization = reviewDollarsOnly()
 
         repeat(4) { assertIs<WithdrawalOutcome.Pending>(submit(authorization, SWIPE + it)) }
@@ -1503,7 +1505,11 @@ class WithdrawalExecutorTest {
     @Test
     fun `an unknown sell outranks the completed one before it`() = runTest {
         transport.sellScripts += Submit.Accept()
-        transport.sellScripts += Submit.Unanswered(landed = false)
+        transport.sellScripts += Submit.Unanswered(landed = true)
+        transport.onSell = {
+            transport.getSwapMissing = transport.sells.size == 2
+            transport.pendingMissing = transport.sells.size == 2
+        }
 
         assertIs<WithdrawalOutcome.Pending>(submit(reviewMixed()))
 

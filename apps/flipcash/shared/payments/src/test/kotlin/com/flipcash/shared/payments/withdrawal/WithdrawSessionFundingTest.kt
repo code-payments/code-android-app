@@ -185,9 +185,14 @@ class WithdrawSessionFundingTest {
         reads = process.transport.reads.toList(),
     )
 
-    /** [end]s the session [process] swiped in, which could pay until now, and returns what it had asked for. */
+    /**
+     * [end]s the session [process] swiped in, and returns what it had asked for. Until now it could pay for the
+     * swap it created, unless that is a sale the record has moved on from.
+     */
     private fun end(how: End, process: Process): Traffic {
-        assertEquals(listOf(true), process.requests.mayFund.map { it() }.distinct(), "the session may pay")
+        val inFlight = store.attempts[owner.withdrawalAccount]?.inFlight?.swapId
+        val created = server.created.single().id
+        assertEquals(listOf(created == inFlight), process.requests.mayFund.map { it() }.distinct(), "the session may pay")
         return traffic(process).also { end(how) }
     }
 
