@@ -93,6 +93,12 @@ class WithdrawalAuthorizer @Inject constructor(
             )
         }
         val dollars = plan.legs.filter { !it.conversion }.sumOf { checkNotNull(it.quarks).soldUsdMicros }
+        // More Dollars than the review saw, on a review that sells, may be an earlier sale's proceeds landing after
+        // the card was drawn: the sales it shows would cover them a second time. Refused on the exact quarks, with no
+        // tolerance and without comparing the sales, which re-size when the reserve moves. Asked before the hold, so
+        // a swipe refused here has not dropped its records.
+        val reviewedDollars = reviewed.balances.firstOrNull { it.id == reviewed.dollarsId }?.quarks ?: 0L
+        if (sells.isNotEmpty() && holdings.dollarsUsdMicros > reviewedDollars) return outdated("funding")
         if (sells.isNotEmpty() && creditLag(owner, stored, holdings.dollarsUsdMicros)) {
             return Result.failure(WithdrawalError.CreditLag())
         }
