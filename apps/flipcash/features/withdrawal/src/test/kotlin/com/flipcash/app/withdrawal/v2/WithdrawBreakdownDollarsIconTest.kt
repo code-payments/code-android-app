@@ -67,6 +67,15 @@ class WithdrawBreakdownDollarsIconTest {
     }
 
     @Test
+    fun `a Dollars row whose cached image fails to load falls back to the bundled coin`() {
+        // Nothing can fetch a bare object, so the request fails the way a dead URL does.
+        show(row(WithdrawalFunding.DOLLARS_ID, image = Any()))
+
+        rule.waitUntil(timeoutMillis = 5_000) { fallbacks() == 1 }
+        assertEquals(1, fallbacks())
+    }
+
+    @Test
     fun `another currency with no image keeps the icon's own fallback, not the Dollars coin`() {
         show(row("coin-a", image = null))
 
