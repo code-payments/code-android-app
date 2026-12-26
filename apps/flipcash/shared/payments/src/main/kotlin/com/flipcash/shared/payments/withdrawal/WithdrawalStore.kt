@@ -20,6 +20,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
 import java.io.File
 import java.nio.channels.FileChannel
+import java.nio.file.Path
 import java.nio.file.StandardOpenOption
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -186,8 +187,11 @@ internal fun StoredWithdrawal.Available.lettingGo(expected: WithdrawalAttempt): 
 }
 
 /** An fsync of [folder] itself, which is what puts a rename inside it on disk. */
-private fun syncToDisk(folder: File) {
-    FileChannel.open(folder.toPath(), StandardOpenOption.READ).use { it.force(true) }
+internal fun syncToDisk(
+    folder: File,
+    open: (Path) -> FileChannel = { FileChannel.open(it, StandardOpenOption.READ) },
+) {
+    open(folder.toPath()).use { it.force(true) }
 }
 
 /**
@@ -202,12 +206,11 @@ internal class DataStoreWithdrawalStore(
 ) : WithdrawalStore {
 
     @Inject
-    constructor(preferencesFiles: PreferencesFiles) : this(
-        dataStore = PreferenceDataStoreFactory.create(produceFile = { preferencesFiles.file(DATASTORE_NAME) }),
-        file = { preferencesFiles.file(DATASTORE_NAME) },
-    )
+    constructor(preferencesFiles: PreferencesFiles) : this(file = { preferencesFiles.file(DATASTORE_NAME) })
 
-    private val syncs = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private constructor(file: () -> File) : this(PreferenceDataStoreFactory.create(produceFile = file), file)
+
+    private val syncs = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
 
     override suspend fun read(account: String): StoredWithdrawal = try {
         dataStore.data.first().stored(account)
@@ -235,7 +238,8 @@ internal class DataStoreWithdrawalStore(
 
     /**
      * Syncs the folder on every call, since DataStore writes nothing when the record already says what is asked. A
-     * sync can't be interrupted, so it runs in [syncs] and a caller that is out of time stops waiting for it.
+     * sync can't be interrupted, so it runs in [syncs], one at a time, and a caller that is out of time stops waiting
+     * for it.
      */
     private suspend fun isFolderSynced(): Boolean = syncs.async {
         try {

@@ -6,6 +6,9 @@ import com.getcode.opencode.internal.solana.model.SwapId
 import com.getcode.opencode.model.financial.CurrencyCode
 import com.getcode.solana.keys.Mint
 import com.getcode.solana.keys.PublicKey
+import io.mockk.mockk
+import io.mockk.verifyOrder
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.flow.first
@@ -14,7 +17,10 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.io.IOException
+import java.nio.channels.FileChannel
+import java.nio.file.Path
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
 import kotlin.io.path.createTempDirectory
 import kotlin.test.AfterTest
@@ -552,6 +558,43 @@ class DataStoreWithdrawalStoreTest {
             assertEquals(1, ended.count, "the answer waited for the sync")
         } finally {
             release.countDown()
+        }
+    }
+
+    @Test
+    fun `fundings asked for at once are synced one at a time, each for itself`() = runBlocking {
+        assertTrue(store.replace(ACCOUNT, null, sending))
+        val started = Semaphore(0)
+        val release = CountDownLatch(1)
+        val syncing = syncing {
+            started.release()
+            release.await(30, TimeUnit.SECONDS)
+        }
+        try {
+            val answers = List(2) { async(Dispatchers.IO) { syncing.allowFunding(ACCOUNT, sending) } }
+
+            assertTrue(started.tryAcquire(30, TimeUnit.SECONDS), "no sync ran")
+            assertFalse(started.tryAcquire(1, TimeUnit.SECONDS), "two syncs ran at once")
+            release.countDown()
+
+            assertEquals(listOf(true, true), answers.awaitAll())
+            assertEquals(1, started.availablePermits(), "a funding was allowed without its own sync")
+        } finally {
+            release.countDown()
+        }
+    }
+
+    @Test
+    fun `the sync forces the folder itself to disk`() {
+        val opened = mutableListOf<Path>()
+        val channel = mockk<FileChannel>(relaxed = true)
+
+        syncToDisk(dir) { opened.add(it); channel }
+
+        assertEquals(listOf(dir.toPath()), opened)
+        verifyOrder {
+            channel.force(true)
+            channel.close()
         }
     }
 

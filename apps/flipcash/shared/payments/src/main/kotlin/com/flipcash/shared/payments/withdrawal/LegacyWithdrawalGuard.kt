@@ -9,9 +9,10 @@ import javax.inject.Inject
  * withdrawal from there and one from the Money flow can't both be listed for the same destination owner.
  *
  * It reads [owner]'s pending swaps through [WithdrawalTransport.pendingSwaps], the read the Money flow's own
- * check uses, so the same entries block (CREATED as well as FUNDED), a `NOT_FOUND` is an empty list, and a
- * list that can't be read, or has an entry that can't be told from a withdrawal, fails the check. The first
- * USDF to USDC entry to [destinationOwner] blocks, whatever its amount.
+ * check uses, so the same entries block, a `NOT_FOUND` is an empty list, and a list that can't be read, or has
+ * an entry that can't be told from a withdrawal, fails the check. The first USDF to USDC entry to
+ * [destinationOwner] blocks, whatever its amount. `GetPendingSwaps` lists only CREATED swaps, so a withdrawal
+ * that is already funded isn't in it and doesn't block.
  *
  * It fails, and the caller must send nothing, when:
  *  - a pending withdrawal to [destinationOwner] is listed ([WithdrawalError.OtherWithdrawalPending]);

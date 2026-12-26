@@ -542,13 +542,30 @@ class WithdrawalLostStartTest {
         assertEquals(WithdrawalSwapFunding(maySign = true), kept().inFlight?.funding, leg.name)
 
         // Nor on the next look, which writes nothing.
-        assertIs<WithdrawalOutcome.Pending>(submit(authorization, SWIPE + 1), leg.name)
+        val again = submit(authorization, SWIPE + 1)
+        assertIs<WithdrawalError.NotKept>(assertIs<WithdrawalOutcome.Pending>(again, leg.name).cause, leg.name)
         assertEquals(leg.completedSells, paid(), leg.name)
 
         syncFolder = {}
         assertIs<WithdrawalOutcome.Sent>(submit(authorization, SWIPE + 2), leg.name)
         assertEquals(1, fake.funded.size, leg.name)
         assertEquals(1, fake.withdrawals.size, leg.name)
+    }
+
+    @Test
+    fun `a funding refused after the record allowed it waits when its swap is gone`() = eachLeg { leg ->
+        val authorization = review(leg, Submit.Accept())
+        syncFolder = { if (starts().size == leg.completedSells + 1) throw IOException("fsync failed") }
+        assertIs<WithdrawalOutcome.Pending>(submit(authorization), leg.name)
+        assertEquals(WithdrawalSwapFunding(maySign = true), kept().inFlight?.funding, leg.name)
+
+        // Nothing was signed, but the record can't tell that from a funding whose answer was lost.
+        syncFolder = {}
+        hidden(true)
+
+        assertStaysKept(authorization, leg.name)
+        assertEquals(emptyList(), fake.funded, leg.name)
+        assertEquals(leg.completedSells, paid(), leg.name)
     }
 
     @Test

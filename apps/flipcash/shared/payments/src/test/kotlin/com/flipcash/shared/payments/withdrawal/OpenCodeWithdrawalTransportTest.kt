@@ -524,13 +524,17 @@ class OpenCodeWithdrawalTransportTest {
 
     @Test
     fun `an answer that never comes signs nothing`() = runTest {
+        var asked = 0
+        val answers = mutableListOf<Boolean>()
         coEvery { transactions.fundSwap(any(), any(), any(), any(), captureLambda()) } coAnswers {
-            assertFalse(lambda<() -> Boolean>().captured())
+            answers += lambda<() -> Boolean>().captured()
             Result.success(Unit)
         }
         paying()
-        val funding = transport.fund(owner, send(Rate.oneToOne), fundingId, { awaitCancellation() }) { true }
+        val funding = transport.fund(owner, send(Rate.oneToOne), fundingId, { asked++; awaitCancellation() }) { true }
         assertTrue(funding.isSuccess)
+        assertEquals(1, asked)
+        assertEquals(listOf(false), answers)
     }
 
     /** Approved while [owner] was signed in and the proofs were new, so only the dispatch is left to refuse them. */
