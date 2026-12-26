@@ -13,12 +13,15 @@ import com.flipcash.shared.payments.withdrawal.SwapView
 import com.flipcash.shared.payments.withdrawal.WithdrawalTransport
 import com.flipcash.shared.payments.withdrawal.WithdrawalTransportError
 import com.flipcash.shared.transactionhistory.ActivityFeedCoordinator
+import com.getcode.manager.BottomBarAction
 import com.getcode.manager.BottomBarManager
+import com.getcode.manager.SelectedBottomBarAction
 import com.getcode.opencode.controllers.TransactionOperations
 import com.getcode.opencode.exchange.Exchange
 import com.getcode.opencode.exchange.VerifiedFiat
 import com.getcode.opencode.exchange.VerifiedFiatCalculator
 import com.getcode.opencode.internal.solana.model.SwapId
+import com.getcode.opencode.model.core.errors.GetPendingSwapsError
 import com.getcode.opencode.model.accounts.AccountCluster
 import com.getcode.opencode.model.financial.CurrencyCode
 import com.getcode.opencode.model.financial.Fiat
@@ -171,8 +174,10 @@ class WithdrawalViewModelLegacyPendingTest {
     private fun failedAlertShown() =
         BottomBarManager.messages.value.any { it.title == "error_title_failedWithdrawal" }
 
-    private fun assertBlocked(vm: WithdrawalViewModel) {
-        assertTrue(failedAlertShown(), "the existing failed-withdrawal alert is shown")
+    private fun pendingDialog() =
+        BottomBarManager.messages.value.singleOrNull { it.title == "withdrawV2_pending_title" }
+
+    private fun assertNothingCreated(vm: WithdrawalViewModel) {
         assertFalse(vm.stateFlow.value.withdrawalState.loading, "the confirmation stops loading")
         coVerify(exactly = 0) {
             transactionController.withdrawUsdf(any(), any(), any(), any(), any(), any(), any(), any())
@@ -180,6 +185,23 @@ class WithdrawalViewModelLegacyPendingTest {
         coVerify(exactly = 0) {
             transactionController.withdraw(any(), any(), any(), any(), any(), any(), any())
         }
+    }
+
+    /** A read that failed, or a session that ended: the existing failed-withdrawal alert, and nothing sent. */
+    private fun assertBlocked(vm: WithdrawalViewModel) {
+        assertTrue(failedAlertShown(), "the existing failed-withdrawal alert is shown")
+        assertTrue(pendingDialog() == null, "not the pending-transaction dialog")
+        assertNothingCreated(vm)
+    }
+
+    /** A listed withdrawal, or an entry the list can't read: the pending-transaction dialog, and nothing sent. */
+    private fun assertPending(vm: WithdrawalViewModel) {
+        val dialog = pendingDialog()
+        assertTrue(dialog != null, "the pending-transaction dialog is shown")
+        assertEquals("withdrawV2_pending_body", dialog.subtitle.toString())
+        assertEquals(listOf(BottomBarAction.OK_DESCRIPTOR), dialog.actions.map { it.text.toString() })
+        assertFalse(failedAlertShown(), "not the failed-withdrawal alert")
+        assertNothingCreated(vm)
     }
 
     private fun assertSentOnce() {
@@ -197,7 +219,7 @@ class WithdrawalViewModelLegacyPendingTest {
             listings[session] = Result.success(listOf(listed(SwapState.FUNDED)))
             val vm = viewModel()
             confirm(vm)
-            assertBlocked(vm)
+            assertPending(vm)
         }
 
     @Test
@@ -206,7 +228,7 @@ class WithdrawalViewModelLegacyPendingTest {
             listings[session] = Result.success(listOf(listed(SwapState.CREATED)))
             val vm = viewModel()
             confirm(vm)
-            assertBlocked(vm)
+            assertPending(vm)
         }
 
     @Test
@@ -216,7 +238,7 @@ class WithdrawalViewModelLegacyPendingTest {
             listings[session] = Result.success(listOf(listed(SwapState.CREATED)))
             val vm = viewModel(dollars = 1.0)
             confirm(vm)
-            assertBlocked(vm)
+            assertPending(vm)
         }
 
     @Test
@@ -227,7 +249,7 @@ class WithdrawalViewModelLegacyPendingTest {
             confirm(vm)
             coVerify(exactly = 1) { transport.pendingSwaps(session) }
             coVerify(exactly = 0) { transport.pendingSwaps(other) }
-            assertBlocked(vm)
+            assertPending(vm)
         }
 
     @Test
@@ -236,7 +258,30 @@ class WithdrawalViewModelLegacyPendingTest {
             listings[session] = Result.failure(WithdrawalTransportError.UnreadablePendingSwap("destination owner"))
             val vm = viewModel()
             confirm(vm)
-            assertBlocked(vm)
+            assertPending(vm)
+        }
+
+    @Test
+    fun `an entry the server could not decode blocks with the pending dialog`() =
+        runTest(mainCoroutineRule.dispatcher) {
+            listings[session] = Result.failure(GetPendingSwapsError.Undecodable(1))
+            val vm = viewModel()
+            confirm(vm)
+            assertPending(vm)
+        }
+
+    @Test
+    fun `dismissing the pending dialog sends nothing and reads nothing again`() =
+        runTest(mainCoroutineRule.dispatcher) {
+            listings[session] = Result.success(listOf(listed(SwapState.FUNDED)))
+            val vm = viewModel()
+            confirm(vm)
+            assertPending(vm)
+            val dialog = pendingDialog()!!
+            dialog.onClose(SelectedBottomBarAction(0))
+            advanceUntilIdle()
+            coVerify(exactly = 1) { transport.pendingSwaps(session) }
+            assertNothingCreated(vm)
         }
 
     @Test
@@ -367,7 +412,7 @@ class WithdrawalViewModelLegacyPendingTest {
             listings[session] = Result.success(listOf(listed(SwapState.CREATED)))
             val vm = viewModel()
             confirm(vm)
-            assertBlocked(vm)
+            assertPending(vm)
             coVerify(exactly = 1) { transport.pendingSwaps(session) }
 
             // The listing clears. Nothing is sent, and nothing is read again, until the person confirms.
@@ -390,7 +435,7 @@ class WithdrawalViewModelLegacyPendingTest {
             listings[session] = Result.success(listOf(listed(SwapState.CREATED)))
             val vm = viewModel()
             confirm(vm)
-            assertBlocked(vm)
+            assertPending(vm)
             coVerify(exactly = 0) {
                 transactionController.withdrawUsdf(
                     amount = any(), owner = any(), destination = any(), destinationOwner = any(), fee = any(),
@@ -400,12 +445,22 @@ class WithdrawalViewModelLegacyPendingTest {
         }
 
     @Test
-    fun `the block ends with the same alert the screen already shows for a failed withdrawal`() =
+    fun `a list that cannot be fetched ends with the same alert the screen already shows for a failed withdrawal`() =
+        runTest(mainCoroutineRule.dispatcher) {
+            listings[session] = Result.failure(java.io.IOException("offline"))
+            val vm = viewModel()
+            confirm(vm)
+            val titles = BottomBarManager.messages.value.map { it.title }
+            assertEquals(listOf("error_title_failedWithdrawal"), titles)
+        }
+
+    @Test
+    fun `a listed withdrawal ends with the pending dialog and no other message`() =
         runTest(mainCoroutineRule.dispatcher) {
             listings[session] = Result.success(listOf(listed(SwapState.FUNDED)))
             val vm = viewModel()
             confirm(vm)
             val titles = BottomBarManager.messages.value.map { it.title }
-            assertEquals(listOf("error_title_failedWithdrawal"), titles)
+            assertEquals(listOf("withdrawV2_pending_title"), titles)
         }
 }

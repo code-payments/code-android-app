@@ -73,6 +73,8 @@
     <string name="withdrawV2_submit_failed_title">Couldn’t Complete Withdrawal</string>
     <string name="withdrawV2_submit_failed_body">Please try again.</string>
     <string name="withdrawV2_submit_done">Done</string>
+    <string name="withdrawV2_pending_title">Another Transaction Is Pending</string>
+    <string name="withdrawV2_pending_body">A pending transaction has to finish before you can make this withdrawal. Try again later.</string>
     <string name="withdrawV2_submit_partial_title">Withdrawal Couldn\'t Be Sent</string>
     <string name="withdrawV2_submit_partial_body">Some currencies were converted to Dollars, and your money is safe in Flipcash. Review your updated balance to try again.</string>
     <string name="withdrawV2_submit_partial_review">Review Again</string>

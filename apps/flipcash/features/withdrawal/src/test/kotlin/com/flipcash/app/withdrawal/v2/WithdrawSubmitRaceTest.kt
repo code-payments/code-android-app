@@ -1,7 +1,10 @@
 package com.flipcash.app.withdrawal.v2
 
 import com.flipcash.shared.payments.withdrawal.WithdrawalAuthorization
+import com.flipcash.shared.payments.withdrawal.WithdrawalError
 import com.flipcash.shared.payments.withdrawal.WithdrawalExecutor
+import com.flipcash.shared.payments.withdrawal.WithdrawalTransportError
+import com.getcode.opencode.model.core.errors.GetPendingSwapsError
 import com.flipcash.shared.payments.withdrawal.WithdrawalFundingInputs
 import com.flipcash.shared.payments.withdrawal.WithdrawalOutcome
 import com.flipcash.shared.payments.withdrawal.WithdrawalScreen
@@ -84,12 +87,12 @@ class WithdrawSubmitRaceTest {
         every { receipt } returns mockk(relaxed = true) { every { authorizationId } returns ID }
     }
 
-    private fun failed(on: WithdrawalScreen): WithdrawalOutcome.Failed = mockk(relaxed = true) {
+    private fun failed(on: WithdrawalScreen, because: Throwable? = null): WithdrawalOutcome.Failed = mockk(relaxed = true) {
         every { authorizationId } returns ID
         every { screen } returns on
         every { completedSells } returns 0
         every { balanceAtOrBelowFee } returns false
-        every { cause } returns null
+        every { cause } returns because
     }
 
     /** At 4.2 with the submit still out and one Check Status read open. */
@@ -482,10 +485,10 @@ class WithdrawSubmitRaceTest {
     }
 
     /** One submit that ended on [screen], from the swipe. */
-    private fun TestScope.ended(screen: WithdrawalScreen): Rig = Rig(this).also { rig ->
+    private fun TestScope.ended(screen: WithdrawalScreen, because: Throwable? = null): Rig = Rig(this).also { rig ->
         rig.authorized()
         rig.model.onConfirm(ReviewConfirmation(mockk(relaxed = true), inputs))
-        rig.submit.complete(failed(screen))
+        rig.submit.complete(failed(screen, because))
         advanceUntilIdle()
         coVerify(exactly = 1) { rig.gateway.submit(any(), any()) }
     }
@@ -507,6 +510,40 @@ class WithdrawSubmitRaceTest {
         assertEquals(true, nothingSent.retryNotice)
         // Sent is an outcome of its own; a failure can't name it.
         assertEquals(WithdrawalScreen.entries.toSet() - WithdrawalScreen.Sent, trays.keys + WithdrawalScreen.NothingSent)
+    }
+
+    @Test
+    fun `a swipe stopped by a pending transaction opens its tray and not the retry notice`() = runTest {
+        val causes = listOf(
+            WithdrawalError.OtherWithdrawalPending(),
+            GetPendingSwapsError.Undecodable(1),
+            WithdrawalTransportError.UnreadablePendingSwap("destination owner"),
+        )
+        for (cause in causes) {
+            val state = ended(WithdrawalScreen.NothingSent, cause).state
+            assertEquals(SubmitTray.OtherTransactionPending, state.tray, cause::class.simpleName)
+            assertEquals(false, state.retryNotice, cause::class.simpleName)
+        }
+    }
+
+    @Test
+    fun `a swipe stopped by a pending list that could not be fetched keeps the retry notice`() = runTest {
+        for (cause in listOf(java.io.IOException("connection reset"), GetPendingSwapsError.Other(RuntimeException("x")))) {
+            val state = ended(WithdrawalScreen.NothingSent, cause).state
+            assertNull(state.tray, cause::class.simpleName)
+            assertEquals(true, state.retryNotice, cause::class.simpleName)
+        }
+    }
+
+    @Test
+    fun `closing the pending tray returns to the review and submits nothing again`() = runTest {
+        val rig = ended(WithdrawalScreen.NothingSent, WithdrawalError.OtherWithdrawalPending())
+        assertEquals(SubmitTray.OtherTransactionPending, rig.state.tray)
+        rig.model.onCancel()
+        advanceUntilIdle()
+        assertNull(rig.state.tray)
+        assertEquals(SubmitPhase.Idle, rig.state.phase)
+        coVerify(exactly = 1) { rig.gateway.submit(any(), any()) }
     }
 
     @Test

@@ -5,6 +5,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.test.junit4.createComposeRule
+import com.getcode.manager.BottomBarAction
 import com.getcode.manager.BottomBarManager
 import com.getcode.manager.SelectedBottomBarAction
 import io.mockk.mockk
@@ -90,6 +91,34 @@ class WithdrawSubmitTraysTest {
         composeTestRule.waitForIdle()
         close()
         verify(exactly = 1) { submit.onCancel() }
+    }
+
+    @Test
+    fun `the pending tray says another transaction is pending and offers only OK`() {
+        open(SubmitState(tray = SubmitTray.OtherTransactionPending))
+        assertEquals(BottomBarManager.BottomBarMessageType.ERROR, message.type)
+        assertEquals("Another Transaction Is Pending", message.title.toString())
+        assertEquals(
+            "A pending transaction has to finish before you can make this withdrawal. Try again later.",
+            message.subtitle.toString(),
+        )
+        assertEquals(listOf(BottomBarAction.OK_DESCRIPTOR), message.actions.map { it.text.toString() })
+        assertEquals(false, message.showCancel)
+    }
+
+    @Test
+    fun `OK and closing the pending tray return to the review and never submit or try again`() {
+        open(SubmitState(tray = SubmitTray.OtherTransactionPending))
+        message.onClose(SelectedBottomBarAction(0))
+        verify(exactly = 1) { submit.onCancel() }
+        BottomBarManager.clear()
+        state = SubmitState(tray = SubmitTray.OtherTransactionPending, trayEpoch = 1)
+        composeTestRule.waitForIdle()
+        close()
+        verify(exactly = 2) { submit.onCancel() }
+        verify(exactly = 0) { submit.onExit() }
+        verify(exactly = 0) { submit.onTryAgain() }
+        verify(exactly = 0) { submit.onConfirm(any()) }
     }
 
     private fun closingLeaves(tray: SubmitTray) {

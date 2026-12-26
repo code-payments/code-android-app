@@ -19,6 +19,7 @@ import com.flipcash.features.withdrawal.R
 import com.flipcash.libs.coroutines.DispatcherProvider
 import com.flipcash.services.user.UserManager
 import com.flipcash.shared.payments.withdrawal.LegacyWithdrawalGuard
+import com.flipcash.shared.payments.withdrawal.blockedByPendingTransaction
 import com.flipcash.shared.amountentry.AmountEntryDelegate
 import com.flipcash.shared.amountentry.AmountEntryLabel
 import com.flipcash.shared.amountentry.AmountEntryStyle
@@ -599,10 +600,20 @@ internal class WithdrawalViewModel @Inject constructor(
                         TransferEvents.withdrawal(AnalyticsState.FAILURE, stateFlow.value.selectedAmount.localFiat.analytics, it.analytics)
                     )
                     dispatchEvent(Event.UpdateWithdrawalState(loading = false))
-                    BottomBarManager.showError(
-                        title = resources.getString(R.string.error_title_failedWithdrawal),
-                        message = resources.getString(R.string.error_description_failedWithdrawal)
-                    )
+                    // A listed withdrawal to this owner, or a pending entry the list can't read, is a wait, not a
+                    // failure; a list that couldn't be fetched keeps the failed-withdrawal copy. Dismissing
+                    // returns to the amount screen: the person confirms again once it has cleared.
+                    if (it.blockedByPendingTransaction()) {
+                        BottomBarManager.showError(
+                            title = resources.getString(R.string.withdrawV2_pending_title),
+                            message = resources.getString(R.string.withdrawV2_pending_body),
+                        )
+                    } else {
+                        BottomBarManager.showError(
+                            title = resources.getString(R.string.error_title_failedWithdrawal),
+                            message = resources.getString(R.string.error_description_failedWithdrawal)
+                        )
+                    }
                 }
             )
             .launchIn(viewModelScope)

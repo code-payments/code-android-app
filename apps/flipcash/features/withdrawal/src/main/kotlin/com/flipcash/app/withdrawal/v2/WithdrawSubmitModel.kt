@@ -9,6 +9,7 @@ import com.flipcash.shared.payments.withdrawal.WithdrawalOutcome
 import com.flipcash.shared.payments.withdrawal.WithdrawalReceipt
 import com.flipcash.shared.payments.withdrawal.SellMarket
 import com.flipcash.shared.payments.withdrawal.WithdrawalScreen
+import com.flipcash.shared.payments.withdrawal.blockedByPendingTransaction
 import com.getcode.opencode.model.financial.CurrencyCode
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -75,6 +76,9 @@ internal enum class SubmitTray {
     SendFailed,
     PartialConversion,
     FeeExceedsAmount,
+
+    /** Another transaction is pending (or one the list can't read): nothing was started, OK returns to the review. */
+    OtherTransactionPending,
 }
 
 internal data class SubmitState(
@@ -299,7 +303,12 @@ internal class WithdrawSubmitModel(
                         atOrBelowFee = outcome.balanceAtOrBelowFee,
                     )
 
-                    WithdrawalScreen.NothingSent -> shakeAndRefresh()
+                    WithdrawalScreen.NothingSent ->
+                        if (outcome.cause.blockedByPendingTransaction()) {
+                            showTray(SubmitTray.OtherTransactionPending)
+                        } else {
+                            shakeAndRefresh()
+                        }
                     WithdrawalScreen.SendFailed -> showTray(SubmitTray.SendFailed)
                 }
             }

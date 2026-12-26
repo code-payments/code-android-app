@@ -519,6 +519,15 @@ internal fun SubmitTrays(
                 onDismiss = { fromAction -> if (!fromAction) submit.onExit() },
             )
 
+            // OK, and any other way out, returns to the held review. Nothing is submitted again.
+            SubmitTray.OtherTransactionPending -> BottomBarManager.showError(
+                title = text(WithdrawalR.string.withdrawV2_pending_title),
+                message = text(WithdrawalR.string.withdrawV2_pending_body),
+                actions = listOf(BottomBarAction.Ok),
+                showCancel = false,
+                onDismiss = { submit.onCancel() },
+            )
+
             SubmitTray.FeeExceedsAmount -> {
                 val fee = WithdrawReviewCopy.money(
                     state.flatFeeMicros ?: flatFeeMicros,
