@@ -176,6 +176,56 @@ class WithdrawAmountModelTest {
         assertEquals("Minimum withdrawal CA\$0.71", hint.text)
     }
 
+    /** No Dollars, $10 of a token: every amount sells, and the 1% sell fee takes the smallest passing amount to $0.27. */
+    private fun sellingOnly() = WithdrawalFundingInputs(
+        currency = CurrencyCode.USD,
+        minorDigits = 2,
+        flatFeeMicros = 250_000,
+        balances = listOf(token("jeffy", 10_000_000)),
+        usdRate = AT_PAR,
+    )
+
+    @Test
+    fun `an amount that sells names the smallest amount whose send passes the fee, not the fee plus a unit`() = runTest {
+        val rig = Rig(this, sellingOnly(), "USD", "US Dollar")
+        rig.type("0.15")
+        val hint = rig.hint
+        assertIs<AmountEntryHint.Error>(hint)
+        assertEquals("Minimum withdrawal $0.27", hint.text.replace("US$", "$"))
+        assertEquals(270_000L, rig.model.minAmount.value?.quarks)
+    }
+
+    @Test
+    fun `an amount a sale's fee leaves under the minimum is too small, and the first amount past it reviews`() = runTest {
+        val under = Rig(this, sellingOnly(), "USD", "US Dollar")
+        under.type("0.26")
+        under.model.onNext()
+        assertEquals(listOf<AmountEffect>(AmountEffect.TooSmall), under.effects)
+
+        val at = Rig(this, sellingOnly(), "USD", "US Dollar")
+        at.type("0.27")
+        at.model.onNext()
+        assertEquals(listOf<AmountEffect>(AmountEffect.Review(270_000, "USD")), at.effects)
+    }
+
+    @Test
+    fun `when no amount reaches the minimum the hint falls back to the fee plus one unit`() = runTest {
+        // $0.26 in all: the most that can be asked for passes no sale fee, and the fee plus a unit stands in.
+        val inputs = sellingOnly().copy(balances = listOf(token("jeffy", 260_000)))
+        assertEquals(null, inputs.minAmountMicros())
+        val rig = Rig(this, inputs, "USD", "US Dollar")
+        assertEquals(260_000L, rig.model.minAmount.value?.quarks)
+    }
+
+    @Test
+    fun `when no amount reaches the minimum, an amount up to the ceiling is too small`() = runTest {
+        val inputs = sellingOnly().copy(balances = listOf(token("jeffy", 260_000)))
+        val rig = Rig(this, inputs, "USD", "US Dollar")
+        rig.type("0.26")
+        rig.model.onNext()
+        assertEquals(listOf<AmountEffect>(AmountEffect.TooSmall), rig.effects)
+    }
+
     private fun cad() = WithdrawalFundingInputs(
         currency = CurrencyCode.CAD,
         minorDigits = 2,

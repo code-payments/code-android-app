@@ -70,7 +70,7 @@ internal class WithdrawAmountModel(
         .stateIn(scope, SharingStarted.Eagerly, null)
 
     val minAmount: StateFlow<Fiat?> = inputs
-        .map { it?.let { i -> Fiat(WithdrawalPlanner.minimumMicros(i.flatFeeMicros, i.minorDigits), i.currency) } }
+        .map { it?.let { i -> Fiat(minimumOf(i), i.currency) } }
         .stateIn(scope, SharingStarted.Eagerly, null)
 
     val delegate = AmountEntryDelegate(
@@ -124,10 +124,23 @@ internal class WithdrawAmountModel(
         WithdrawalPlanner.status(
             amountMicros = micros,
             ceilingMicros = i.ceilingMicros(),
-            minMicros = WithdrawalPlanner.minimumMicros(i.flatFeeMicros, i.minorDigits),
-        )
+            minMicros = minimumOf(i),
+        ).let { status ->
+            // No amount up to the ceiling passes the fee: every one that isn't over it is too small, as on iOS.
+            if (status == WithdrawalStatus.Ok && i.minAmountMicros() == null) WithdrawalStatus.BelowMinimum else status
+        }
 
     companion object {
+        /**
+         * The smallest amount the keypad can take, as the hint names it and Next checks it: the first whole minor
+         * unit whose send, less the conversion fees of the sales it needs, is past the flat fee by a minor unit
+         * (B6). An amount covered by Dollars alone pays no fee, so it is the flat fee plus one unit; one that sells
+         * pays the sell fee too, so it is a unit more. When no amount up to the ceiling reaches it, the flat fee plus
+         * one minor unit stands in, as on iOS.
+         */
+        fun minimumOf(i: WithdrawalFundingInputs): Long =
+            i.minAmountMicros() ?: WithdrawalPlanner.minimumMicros(i.flatFeeMicros, i.minorDigits)
+
         /** The keypad's amount as whole fiat micros. It types at most the currency's fraction digits. */
         fun microsOf(entered: Double): Long =
             BigDecimal.valueOf(entered).movePointRight(6).setScale(0, RoundingMode.HALF_UP).toLong()
