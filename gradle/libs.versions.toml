@@ -10,7 +10,7 @@ ksp = "2.3.15"
 metro = "1.6.1"
 kotlinx-coroutines = "1.11.0"
 kotlinx-serialization = "1.13.0"
-kotlinx-datetime = "0.8.0"
+kotlinx-datetime = "0.9.0"
 
 kover = "0.9.11"
 agp = "9.5.3"
@@ -22,7 +22,7 @@ androidx-activity = "1.13.0"
 androidx-annotation = "1.11.0"
 androidx-biometrics = "1.4.0"
 androidx-camerax = "1.7.0"
-androidx-core = "1.19.1"
+androidx-core = "1.20.0"
 androidx-datastore = "1.3.0"
 androidx-exif = "1.4.2"
 androidx-lifecycle = "2.11.0"
@@ -64,7 +64,7 @@ google-play-updates = "2.1.0"
 
 grpc = "1.86.0"
 grpc-kotlin = "1.5.0"
-protobuf = "4.36.2"
+protobuf = "4.37.1"
 protovalidate-kt = "0.2.0"
 
 # Generated client SDKs for the two backend contracts. Separate versions on purpose: the
@@ -91,8 +91,8 @@ wire = "7.2.2"
 # Don't reintroduce the Google artifact. The port exposes the same API; it just needs a Context,
 # because it loads its metadata from the AAR's assets rather than from a static instance.
 lib-phone-number-port = "9.0.40"
-zxing = "3.5.4"
-ktor = "3.6.2"
+zxing = "3.6.0"
+ktor = "3.6.3"
 java-keyring = "1.0.4"
 qrose = "1.3.1"
 
@@ -134,7 +134,7 @@ bugsnag = "6.29.0"
 bugsnag-gradle-plugin = "1.2.2"
 rinku = "1.9.0"
 compose-unstyled = "2.11.0"
-haze = "2.2.0"
+haze = "2.3.0"
 phantom-connect-kmp = "2.0.2-1.0.1"
 vico = "3.4.0"
 
@@ -276,7 +276,7 @@ firebase-installations = { module = "com.google.firebase:firebase-installations"
 firebase-perf = { module = "com.google.firebase:firebase-perf" }
 
 # Google Play Services
-play-integrity = { module = "com.google.android.play:integrity", version = "1.6.0" }
+play-integrity = { module = "com.google.android.play:integrity", version = "1.7.0" }
 play-service-ml-barcode = { module = "com.google.android.gms:play-services-mlkit-barcode-scanning", version.ref = "play-service-ml-barcode" }
 play-services-auth-api-phone = { module = "com.google.android.gms:play-services-auth-api-phone", version.ref = "play-services-auth-api-phone" }
 play-services-base = { module = "com.google.android.gms:play-services-base", version.ref = "play-services-base" }
