@@ -511,7 +511,7 @@ class WithdrawalExecutor @Inject constructor(
         val moved = end.failure == null || end.attempt.completedSells > 0
         val old = end.attempt.result(end.failure, end.balanceAtOrBelowFee)
         val new = fresh.result(if (moved) WithdrawalFailure.BalanceChanged else WithdrawalFailure.PreSend)
-        if (!store.finish(account, kept, old, unrecordedSales(end.attempt))) {
+        if (!store.finish(account, kept, old, unrecordedSales(end.attempt, sent = end.failure == null))) {
             return WithdrawalOutcome.Pending(kept.startedAtMillis, WithdrawalError.NotKept())
         }
         store.finish(account, expected = null, result = new)
@@ -808,23 +808,24 @@ class WithdrawalExecutor @Inject constructor(
     }
 
     /**
-     * What the credit-lag hold keeps of the sale at [index], read back FINALIZED just now. Every sale of a swipe
-     * is stamped with the Dollars that swipe was planned over, and the higher of the two figures the sale was
-     * priced at is what its Dollars are expected to add: a sale signed twice may have been paid at either.
-     */
-    /**
      * The credit-lag records an attempt ends with: a sale read back as final without being written down (a read
      * that only looks, as a status check or a restart does) is recorded as the attempt is finished, so ending
-     * can't drop the sale's hold.
+     * can't drop the sale's hold. Not when the attempt [sent]: the send's write already settled each sale's record
+     * ([WithdrawalCreditLag.atSend]), and writing one back would hold the next review for a sale already paid.
      */
     @OptIn(ExperimentalStdlibApi::class)
-    private fun unrecordedSales(attempt: WithdrawalAttempt): (List<WithdrawalLagSale>) -> List<WithdrawalLagSale> = { held ->
-        held + attempt.sells.indices
+    private fun unrecordedSales(attempt: WithdrawalAttempt, sent: Boolean): (List<WithdrawalLagSale>) -> List<WithdrawalLagSale> = { held ->
+        if (sent) held else held + attempt.sells.indices
             .filter { attempt.sells[it].state != WithdrawalSellState.Dispatched }
             .map { lagSale(attempt, it) }
             .filter { sale -> held.none { it.id == sale.id } }
     }
 
+    /**
+     * What the credit-lag hold keeps of the sale at [index], read back FINALIZED just now. Every sale of a swipe
+     * is stamped with the Dollars that swipe was planned over, and the higher of the two figures the sale was
+     * priced at is what its Dollars are expected to add: a sale signed twice may have been paid at either.
+     */
     @OptIn(ExperimentalStdlibApi::class)
     private fun lagSale(attempt: WithdrawalAttempt, index: Int): WithdrawalLagSale {
         val sale = attempt.sells[index]
@@ -1371,7 +1372,7 @@ class WithdrawalExecutor @Inject constructor(
             return WithdrawalOutcome.Pending(attempt.startedAtMillis, WithdrawalError.AccountChanged())
         }
         val result = attempt.result(end.failure, end.balanceAtOrBelowFee)
-        if (store.finish(account, kept, result, unrecordedSales(attempt))) {
+        if (store.finish(account, kept, result, unrecordedSales(attempt, sent = end.failure == null))) {
             return result.outcome(end.cause, firstReport = true)
         }
         val earlier = (store.read(account) as? StoredWithdrawal.Available)

@@ -319,6 +319,21 @@ class WithdrawalBalanceWaitTest {
     }
 
     @Test
+    fun `a withdrawal with no Dollars row reads the Dollars its sale paid, and sends`() = runTest {
+        // The path after every sale is final, with the Dollars measured before it stored and no Dollars row planned
+        // (heldDollars). A JVM test can't show the API 29 crash it once had; WithdrawalApiLevelTest does.
+        fake.serverDollars = 0
+        fake.hold(moony, 9_000_000)
+        val authorization = review(5_000_000)
+        assertEquals(1, authorization.sells.size)
+
+        assertIs<WithdrawalOutcome.Sent>(submit(authorization))
+
+        assertEquals(1, fake.sells.size)
+        assertEquals(1, fake.withdrawals.size)
+    }
+
+    @Test
     fun `the production pause really waits 20 seconds in virtual time`() = runTest {
         val authorization = reviewOneSell()
         fake.vaultLagAfterSale = Int.MAX_VALUE
@@ -736,6 +751,43 @@ class WithdrawalBalanceWaitTest {
         assertNotNull(sale.expectedDelivered)
         // This build stops writing the installed build's held row, or the sale would be counted twice.
         assertNull(stored().results.single().heldSales)
+    }
+
+    @Test
+    fun `a sale a send settled is not recorded again when the withdrawal ends`() = runTest {
+        val authorization = reviewOneSell()
+
+        assertIs<WithdrawalOutcome.Sent>(submit(authorization))
+
+        // The send's write dropped the sale's record: its Dollars were funded. Ending must not write it back, or
+        // the next review that sells would be held a minute for a sale already paid.
+        assertEquals(emptyList(), stored().lagSales)
+        assertEquals(1, fake.sells.size)
+    }
+
+    @Test
+    fun `a review after a withdrawal that sent is not held for the sale it sent with`() = runTest {
+        assertIs<WithdrawalOutcome.Sent>(submit(reviewOneSell()))
+
+        // More moony to sell, Dollars at the balance the first review saw: it would be held if the record came back.
+        fake.serverDollars = 1_000_000
+        fake.hold(moony, 9_000_000)
+
+        assertEquals(1, authorize(5_000_000).getOrThrow().sells.size)
+    }
+
+    @Test
+    fun `a sale is still recorded when the withdrawal ends without a send`() = runTest {
+        val authorization = reviewOneSell()
+        // The Dollars are shown, so the sale proves final and the send is written down and gets as far as
+        // dispatch; the fee is gone by then, so it never goes out and the withdrawal ends without a send.
+        fake.onDispatch = { if (fake.sells.isNotEmpty()) fake.fee = null }
+
+        val failed = assertIs<WithdrawalOutcome.Failed>(submit(authorization))
+
+        assertEquals(1, failed.completedSells)
+        assertEquals(emptyList(), fake.withdrawals)
+        assertEquals(1, stored().lagSales.size)
     }
 
     @Test
