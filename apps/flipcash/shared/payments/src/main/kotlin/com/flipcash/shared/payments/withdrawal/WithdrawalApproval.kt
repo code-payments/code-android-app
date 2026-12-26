@@ -294,7 +294,7 @@ internal object WithdrawalApproval {
     private fun leastNet(terms: Terms): Pair<Long, Long> {
         val base = minOf(terms.signedNetCents * CENT_QUARKS, terms.signedNetUsdfQuarks)
         val least = BigInteger.valueOf(base) * BigInteger.valueOf(BPS - QUOTE_DROP_BPS)
-        return base to ((least + BigInteger.valueOf(BPS - 1)) / BigInteger.valueOf(BPS)).longValueExact()
+        return base to ((least + BigInteger.valueOf(BPS - 1)) / BigInteger.valueOf(BPS)).toLongChecked()
     }
 
     /**
@@ -346,7 +346,7 @@ internal object WithdrawalApproval {
         val unit = BigInteger.valueOf(WithdrawalPlanner.minorUnitMicros(terms.minorDigits))
         val before = read.beforeQuarks
         val leftOut = terms.legs.none { !it.conversion } && before != null &&
-            BigInteger.TWO * BigInteger.valueOf(before) * terms.usdRate.numerator < unit * terms.usdRate.denominator
+            BigInteger.valueOf(2L) * BigInteger.valueOf(before) * terms.usdRate.numerator < unit * terms.usdRate.denominator
         val held = maxOf(read.nowQuarks - (if (leftOut) checkNotNull(before) else 0L), 0L)
         if (held >= target) return HeldDollars(held, target, slack, Balance.Reached)
         if (held + slack >= target) {
