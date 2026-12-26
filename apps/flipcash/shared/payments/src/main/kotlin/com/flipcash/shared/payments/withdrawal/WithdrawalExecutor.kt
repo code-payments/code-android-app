@@ -1065,8 +1065,8 @@ class WithdrawalExecutor @Inject constructor(
     ): ApprovedSend? {
         val send = sendUsdMicros ?: return null
         val usdRate = Rational.fromRate(rate.fx)?.takeIf { rate.fx == terms.fx } ?: return null
-        // A send of the whole review signs the amount typed; a smaller one signs what it is worth at the rate.
-        val native = if (send == terms.grossUsdMicros) terms.amountMicros else WithdrawalPricing.displayMicros(send, usdRate)
+        // The amount typed is signed only when the send is that amount in quarks; a send net of fees signs what it is worth.
+        val native = WithdrawalPricing.signedNativeMicros(send, terms.amountMicros, usdRate)
         return ApprovedSend(send, native, terms.feeUsdMicros, rate)
     }
 

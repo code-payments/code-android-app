@@ -147,7 +147,22 @@ class WithdrawalPricingApprovalTest {
         }
         val gross = signed.signedSends.single().localFiat
         assertEquals(authorization.grossUsdMicros, gross.underlyingTokenAmount.quarks, "$what signed send")
-        assertEquals(authorization.amountMicros, gross.nativeAmount.quarks, "$what signs the amount entered")
+        // The amount typed is signed only beside a send of exactly that amount; a send net of conversion fees signs its worth.
+        val signedNative = if (authorization.sells.isEmpty()) authorization.amountMicros else native(authorization.grossUsdMicros, authorization.fx)
+        assertEquals(signedNative, gross.nativeAmount.quarks, "$what signs the native amount of the send")
+        assertServerAcceptsNative(authorization.currency, gross.nativeAmount.quarks, gross.underlyingTokenAmount.quarks, authorization.fx, what)
+    }
+
+    /**
+     * The server's rule for a signed send (`ValidateClientExchangeData`): the native amount may differ from the quarks'
+     * worth at the rate by at most half a minor unit of the currency, or the send is refused as "native amount and
+     * quark value mismatch".
+     */
+    private fun assertServerAcceptsNative(currency: CurrencyCode, nativeMicros: Long, quarks: Long, fx: Double, what: String) {
+        val worth = BigDecimal(quarks).multiply(BigDecimal.valueOf(fx))
+        val halfMinorUnit = BigDecimal.TEN.pow(6 - currency.fractionDigits).divide(BigDecimal(2))
+        val off = BigDecimal(nativeMicros).subtract(worth).abs()
+        assertTrue(off <= halfMinorUnit, "$what: native $nativeMicros is $off from the quarks' worth $worth, past half a minor unit $halfMinorUnit")
     }
 
     /** [usdMicros] at [fx] in display micros, half up. */
@@ -657,6 +672,54 @@ class WithdrawalPricingApprovalTest {
             assertIs<WithdrawalError.Unplannable>(refusal, what)
             less.assertNothingSigned(what)
         }
+    }
+
+    /**
+     * A mixed send is net of its conversion fees, so it is fewer quarks than the amount typed. The native amount signed
+     * beside it has to be the worth of those quarks, not the amount typed, or the server refuses the send after the sales.
+     */
+    @Test
+    fun `a send net of conversion fees signs its own worth, in dollars and in another currency`() = runTest {
+        val setup = PricingVectors.fixture.getJSONObject("pricing_sweep").getJSONArray("setups").objects()
+            .single { it.getString("name") == "two-currencies" }
+        val sources = setup.getJSONArray("sources").objects()
+        for ((rate, amount) in listOf(Rate.oneToOne to 8_000_000L, Rate(1.4, CurrencyCode.CAD) to 11_200_000L)) {
+            val what = "${rate.currency} $amount"
+            val wallet = wallet(rate, 250_000, 0, sources)
+            val authorization = wallet.approve(amount, what)
+            assertTrue(authorization.sells.isNotEmpty(), "$what sells")
+            val fees = BigDecimal(amount).divide(BigDecimal.valueOf(rate.fx)).subtract(BigDecimal(authorization.grossUsdMicros))
+            assertTrue(fees > BigDecimal(5_000), "$what has conversion fees past half a cent: $fees")
+            wallet.assertSentAsApproved(authorization, wallet.submit(authorization), what)
+            val signed = wallet.signed.signedSends.single().localFiat
+            assertEquals(native(authorization.grossUsdMicros, rate.fx), signed.nativeAmount.quarks, "$what native")
+            assertTrue(signed.nativeAmount.quarks < amount, "$what signs less than the amount typed")
+        }
+    }
+
+    @Test
+    fun `a send of Dollars alone still signs the amount typed`() = runTest {
+        for ((rate, amount) in listOf(Rate.oneToOne to 4_000_000L, Rate(1.4, CurrencyCode.CAD) to 5_600_000L)) {
+            val what = "${rate.currency} $amount"
+            val wallet = wallet(rate, 250_000, 10_000_000, emptyList())
+            val authorization = wallet.approve(amount, what)
+            assertEquals(emptyList(), authorization.sells, what)
+            wallet.assertSentAsApproved(authorization, wallet.submit(authorization), what)
+            assertEquals(amount, wallet.signed.signedSends.single().localFiat.nativeAmount.quarks, "$what native")
+        }
+    }
+
+    @Test
+    fun `the analytics amount and the send agree on the native amount`() = runTest {
+        val setup = PricingVectors.fixture.getJSONObject("pricing_sweep").getJSONArray("setups").objects()
+            .single { it.getString("name") == "two-currencies" }
+        val wallet = wallet(Rate(1.4, CurrencyCode.CAD), 250_000, 0, setup.getJSONArray("sources").objects())
+        val authorization = wallet.approve(11_200_000, "analytics")
+
+        val send = checkNotNull(authorization.send(Rate(authorization.fx, authorization.currency)))
+
+        assertEquals(send.amountMicros, authorization.analyticsAmount().nativeAmount.quarks)
+        assertEquals(authorization.grossUsdMicros, authorization.analyticsAmount().underlyingTokenAmount.quarks)
     }
 
     private companion object {

@@ -88,6 +88,15 @@ object WithdrawalPricing {
         return numerator.divide(usdRate.denominator * TWO).toLongChecked()
     }
 
+    /**
+     * The native amount a send of [sendUsdMicros] is signed with. The amount typed ([typedAmountMicros]) only when the
+     * send is exactly that amount in quarks, as a Dollars-only withdrawal is. A send net of conversion fees is less than
+     * the amount typed, and signing the typed amount beside fewer quarks is what the server refuses as a native amount
+     * that doesn't match the quarks.
+     */
+    fun signedNativeMicros(sendUsdMicros: Long, typedAmountMicros: Long, usdRate: Rational): Long =
+        if (sendUsdMicros == usdMicros(typedAmountMicros, usdRate)) typedAmountMicros else displayMicros(sendUsdMicros, usdRate)
+
     /** The largest amount that [usdMicros] turns into no more than [ceilingUsdMicros]. */
     fun largestAmountMicros(ceilingUsdMicros: Long, usdRate: Rational): Long {
         // Everything strictly under (ceiling + 1/2) × rate rounds to the ceiling or less.

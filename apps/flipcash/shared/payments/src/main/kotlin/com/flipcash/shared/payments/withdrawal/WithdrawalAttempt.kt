@@ -1,5 +1,6 @@
 package com.flipcash.shared.payments.withdrawal
 
+import com.flipcash.app.tokens.Rational
 import com.getcode.opencode.internal.solana.model.SwapId
 import com.getcode.opencode.model.accounts.AccountCluster
 import com.getcode.opencode.model.financial.CurrencyCode
@@ -98,12 +99,16 @@ data class WithdrawalAuthorization(
 
     /** The send, for the amount entered. Null when [rate] isn't the reviewed one, which only a new review can change. */
     internal fun send(rate: Rate): ApprovedSend? =
-        if (rate.fx == fx) ApprovedSend(grossUsdMicros, amountMicros, feeUsdMicros, rate) else null
+        if (rate.fx == fx) ApprovedSend(grossUsdMicros, signedNativeMicros(rate.fx), feeUsdMicros, rate) else null
 
-    /** The amount the shipped `Withdrawal` event reports. */
+    /** What the send is signed with as its native amount: see [WithdrawalPricing.signedNativeMicros]. */
+    private fun signedNativeMicros(fx: Double): Long =
+        Rational.fromRate(fx)?.let { WithdrawalPricing.signedNativeMicros(grossUsdMicros, amountMicros, it) } ?: amountMicros
+
+    /** The amount the shipped `Withdrawal` event reports: the send, in USD and in the figure it is signed with. */
     internal fun analyticsAmount(): LocalFiat = LocalFiat(
         underlyingTokenAmount = Fiat(grossUsdMicros, CurrencyCode.USD),
-        nativeAmount = Fiat(amountMicros, currency),
+        nativeAmount = Fiat(signedNativeMicros(fx), currency),
         rate = Rate(fx, currency),
         mint = Mint.usdf,
     )
