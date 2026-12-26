@@ -90,6 +90,7 @@ class WithdrawalBalanceWaitTest {
             scope = CoroutineScope(Dispatchers.IO + process),
             produceFile = { File(dir, "attempts.preferences_pb") },
         ),
+        file = { File(dir, "attempts.preferences_pb") },
     )
 
     private fun newExecutor() = WithdrawalExecutor(session, store, trust = { true }, pause = pausing, clock = clock)

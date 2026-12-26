@@ -56,6 +56,7 @@ class WithdrawalLostStartTest {
 
     private val dir: File = createTempDirectory("withdrawal-lost-start").toFile()
     private val file = File(dir, "attempts.preferences_pb")
+    private var syncFolder: (File) -> Unit = {}
     private val clock = WithdrawalClock { SWIPE }
     private val fake = FakeWithdrawalTransport(account)
     private val transport = GateSpy(fake)
@@ -106,6 +107,8 @@ class WithdrawalLostStartTest {
 
     private fun openStore(): WithdrawalStore = DataStoreWithdrawalStore(
         PreferenceDataStoreFactory.create(scope = CoroutineScope(Dispatchers.IO + process), produceFile = { file }),
+        file = { file },
+        syncFolder = { syncFolder(it) },
     )
 
     private fun newExecutor() = WithdrawalExecutor(transport, store, trust = { true }, pause = {}, clock = clock)
@@ -522,6 +525,28 @@ class WithdrawalLostStartTest {
         transport.beforeGate = {}
         assertTrue(dir.setWritable(true))
         assertIs<WithdrawalOutcome.Sent>(submit(authorization, SWIPE + 1), leg.name)
+        assertEquals(1, fake.funded.size, leg.name)
+        assertEquals(1, fake.withdrawals.size, leg.name)
+    }
+
+    @Test
+    fun `nothing is paid for until the folder is synced`() = eachLeg { leg ->
+        val authorization = review(leg, Submit.Accept())
+        syncFolder = { if (starts().size == leg.completedSells + 1) throw IOException("fsync failed") }
+
+        val outcome = submit(authorization)
+
+        assertIs<WithdrawalError.NotKept>(assertIs<WithdrawalOutcome.Pending>(outcome, leg.name).cause, leg.name)
+        assertEquals(leg.completedSells, paid(), leg.name)
+        // The write itself went through, so the swap can't be let go.
+        assertEquals(WithdrawalSwapFunding(maySign = true), kept().inFlight?.funding, leg.name)
+
+        // Nor on the next look, which writes nothing.
+        assertIs<WithdrawalOutcome.Pending>(submit(authorization, SWIPE + 1), leg.name)
+        assertEquals(leg.completedSells, paid(), leg.name)
+
+        syncFolder = {}
+        assertIs<WithdrawalOutcome.Sent>(submit(authorization, SWIPE + 2), leg.name)
         assertEquals(1, fake.funded.size, leg.name)
         assertEquals(1, fake.withdrawals.size, leg.name)
     }
