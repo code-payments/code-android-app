@@ -105,20 +105,55 @@ data class WithdrawalFundingInputs(
     /**
      * The legs of [plan] as a screen writes them: each figure is its USDF quarks at [usdRate], rounded half up
      * once to a minor unit, which is how [ApprovedSell] compares them. The quarks to sign are unchanged.
+     *
+     * The rows the Breakdown adds up are not rounded one by one, which can leave them a minor unit over the amount
+     * above them. Each row is the running total of what the legs take, rounded once, less the rows above it, and
+     * the last row takes what is left of the amount, so the rows always add up to the amount. That holds for an
+     * amount of whole minor units, which is what a person types; any other amount keeps each row rounded once.
      */
-    fun shownLegs(plan: ExecutableWithdrawalPlan): List<WithdrawalLeg> = plan.legs.map { leg ->
-        val quarks = leg.quarks ?: return@map leg
-        leg.copy(
-            soldMicros = shown(quarks.soldUsdMicros),
-            feeMicros = shown(quarks.feeUsdMicros),
-            deliveredMicros = shown(quarks.deliveredUsdMicros),
-            balanceMicros = shown(quarks.balanceUsdMicros),
-        )
+    fun shownLegs(plan: ExecutableWithdrawalPlan): List<WithdrawalLeg> {
+        val rows = shownRows(plan)
+        return plan.legs.mapIndexed { n, leg ->
+            val quarks = leg.quarks ?: return@mapIndexed leg
+            leg.copy(
+                soldMicros = rows?.get(n) ?: shown(quarks.soldUsdMicros),
+                feeMicros = shown(quarks.feeUsdMicros),
+                deliveredMicros = shown(quarks.deliveredUsdMicros),
+                balanceMicros = shown(quarks.balanceUsdMicros),
+            )
+        }
     }
 
-    /** The conversion fee of the whole [plan] as a screen writes it: the legs' fees added up, then rounded once. */
-    fun shownConversionFeeMicros(plan: ExecutableWithdrawalPlan): Long =
-        shown(plan.legs.sumOf { it.quarks?.feeUsdMicros ?: 0L })
+    /**
+     * The conversion fee of the whole [plan] as a screen writes it: the amount less what is sent, each rounded
+     * once, so the fee and the send add up to the amount. Without a signed send, or for an amount that is not whole
+     * minor units, it is the legs' fees added up and rounded once.
+     */
+    fun shownConversionFeeMicros(plan: ExecutableWithdrawalPlan): Long {
+        val unit = WithdrawalPlanner.minorUnitMicros(minorDigits)
+        val send = plan.signed?.sendUsdMicros
+        if (send == null || plan.amountMicros % unit != 0L) return shown(plan.legs.sumOf { it.quarks?.feeUsdMicros ?: 0L })
+        return (WithdrawalPricing.minorUnits(plan.amountMicros, minorDigits) -
+            WithdrawalPricing.minorUnits(send, usdRate, minorDigits)) * unit
+    }
+
+    /**
+     * The rows of [plan] in micros of the display currency, or null when the amount is not whole minor units or a leg
+     * has no quarks to run a total of.
+     */
+    private fun shownRows(plan: ExecutableWithdrawalPlan): List<Long>? {
+        val unit = WithdrawalPlanner.minorUnitMicros(minorDigits)
+        if (plan.signed == null || plan.amountMicros % unit != 0L) return null
+        if (plan.legs.isEmpty() || plan.legs.any { it.quarks == null }) return null
+        val amountMinor = WithdrawalPricing.minorUnits(plan.amountMicros, minorDigits)
+        var taken = 0L
+        var above = 0L
+        return plan.legs.mapIndexed { n, leg ->
+            taken += leg.quarks!!.takenUsdMicros
+            val upTo = if (n == plan.legs.lastIndex) amountMinor else WithdrawalPricing.minorUnits(taken, usdRate, minorDigits)
+            (upTo - above).also { above = upTo } * unit
+        }
+    }
 
     private fun shown(usdMicros: Long): Long = WithdrawalPricing.shownMicros(usdMicros, usdRate, minorDigits)
 }
