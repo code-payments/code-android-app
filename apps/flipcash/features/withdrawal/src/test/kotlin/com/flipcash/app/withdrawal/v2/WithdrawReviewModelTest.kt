@@ -569,6 +569,41 @@ class WithdrawReviewModelTest {
     }
 
     @Test
+    fun `an outdated-funding replan onto an estimate no lower arms the new card at rest`() = runTest {
+        val rig = Rig(this, inputs(), 6_000_000)
+        val swiped = rig.state
+        val landed = inputs().copy(balances = listOf(dollars(9_000_000)))
+        rig.model.hold()
+        rig.model.replan(landed, honorDrop = true)
+        assertEquals(ReviewCard.DollarsOnly, rig.state.card)
+        assertEquals(ReviewPhase.Ready, rig.state.phase)
+        assertTrue(rig.state.receiveUsdcCents >= swiped.receiveUsdcCents)
+        assertTrue(rig.state.canSwipe && rig.state.generation > swiped.generation)
+        assertTrue(rig.model.onConfirm(rig.state.generation))
+        stop(rig)
+    }
+
+    @Test
+    fun `an outdated-funding replan onto an estimate more than 1 percent lower shows 3_5c before any swipe`() = runTest {
+        val rig = Rig(this, inputs(), 6_000_000)
+        val swiped = rig.state
+        val landed = inputs(flat = 400_000).copy(balances = listOf(dollars(9_000_000)))
+        rig.model.hold()
+        rig.model.replan(landed, honorDrop = true)
+        assertEquals(ReviewCard.DollarsOnly, rig.state.card)
+        assertEquals(ReviewPhase.Dropped, rig.state.phase)
+        assertEquals(QuoteDrop(previousCents = swiped.receiveUsdcCents, newCents = rig.state.receiveUsdcCents), rig.state.drop)
+        assertTrue(rig.state.receiveUsdcCents < swiped.receiveUsdcCents)
+        assertFalse(rig.state.canSwipe)
+        assertFalse(rig.model.onConfirm(rig.state.generation), "locked until Accept")
+
+        rig.model.onAccept()
+        assertEquals(ReviewPhase.Ready, rig.state.phase)
+        assertTrue(rig.model.onConfirm(rig.state.generation))
+        stop(rig)
+    }
+
+    @Test
     fun `replanning onto less than the amount leaves the swipe off`() = runTest {
         val rig = Rig(this, inputs(), 6_000_000)
         rig.model.replan(inputs().copy(balances = listOf(dollars(5_000_000))))

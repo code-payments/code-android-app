@@ -216,8 +216,12 @@ internal class WithdrawReviewModel(
     /**
      * Review Again after some of the currencies were converted (4.3d): the user asked for this card, so it is
      * planned from [inputs] as a new one, of whichever kind they need. A live emission never changes the kind.
+     *
+     * With [honorDrop] (the authorizer refused a swipe because the funding moved) the swiped estimate stays the
+     * baseline: when the new one is lower by more than the landing threshold, 3.5c shows it first on the new
+     * card, and Accept is what arms the swipe.
      */
-    fun replan(inputs: WithdrawalFundingInputs) {
+    fun replan(inputs: WithdrawalFundingInputs, honorDrop: Boolean = false) {
         cancelRefresh()
         val s = _state.value
         val plan = inputs.plan(amountMicros)
@@ -228,9 +232,22 @@ internal class WithdrawReviewModel(
         }
         shown = inputs
         held = false
+        target = next
+        if (honorDrop) {
+            if (WithdrawalQuoteLanding.landing(baselineCents, next.receiveUsdcCents) == QuoteLanding.Dropped) {
+                locked = true
+                _state.value = next.copy(
+                    phase = ReviewPhase.Dropped,
+                    pill = QuotePill.None,
+                    rollFromUsdcCents = null,
+                    drop = QuoteDrop(previousCents = baselineCents, newCents = next.receiveUsdcCents),
+                    generation = s.generation + 1,
+                )
+                return
+            }
+        }
         locked = false
         baselineCents = next.receiveUsdcCents
-        target = next
         _state.value = next.copy(phase = ReviewPhase.Ready, generation = s.generation + 1)
     }
 

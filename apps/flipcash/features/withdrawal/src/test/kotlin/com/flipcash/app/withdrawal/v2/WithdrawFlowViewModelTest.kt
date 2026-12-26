@@ -184,17 +184,72 @@ class WithdrawFlowViewModelTest {
 
     /** A swipe on a card that sells, refused because the Dollars the server holds are not the ones reviewed. */
     private fun TestScope.refusedOnDollars(reviewed: Long, server: Long): WithdrawSession {
+        val (session, _) = refusedOnTerms(reviewed, mixed(server))
+        assertTrue(session.review.state.value.canSwipe, "the server's read armed the card")
+        return session
+    }
+
+    /** The review a swipe was on (6.00 over [reviewed] Dollars), refused as outdated, and what the tray closed on. */
+    private fun TestScope.refusedOnTerms(reviewed: Long, server: WithdrawalFundingInputs): Pair<WithdrawSession, ReviewState> {
         every { submission.availability() } returns WithdrawalAvailability.All
         verified = Result.success(mixed(reviewed))
         val session = review(amountMicros = 6_000_000)
+        val swiped = session.review.state.value
         authorized = Result.failure(WithdrawalError.ReviewOutdated("funding"))
-        verified = Result.success(mixed(server))
+        verified = Result.success(server)
         swipe(session)
-        // The failure tray closes; the review is on the server's figure.
+        // The failure tray closes; the review is on what the server read.
         session.submit.onCancel()
         settle()
-        assertTrue(session.review.state.value.canSwipe, "the server's read armed the card")
-        return session
+        return session to swiped
+    }
+
+    @Test
+    fun `landed Dollars that cover the amount turn the mixed card into a Dollars-only one at rest`() = runTest(dispatcher) {
+        val (session, swiped) = refusedOnTerms(reviewed = 4_000_000, server = mixed(7_000_000))
+        val now = session.review.state.value
+        assertEquals(ReviewCard.Mixed, swiped.card)
+        assertEquals(ReviewCard.DollarsOnly, now.card)
+        assertTrue(now.canSwipe, "armed on the new card")
+        assertTrue(now.generation > swiped.generation, "a new gesture from rest")
+        assertFalse(session.review.onConfirm(swiped.generation), "the swipe on the old card cannot submit")
+
+        // The swipe on it sells nothing.
+        swipe(session)
+        coVerify(exactly = 1) {
+            authorizer.authorize(owner, match { it.plan(6_000_000).isDollarsOnly }, 6_000_000, any(), any())
+        }
+    }
+
+    @Test
+    fun `an older mixed tick from the cache does not take the Dollars-only card away`() = runTest(dispatcher) {
+        val (session, _) = refusedOnTerms(reviewed = 4_000_000, server = mixed(7_000_000))
+        val armed = session.review.state.value
+        assertEquals(ReviewCard.DollarsOnly, armed.card)
+
+        cached.emit(mixed(4_000_000))
+        settle()
+        assertEquals(armed, session.review.state.value)
+        assertTrue(session.review.state.value.phase != ReviewPhase.Unavailable)
+    }
+
+    @Test
+    fun `a Dollars-only card that lands more than 1 percent under the swiped estimate waits for Accept`() = runTest(dispatcher) {
+        // The fee went up as the Dollars landed: 5.60 to receive, where the swipe was on 5.74.
+        val (session, swiped) = refusedOnTerms(reviewed = 4_000_000, server = mixed(7_000_000, feeMicros = 400_000))
+        val now = session.review.state.value
+        assertEquals(ReviewCard.DollarsOnly, now.card)
+        assertEquals(ReviewPhase.Dropped, now.phase)
+        assertTrue(now.showsAccept && !now.canSwipe)
+        assertEquals(QuoteDrop(previousCents = swiped.receiveUsdcCents, newCents = now.receiveUsdcCents), now.drop)
+        assertTrue(now.generation > swiped.generation)
+        assertFalse(session.review.onConfirm(now.generation), "no swipe until it is accepted")
+
+        session.review.onAccept()
+        val accepted = session.review.state.value
+        assertTrue(accepted.canSwipe && accepted.generation > now.generation)
+        swipe(session)
+        authorizations(2)
     }
 
     @Test

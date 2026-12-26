@@ -113,6 +113,7 @@ internal class WithdrawFlowViewModel @Inject constructor(
                 onHold = review::hold,
                 onFresh = { refresh.tryEmit(it) },
                 onReplan = review::replan,
+                onReplanOutdated = { review.replan(it, honorDrop = true) },
                 onRearm = review::rearm,
             )
             submit = submitting

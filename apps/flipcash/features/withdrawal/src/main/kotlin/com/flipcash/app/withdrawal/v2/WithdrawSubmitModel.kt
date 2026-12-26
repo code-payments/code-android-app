@@ -144,6 +144,12 @@ internal class WithdrawSubmitModel(
     /** Fresh verified inputs after Review Again: the card is planned again from them (4.3d). */
     private val onReplan: (WithdrawalFundingInputs) -> Unit = onFresh,
     /**
+     * Fresh verified inputs after the authorizer refused because the funding moved. The card may change kind
+     * (Mixed to Dollars only once landed Dollars cover the amount), and a lower estimate than the one swiped
+     * is still shown first ([WithdrawReviewModel.replan] with `honorDrop`).
+     */
+    private val onReplanOutdated: (WithdrawalFundingInputs) -> Unit = onReplan,
+    /**
      * The reviewed terms come back armed after a fee that couldn't be read. Nothing moved, so this is not a
      * refresh: no "Updating quote…", no "Updated" ([WithdrawReviewModel.rearm]).
      */
@@ -187,8 +193,18 @@ internal class WithdrawSubmitModel(
     /** The review is held and nothing verified has landed since. */
     private var awaitingFresh = false
 
-    /** Review Again was tapped: the next terms to land may change the card's kind. */
-    private var replans = false
+    /** Why the next terms to land may change the card's kind, if they may. */
+    private var replans = Replan.None
+
+    private enum class Replan {
+        None,
+
+        /** Review Again was tapped (4.3d). */
+        Asked,
+
+        /** The refusal said the funding moved since the review. */
+        Outdated,
+    }
 
     /** Fees a verified read has replaced. The app's cached copies can go on holding them. */
     private val replacedFees = mutableSetOf<FeeTerm>()
@@ -261,6 +277,7 @@ internal class WithdrawSubmitModel(
         if (error is WithdrawalError.FeeUnavailable) return shakeAndRearm(reviewed)
         // An earlier sale's Dollars may not show yet: nothing was signed, sold or sent, and none of the terms moved.
         if (error is WithdrawalError.CreditLag) return showTray(SubmitTray.PartialConversion)
+        if (replans != Replan.Asked) replans = if (error.isFundingOutdated()) Replan.Outdated else Replan.None
         val feeOnly = error.isFeeOnly()
         val readable = feeOnly || error.isFundingOutdated() ||
             error is WithdrawalError.Unplannable || error is WithdrawalError.BalancesUnavailable
@@ -412,8 +429,12 @@ internal class WithdrawSubmitModel(
         from?.confirmation?.inputs?.let { replacedFees += it.feeTerms() }
         replacedFees -= inputs.feeTerms()
         verifiedDollars = inputs.dollarsQuarks()
-        if (replans) onReplan(inputs) else onFresh(inputs)
-        replans = false
+        when (replans) {
+            Replan.Asked -> onReplan(inputs)
+            Replan.Outdated -> onReplanOutdated(inputs)
+            Replan.None -> onFresh(inputs)
+        }
+        replans = Replan.None
     }
 
     /**
@@ -518,7 +539,7 @@ internal class WithdrawSubmitModel(
         val tray = _state.value.tray ?: return
         if (tray == SubmitTray.StillProcessing) return
         // Some of the currencies are Dollars now, so what is left may need no conversion at all.
-        if (tray == SubmitTray.PartialConversion) replans = true
+        if (tray == SubmitTray.PartialConversion) replans = Replan.Asked
         closeFailureTray()
         scope.launch { refreshReview() }
     }
