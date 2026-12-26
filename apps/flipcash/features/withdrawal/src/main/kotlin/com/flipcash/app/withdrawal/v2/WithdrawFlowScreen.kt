@@ -348,14 +348,17 @@ private fun ReadyStep(
         onStopOrDispose { if (!leaving) session.submit.onBackground() }
     }
 
-    SubmitTrays(
-        resources = resources,
-        submit = session.submit,
-        state = submit,
-        amountMicros = state.amountMicros,
-        flatFeeMicros = state.flatFeeMicros,
-        currencyCode = state.currency.name,
-    )
+    // A leaving review no longer owns the send: a tray raised now would land on the step that replaced it.
+    if (!leaving) {
+        SubmitTrays(
+            resources = resources,
+            submit = session.submit,
+            state = submit,
+            amountMicros = state.amountMicros,
+            flatFeeMicros = state.flatFeeMicros,
+            currencyCode = state.currency.name,
+        )
+    }
 
     val receipt = submit.receipt
     // R.10: an idle card goes back to the address. A request in hand has its own back (locked, or 4.2's Done)

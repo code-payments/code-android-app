@@ -403,6 +403,25 @@ class WithdrawFlowTransitionTest {
         verify(exactly = 1) { submit.onPresented() }
     }
 
+    @Test
+    fun `a review sliding out does not raise a tray for an outcome that lands on it`() {
+        show(scale = 1f)
+        composeTestRule.onNodeWithTag("amount-step").performClick()
+        settle()
+        composeTestRule.onNodeWithTag("go-review").performClick()
+        settle()
+        // Back starts the step transition; a few frames in, the review is still composed (hidden from semantics) and leaving.
+        backHeld()
+        repeat(3) { composeTestRule.mainClock.advanceTimeByFrame() }
+        composeTestRule.waitForIdle()
+        // The answer to a send the leaving review no longer owns arrives now.
+        submitState.value = SubmitState(tray = SubmitTray.SendFailed)
+        composeTestRule.mainClock.advanceTimeByFrame()
+        composeTestRule.mainClock.advanceTimeByFrame()
+        composeTestRule.waitForIdle()
+        assertTrue(BottomBarManager.messages.value.isEmpty(), "a tray went up while the review was leaving")
+    }
+
     private fun receipt() = WithdrawalReceipt(
         authorizationId = "auth",
         netUsdMicros = 5_000_000,
