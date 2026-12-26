@@ -74,11 +74,22 @@ class WithdrawFlowViewModelTest {
         usdRate = AT_PAR,
     )
 
+    /** Dollars and a token to sell: 6.00 of this is a mixed card unless the Dollars cover it. */
+    private fun mixed(dollarsMicros: Long, feeMicros: Long = OLD_FEE) = WithdrawalFundingInputs(
+        currency = CurrencyCode.USD,
+        minorDigits = 2,
+        flatFeeMicros = feeMicros,
+        balances = listOf(dollars(dollarsMicros), token("tok-a", 10_000_000)),
+        usdRate = AT_PAR,
+    )
+
+    private fun WithdrawalFundingInputs.dollarsQuarks() = balances.first { it.isDollars }.quarks
+
     private fun viewModel() = WithdrawFlowViewModel(authorizer, submission, funding, userManager, mockk(relaxed = true))
 
-    private fun TestScope.review(): WithdrawSession {
+    private fun TestScope.review(amountMicros: Long = 1_000_000): WithdrawSession {
         val vm = viewModel()
-        vm.open(WithdrawAddressResult("ADDRESS", 1_000_000, mockk(relaxed = true), mockk(relaxed = true)), "USD")
+        vm.open(WithdrawAddressResult("ADDRESS", amountMicros, mockk(relaxed = true), mockk(relaxed = true)), "USD")
         runCurrent()
         return assertIs<FlowOpening.Ready>(vm.opening.value).session.also { assertTrue(it.review.state.value.canSwipe) }
     }
@@ -169,6 +180,55 @@ class WithdrawFlowViewModelTest {
             swipe(session)
         }
         authorizations(3)
+    }
+
+    /** A swipe on a card that sells, refused because the Dollars the server holds are not the ones reviewed. */
+    private fun TestScope.refusedOnDollars(reviewed: Long, server: Long): WithdrawSession {
+        every { submission.availability() } returns WithdrawalAvailability.All
+        verified = Result.success(mixed(reviewed))
+        val session = review(amountMicros = 6_000_000)
+        authorized = Result.failure(WithdrawalError.ReviewOutdated("funding"))
+        verified = Result.success(mixed(server))
+        swipe(session)
+        // The failure tray closes; the review is on the server's figure.
+        session.submit.onCancel()
+        settle()
+        assertTrue(session.review.state.value.canSwipe, "the server's read armed the card")
+        return session
+    }
+
+    @Test
+    fun `an older Dollars figure from the cache does not replace the one the server read gave`() = runTest(dispatcher) {
+        val session = refusedOnDollars(reviewed = 4_000_000, server = 5_000_000)
+        val fresh = session.review.state.value
+
+        // The cached copy has not caught up with the sale that paid in: it is older, not a change.
+        cached.emit(mixed(4_000_000))
+        settle()
+        assertEquals(fresh, session.review.state.value)
+
+        // The next swipe is authorized on the server's Dollars and is not refused for them again.
+        swipe(session)
+        coVerify(exactly = 1) {
+            authorizer.authorize(owner, match { it.dollarsQuarks() == 5_000_000L }, 6_000_000, any(), any())
+        }
+    }
+
+    @Test
+    fun `a Dollars drop that is real is not held back once the server read has it`() = runTest(dispatcher) {
+        val session = refusedOnDollars(reviewed = 4_000_000, server = 3_000_000)
+        val fresh = session.review.state.value
+
+        // The cache agrees with the server's figure: nothing to hold back.
+        cached.emit(mixed(3_000_000))
+        settle()
+        assertEquals(fresh, session.review.state.value)
+
+        // And it can fall further: a figure below the baseline reaches the review once one at it has.
+        cached.emit(mixed(2_500_000))
+        settle()
+        assertTrue(session.review.state.value != fresh, "the later drop reached the review")
+        authorizations(1)
     }
 
     private companion object {

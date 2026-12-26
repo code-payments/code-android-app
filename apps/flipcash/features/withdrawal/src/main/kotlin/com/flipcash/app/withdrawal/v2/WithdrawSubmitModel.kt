@@ -192,6 +192,13 @@ internal class WithdrawSubmitModel(
 
     /** Fees a verified read has replaced. The app's cached copies can go on holding them. */
     private val replacedFees = mutableSetOf<FeeTerm>()
+
+    /**
+     * The Dollars quarks the last verified read had. The cached copy can go on holding fewer: an earlier sale's
+     * proceeds that the read already counts. Each verified read replaces it, and a live value at or above it
+     * clears it, so a fall that is real is let through once the server has said so.
+     */
+    private var verifiedDollars: Long? = null
     private var reads = 0
     private var openReads = 0
     private var landedRead = 0
@@ -404,6 +411,7 @@ internal class WithdrawSubmitModel(
         awaitingFresh = false
         from?.confirmation?.inputs?.let { replacedFees += it.feeTerms() }
         replacedFees -= inputs.feeTerms()
+        verifiedDollars = inputs.dollarsQuarks()
         if (replans) onReplan(inputs) else onFresh(inputs)
         replans = false
     }
@@ -412,11 +420,20 @@ internal class WithdrawSubmitModel(
      * Whether the [live] balance or rate may reach the review. Not while a swipe holds the quote, and not after
      * a refusal until a verified read lands: the live value may be the very terms that were refused. It still
      * says something is reachable, so it asks for that read again when none is out. After that read, not while
-     * the cached copy still has a fee the read replaced: the card would arm on it again.
+     * the cached copy still has a fee the read replaced, or fewer Dollars than it had: the card would arm on
+     * terms the next swipe is refused for. A fall in the Dollars is safe to hold back, since the swipe's own read
+     * refuses it and the read after that is the new baseline.
      */
     fun admitsLive(live: WithdrawalFundingInputs?): Boolean {
         if (exited || _state.value.holdsQuote) return false
-        if (!awaitingFresh) return live == null || live.feeTerms().none { it in replacedFees }
+        if (!awaitingFresh) {
+            if (live == null) return true
+            val floor = verifiedDollars
+            if (floor != null && live.dollarsQuarks() < floor) return false
+            if (live.feeTerms().any { it in replacedFees }) return false
+            verifiedDollars = null
+            return true
+        }
         if (openReads == 0) scope.launch { refreshReview() }
         return false
     }
@@ -543,6 +560,9 @@ internal fun Throwable?.isFeeOnly(): Boolean =
     this is WithdrawalError.FeeChanged || (this is WithdrawalError.ReviewOutdated && message == FEE_OUTDATED)
 
 /** One fee: the flat one in USD micros when [pool] is null, else what that pool charges to sell in bps. */
+/** The Dollars quarks held, as the authorizer reads them: zero when there is no Dollars row. */
+private fun WithdrawalFundingInputs.dollarsQuarks(): Long = balances.firstOrNull { it.id == dollarsId }?.quarks ?: 0L
+
 private data class FeeTerm(val pool: String?, val value: Long)
 
 private fun WithdrawalFundingInputs.feeTerms(): Set<FeeTerm> =
