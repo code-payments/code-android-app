@@ -154,6 +154,11 @@ internal class WithdrawSubmitModel(
      * refresh: no "Updating quote…", no "Updated" ([WithdrawReviewModel.rearm]).
      */
     private val onRearm: (WithdrawalFundingInputs) -> Unit = onFresh,
+    /**
+     * The verified read the review opened on. Its Dollars are the floor for the cached copy from the start,
+     * since the cache can hold fewer than the read does before any swipe has been refused.
+     */
+    initial: WithdrawalFundingInputs? = null,
     private val clock: () -> Long = System::currentTimeMillis,
     private val successHoldMillis: Long = SUCCESS_HOLD_MILLIS,
     private val shakeMillis: Long = SHAKE_MILLIS,
@@ -214,7 +219,7 @@ internal class WithdrawSubmitModel(
      * proceeds that the read already counts. Each verified read replaces it, and a live value at or above it
      * clears it, so a fall that is real is let through once the server has said so.
      */
-    private var verifiedDollars: Long? = null
+    private var verifiedDollars: Long? = initial?.dollarsQuarks()
     private var reads = 0
     private var openReads = 0
     private var landedRead = 0

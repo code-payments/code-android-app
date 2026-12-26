@@ -11,6 +11,7 @@ import com.flipcash.shared.payments.withdrawal.WithdrawalFundingInputs
 import com.getcode.opencode.model.financial.CurrencyCode
 import com.getcode.solana.keys.base58
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -93,11 +94,13 @@ internal class WithdrawFlowViewModel @Inject constructor(
                 _opening.value = FlowOpening.Unavailable
                 return@launch
             }
-            var submit: WithdrawSubmitModel? = null
+            // The review starts collecting as soon as it exists, and a cached copy that replays on subscribe is
+            // its first value. It waits here for the submit model that says whether the value may pass.
+            val submit = CompletableDeferred<WithdrawSubmitModel>()
             // What the user swiped on stays on the card until the swipe is answered.
             val live = funding.observe(submission::availability)
                 .map { it?.spendable(submission.availability()) }
-                .filter { submit?.admitsLive(it) != false }
+                .filter { submit.await().admitsLive(it) }
             val refresh = MutableSharedFlow<WithdrawalFundingInputs?>(extraBufferCapacity = 4)
             val review = WithdrawReviewModel(
                 scope = this,
@@ -115,8 +118,9 @@ internal class WithdrawFlowViewModel @Inject constructor(
                 onReplan = review::replan,
                 onReplanOutdated = { review.replan(it, honorDrop = true) },
                 onRearm = review::rearm,
+                initial = inputs,
             )
-            submit = submitting
+            submit.complete(submitting)
             launch { review.confirmed.collect { submitting.onConfirm(it) } }
             _opening.value = FlowOpening.Ready(WithdrawSession(review, submitting))
         }

@@ -87,12 +87,16 @@ class WithdrawFlowViewModelTest {
 
     private fun viewModel() = WithdrawFlowViewModel(authorizer, submission, funding, userManager, mockk(relaxed = true))
 
-    private fun TestScope.review(amountMicros: Long = 1_000_000): WithdrawSession {
+    /** The review as it stands once the flow has opened, before anything has settled. */
+    private fun TestScope.opened(amountMicros: Long): WithdrawSession {
         val vm = viewModel()
         vm.open(WithdrawAddressResult("ADDRESS", amountMicros, mockk(relaxed = true), mockk(relaxed = true)), "USD")
         runCurrent()
-        return assertIs<FlowOpening.Ready>(vm.opening.value).session.also { assertTrue(it.review.state.value.canSwipe) }
+        return assertIs<FlowOpening.Ready>(vm.opening.value).session
     }
+
+    private fun TestScope.review(amountMicros: Long = 1_000_000): WithdrawSession =
+        opened(amountMicros).also { assertTrue(it.review.state.value.canSwipe) }
 
     private fun TestScope.swipe(session: WithdrawSession) {
         assertTrue(session.review.onConfirm(session.review.state.value.generation), "the swipe is armed")
@@ -284,6 +288,53 @@ class WithdrawFlowViewModelTest {
         settle()
         assertTrue(session.review.state.value != fresh, "the later drop reached the review")
         authorizations(1)
+    }
+
+    /** A funding flow that hands its cached value to whoever subscribes, as the app's cached balances do. */
+    private fun replaying(value: WithdrawalFundingInputs) {
+        val flow = MutableSharedFlow<WithdrawalFundingInputs?>(replay = 1, extraBufferCapacity = 8)
+        check(flow.tryEmit(value))
+        every { funding.observe(any()) } returns flow
+    }
+
+    @Test
+    fun `a cached Dollars figure lower than the opening read does not break a Dollars-only card`() = runTest(dispatcher) {
+        // 3.50 over 4.00 Dollars: the cache still has 3.00, from before an earlier sale paid in.
+        verified = Result.success(inputs(OLD_FEE, dollarsMicros = 4_000_000))
+        replaying(inputs(OLD_FEE, dollarsMicros = 3_000_000))
+        val session = opened(amountMicros = 3_500_000)
+        settle()
+        assertEquals(ReviewCard.DollarsOnly, session.review.state.value.card)
+        assertTrue(session.review.state.value.canSwipe, "still swipeable")
+    }
+
+    @Test
+    fun `a cached Dollars figure lower than the opening read does not get the first swipe on a mixed card refused`() = runTest(dispatcher) {
+        every { submission.availability() } returns WithdrawalAvailability.All
+        verified = Result.success(mixed(4_000_000))
+        replaying(mixed(3_000_000))
+        val session = opened(amountMicros = 6_000_000)
+        settle()
+        swipe(session)
+        // The swipe is on the Dollars the opening read had, which is what the server holds.
+        coVerify(exactly = 1) {
+            authorizer.authorize(owner, match { it.dollarsQuarks() == 4_000_000L }, 6_000_000, any(), any())
+        }
+    }
+
+    @Test
+    fun `a cached value at or above the opening read still reaches the review`() = runTest(dispatcher) {
+        verified = Result.success(inputs(OLD_FEE, dollarsMicros = 4_000_000))
+        val opening = run {
+            val s = review(amountMicros = 1_000_000)
+            s.review.state.value.receiveUsdcCents
+        }
+        replaying(inputs(NEW_FEE, dollarsMicros = 5_000_000))
+        val session = review(amountMicros = 1_000_000)
+        settle()
+        val landed = session.review.state.value
+        assertTrue(landed.receiveUsdcCents < opening, "the changed fee reached the card: $opening -> ${landed.receiveUsdcCents}")
+        assertTrue(landed.canSwipe)
     }
 
     private companion object {
