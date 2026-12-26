@@ -580,10 +580,10 @@ internal class WithdrawSubmitModel(
 internal fun Throwable?.isFeeOnly(): Boolean =
     this is WithdrawalError.FeeChanged || (this is WithdrawalError.ReviewOutdated && message == FEE_OUTDATED)
 
-/** One fee: the flat one in USD micros when [pool] is null, else what that pool charges to sell in bps. */
 /** The Dollars quarks held, as the authorizer reads them: zero when there is no Dollars row. */
 private fun WithdrawalFundingInputs.dollarsQuarks(): Long = balances.firstOrNull { it.id == dollarsId }?.quarks ?: 0L
 
+/** One fee: the flat one in USD micros when [pool] is null, else what that pool charges to sell in bps. */
 private data class FeeTerm(val pool: String?, val value: Long)
 
 private fun WithdrawalFundingInputs.feeTerms(): Set<FeeTerm> =
