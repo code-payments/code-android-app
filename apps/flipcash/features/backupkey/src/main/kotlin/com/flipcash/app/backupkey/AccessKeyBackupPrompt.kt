@@ -13,8 +13,10 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -46,6 +48,7 @@ import com.getcode.manager.BottomBarManager
 import com.getcode.theme.CodeTheme
 import com.getcode.ui.components.button.FlipcashButton
 import com.getcode.ui.components.button.FlipcashButtonStyle
+import com.getcode.ui.core.bottomEdgePaddingUnderTextLink
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -167,9 +170,13 @@ fun AccessKeyBackupPrompt(
             // The prompt covers the Groups list, which stays composed beneath it: take the touches
             // so a drag or tap doesn't reach the hidden rows.
             .pointerInput(Unit) {}
-            .windowInsetsPadding(WindowInsets.safeDrawing)
+            .windowInsetsPadding(
+                WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top)
+            )
             .padding(horizontal = CodeTheme.dimens.inset)
-            .padding(vertical = CodeTheme.dimens.grid.x4),
+            .padding(top = CodeTheme.dimens.grid.x4)
+            // The link's slot is last even while the link is hidden.
+            .bottomEdgePaddingUnderTextLink(),
     ) {
         Column(
             modifier = Modifier.fillMaxSize(),
