@@ -1,13 +1,10 @@
 package com.flipcash.app.userprofile.internal.featuredgroups
 
 import com.flipcash.app.core.ui.SelectionMark
-import com.getcode.theme.ButtonMetrics
 import com.getcode.ui.components.button.FlipcashButton
-import com.getcode.ui.core.bottomEdge
 import com.getcode.ui.core.bottomEdgePadding
 import com.getcode.ui.core.verticalScrollStateGradient
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.layout.WindowInsets
 import com.getcode.ui.components.glass.floatingGlass
 import com.getcode.ui.components.TopScrollEdge
 import dev.chrisbanes.haze.hazeSource
@@ -57,9 +54,6 @@ import kotlinx.coroutines.flow.onEach
 /** A group past the limit is shown, but not offered, while the selection is full. */
 private const val DisabledAlpha = 0.4f
 
-/** Save's height: the list starts to fade from the button's top edge. */
-private val FadeAboveSaveBottom = 60.dp
-
 @Composable
 internal fun EditFeaturedGroupsScreen() {
     val flowNavigator = rememberFlowNavigator<UpdateProfileStep, UpdateProfileResult>()
@@ -92,7 +86,7 @@ private fun EditFeaturedGroupsScreenContent(
     var barHeight by remember { mutableStateOf(0.dp) }
     val hazeState = rememberHazeState()
     val listState = rememberLazyListState()
-    val edgeBottom = WindowInsets.bottomEdge.getBottom(density)
+    val saveTopPadding = CodeTheme.dimens.staticGrid.x3
 
     val loading = state.loadState == EditFeaturedGroupsViewModel.LoadState.Loading
     val items = rememberFeaturedGroupItems(state.visibleCandidates)
@@ -117,8 +111,7 @@ private fun EditFeaturedGroupsScreenContent(
                     .verticalScrollStateGradient(
                         scrollState = listState,
                         showAtStart = false,
-                        fadeSize = FadeAboveSaveBottom + ButtonMetrics.BottomEdgeInset +
-                            with(density) { edgeBottom.toDp() },
+                        fadeSize = (barHeight - saveTopPadding).coerceAtLeast(0.dp),
                     )
                     .hazeSource(hazeState),
                 contentPadding = PaddingValues(top = headerHeight, bottom = barHeight),
@@ -229,7 +222,7 @@ private fun EditFeaturedGroupsScreenContent(
                     .fillMaxWidth()
                     .bottomEdgePadding()
                     .padding(horizontal = CodeTheme.dimens.inset)
-                    .padding(top = CodeTheme.dimens.staticGrid.x3)
+                    .padding(top = saveTopPadding)
                     .floatingGlass(hazeState, CodeTheme.shapes.small),
                 text = stringResource(R.string.action_save),
                 enabled = state.canSave,

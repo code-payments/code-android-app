@@ -17,14 +17,17 @@ import androidx.compose.ui.unit.dp
 import com.getcode.theme.ButtonMetrics
 
 /**
- * Pads a screen's bottom actions [length] (at least 32 dp in gesture navigation) above the device's bottom edge, or above the 3-button
- * navigation bar or the keyboard when one covers it; iOS's `bottomEdgePadding()`.
+ * Pads a screen's bottom actions [length] above the 3-button navigation bar or the keyboard, or
+ * above the device's bottom edge when neither covers it; iOS's `bottomEdgePadding()`.
  *
- * The gesture handle takes no taps, so in gesture navigation the last button sits [length] from the
- * glass, as far from the bottom as from the sides. Apply it to the view that meets the bottom of the
- * screen, in place of `navigationBarsPadding()` and a bottom padding. It takes the keyboard's inset
- * itself, so the keyboard lifts the actions once: an `imePadding()` under it adds nothing, and an
- * ancestor must not pad for the navigation bar.
+ * In gesture navigation the gap is measured from the glass, not from the handle's inset, and is at
+ * least [ButtonMetrics.BottomEdgeInsetGesture], so the last button clears the handle. Apply it to the
+ * view that meets the bottom of the screen, in place of `navigationBarsPadding()` and a bottom
+ * padding. It takes the keyboard's inset itself, so the keyboard lifts the actions once: an
+ * `imePadding()` under it adds nothing, and an ancestor must not pad for the navigation bar.
+ *
+ * The space this takes depends on the navigation mode, so a list, fade or toast behind a pinned
+ * action measures the action rather than adding up its height.
  */
 @Composable
 fun Modifier.bottomEdgePadding(length: Dp = ButtonMetrics.BottomEdgeInset): Modifier {
