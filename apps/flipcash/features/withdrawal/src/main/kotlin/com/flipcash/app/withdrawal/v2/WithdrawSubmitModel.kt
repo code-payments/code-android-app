@@ -229,6 +229,9 @@ internal class WithdrawSubmitModel(
         if (exited || _state.value.holdsQuote) return
         val attempt = Attempt(confirmation, clock())
         this.attempt = attempt
+        // A Review Again whose read failed leaves its ask behind, and the card behind the tray can be swiped.
+        // That ask belongs to the swipe before this one: this swipe's refusal says why its terms landed.
+        replans = Replan.None
         presented = null
         _state.value = SubmitState(phase = SubmitPhase.Submitting, signal = SwipeSignal.Loading)
         startTimer(attempt)
@@ -282,7 +285,7 @@ internal class WithdrawSubmitModel(
         if (error is WithdrawalError.FeeUnavailable) return shakeAndRearm(reviewed)
         // An earlier sale's Dollars may not show yet: nothing was signed, sold or sent, and none of the terms moved.
         if (error is WithdrawalError.CreditLag) return showTray(SubmitTray.PartialConversion)
-        if (replans != Replan.Asked) replans = if (error.isFundingOutdated()) Replan.Outdated else Replan.None
+        replans = if (error.isFundingOutdated()) Replan.Outdated else Replan.None
         val feeOnly = error.isFeeOnly()
         val readable = feeOnly || error.isFundingOutdated() ||
             error is WithdrawalError.Unplannable || error is WithdrawalError.BalancesUnavailable

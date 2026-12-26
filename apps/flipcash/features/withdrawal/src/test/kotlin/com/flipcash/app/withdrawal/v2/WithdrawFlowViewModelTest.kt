@@ -337,6 +337,35 @@ class WithdrawFlowViewModelTest {
         assertTrue(landed.canSwipe)
     }
 
+    @Test
+    fun `a Review Again whose read failed does not keep the card from a Dropped lock on the next refusal`() = runTest(dispatcher) {
+        every { submission.availability() } returns WithdrawalAvailability.All
+        verified = Result.success(mixed(4_000_000))
+        val session = review(amountMicros = 6_000_000)
+        val swiped = session.review.state.value
+        // An earlier sale's Dollars may not show yet: the tray is up, and its own read lands behind it.
+        authorized = Result.failure(WithdrawalError.CreditLag())
+        swipe(session)
+        assertEquals(SubmitTray.PartialConversion, session.submit.state.value.tray)
+        assertTrue(session.review.state.value.canSwipe, "the card came back behind the tray")
+
+        // Review Again reads, and the read fails: the card stays as it was.
+        verified = Result.failure(IOException("offline"))
+        session.submit.onTryAgain()
+        settle()
+        assertTrue(session.review.state.value.canSwipe)
+
+        // A new swipe is refused as outdated funding, and the Dollars landed with a fee that takes it over 1 percent.
+        authorized = Result.failure(WithdrawalError.ReviewOutdated("funding"))
+        verified = Result.success(mixed(7_000_000, feeMicros = 400_000))
+        swipe(session)
+        val now = session.review.state.value
+        assertEquals(ReviewCard.DollarsOnly, now.card)
+        assertEquals(ReviewPhase.Dropped, now.phase)
+        assertTrue(now.generation > swiped.generation)
+        assertFalse(session.review.onConfirm(now.generation), "no swipe until it is accepted")
+    }
+
     private companion object {
         const val OLD_FEE = 250_000L
         const val NEW_FEE = 500_000L
