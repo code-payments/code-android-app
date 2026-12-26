@@ -52,9 +52,9 @@ fun AmountEntryScreen(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    // The action slot: 32 from the screen's sides and bottom edge for the button
-                    // and the swipe alike (iOS's `ActionSlotInsets`).
-                    .bottomEdgePadding(ACTION_SLOT_INSET)
+                    // The action slot: 32 from the screen's sides for the button and the swipe alike
+                    // (iOS's `ActionSlotInsets`); the bottom takes the house gap.
+                    .bottomEdgePadding()
                     .padding(horizontal = ACTION_SLOT_INSET),
             ) {
                 when (config.action.style) {

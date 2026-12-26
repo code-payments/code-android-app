@@ -45,6 +45,13 @@ object ButtonMetrics {
     val BottomEdgeInset: Dp = HorizontalInset
 
     /**
+     * The least gap above the glass in gesture navigation, where the handle is drawn about 10 dp
+     * from the edge. Android only: iOS keeps [BottomEdgeInset] (its indicator is thinner against a
+     * larger corner). The 3-button bar and the keyboard still take [BottomEdgeInset] above them.
+     */
+    val BottomEdgeInsetGesture: Dp = 32.dp
+
+    /**
      * The gap under a screen-ending text link's 48 dp box, which clears its label of the gesture
      * handle; iOS's `Metrics.buttonPaddingUnderTextLink`.
      */

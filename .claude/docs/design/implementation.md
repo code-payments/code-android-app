@@ -175,8 +175,9 @@ in `App.kt`, from the `SystemBarIconsState` MainActivity provides as `LocalSyste
 
 - A screen whose last thing is an action pads the view that meets the bottom with
   `Modifier.bottomEdgePadding()`, or `bottomEdgePaddingUnderTextLink()` when the action is a text
-  link (`ui/core`). In gesture navigation that puts the button 20 dp from the glass; it clears the
-  3-button bar and rides the keyboard by itself.
+  link (`ui/core`). In gesture navigation that puts the button 32 dp from the glass (the handle is drawn about
+  10 dp from the edge, so 20 dp sat just above it); it sits 20 dp above the 3-button bar and rides
+  the keyboard by itself.
 - No `navigationBarsPadding()` or `windowInsetsPadding(WindowInsets.navigationBars)` on that view or
   any ancestor of it: the ancestor consumes the gesture handle's inset and adds it back. Content
   beside the actions that should stay clear of the bar pads itself.

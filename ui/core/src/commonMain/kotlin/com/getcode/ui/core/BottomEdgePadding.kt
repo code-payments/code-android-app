@@ -3,6 +3,7 @@ package com.getcode.ui.core
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.tappableElement
@@ -10,11 +11,13 @@ import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import com.getcode.theme.ButtonMetrics
 
 /**
- * Pads a screen's bottom actions [length] above the device's bottom edge, or above the 3-button
+ * Pads a screen's bottom actions [length] (at least 32 dp in gesture navigation) above the device's bottom edge, or above the 3-button
  * navigation bar or the keyboard when one covers it; iOS's `bottomEdgePadding()`.
  *
  * The gesture handle takes no taps, so in gesture navigation the last button sits [length] from the
@@ -24,8 +27,15 @@ import com.getcode.theme.ButtonMetrics
  * ancestor must not pad for the navigation bar.
  */
 @Composable
-fun Modifier.bottomEdgePadding(length: Dp = ButtonMetrics.BottomEdgeInset): Modifier =
-    windowInsetsPadding(WindowInsets.bottomEdge).padding(bottom = length)
+fun Modifier.bottomEdgePadding(length: Dp = ButtonMetrics.BottomEdgeInset): Modifier {
+    // In gesture navigation the handle is drawn inside the bottom 24 dp, so 20 dp leaves the button
+    // about 10 dp above it. Raise the floor to the gesture inset as a minimum inset, so the keyboard
+    // and the 3-button bar, which are taller, win and nothing jumps as the keyboard opens.
+    val hasHandle = WindowInsets.navigationBars.getBottom(LocalDensity.current) > 0
+    val handleClearance = if (hasHandle) (ButtonMetrics.BottomEdgeInsetGesture - length).coerceAtLeast(0.dp) else 0.dp
+    return windowInsetsPadding(WindowInsets.bottomEdge.union(WindowInsets(bottom = handleClearance)))
+        .padding(bottom = length)
+}
 
 /**
  * What covers the bottom of the window and takes taps: the 3-button navigation bar or the keyboard,

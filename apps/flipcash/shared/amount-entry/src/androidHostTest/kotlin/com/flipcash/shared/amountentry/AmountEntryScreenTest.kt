@@ -272,7 +272,7 @@ class AmountEntryScreenTest {
 
     @Test
     @Config(qualifiers = "w393dp-h852dp-xxhdpi")
-    fun `action slot sits 32dp from screen sides and bottom edge and keypad keeps 1_18 ratio`() {
+    fun `action slot sits 32dp from screen sides and the house gap from the bottom edge and keypad keeps 1_18 ratio`() {
         setScreen(
             FakeController(
                 config = AmountEntryConfig(
@@ -286,13 +286,14 @@ class AmountEntryScreenTest {
         val actionBounds = composeTestRule.onNodeWithText("Next").fetchSemanticsNode().boundsInRoot
         val density = composeTestRule.density.density
 
-        // 32dp side and bottom insets on the action slot (matching iOS ActionSlotInsets).
+        // 32dp side insets on the action slot (matching iOS ActionSlotInsets). The bottom takes the house
+        // gap: 20dp here, where no system bar is injected (BottomEdgePaddingTest covers 32dp in gesture navigation).
         val leftDp = (actionBounds.left - rootBounds.left) / density
         val rightDp = (rootBounds.right - actionBounds.right) / density
         val bottomDp = (rootBounds.bottom - actionBounds.bottom) / density
         assertEquals(32f, leftDp, absoluteTolerance = 2f)
         assertEquals(32f, rightDp, absoluteTolerance = 2f)
-        assertEquals(32f, bottomDp, absoluteTolerance = 2f)
+        assertEquals(20f, bottomDp, absoluteTolerance = 2f)
 
         // Keypad spans from top of row 1 (key 1) to bottom of row 4 (Delete); height matches width / 1.18 (~333dp on 393dp wide).
         val key1Bounds = composeTestRule.onNodeWithText("1").fetchSemanticsNode().boundsInRoot
