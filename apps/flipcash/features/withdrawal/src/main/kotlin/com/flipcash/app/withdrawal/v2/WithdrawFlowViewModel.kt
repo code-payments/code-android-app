@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.dropWhile
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
@@ -97,9 +98,12 @@ internal class WithdrawFlowViewModel @Inject constructor(
             // The review starts collecting as soon as it exists, and a cached copy that replays on subscribe is
             // its first value. It waits here for the submit model that says whether the value may pass.
             val submit = CompletableDeferred<WithdrawSubmitModel>()
-            // What the user swiped on stays on the card until the swipe is answered.
+            // What the user swiped on stays on the card until the swipe is answered. `observe` leads with a null
+            // while the currency preference loads, which says nothing about the card, so the flow starts at its
+            // first real value. A null after that is a real loss and turns the card off.
             val live = funding.observe(submission::availability)
                 .map { it?.spendable(submission.availability()) }
+                .dropWhile { it == null }
                 .filter { submit.await().admitsLive(it) }
             val refresh = MutableSharedFlow<WithdrawalFundingInputs?>(extraBufferCapacity = 4)
             val review = WithdrawReviewModel(

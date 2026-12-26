@@ -450,19 +450,25 @@ internal class WithdrawSubmitModel(
      * a refusal until a verified read lands: the live value may be the very terms that were refused. It still
      * says something is reachable, so it asks for that read again when none is out. After that read, not while
      * the cached copy still has a fee the read replaced, or fewer Dollars than it had: the card would arm on
-     * terms the next swipe is refused for. A fall in the Dollars is safe to hold back, since the swipe's own read
-     * refuses it and the read after that is the new baseline.
+     * terms the next swipe is refused for. Holding such a value back would leave the card where it is, and if a
+     * null had turned it off, off, so a held-back value asks for the read too when none is out: the read lands
+     * the figure the cache is behind, and the card comes back on it.
      */
     fun admitsLive(live: WithdrawalFundingInputs?): Boolean {
         if (exited || _state.value.holdsQuote) return false
         if (!awaitingFresh) {
             if (live == null) return true
             val floor = verifiedDollars
-            if (floor != null && live.dollarsQuarks() < floor) return false
-            if (live.feeTerms().any { it in replacedFees }) return false
+            if (floor != null && live.dollarsQuarks() < floor) return heldBack()
+            if (live.feeTerms().any { it in replacedFees }) return heldBack()
             verifiedDollars = null
             return true
         }
+        return heldBack()
+    }
+
+    /** A live value that may not reach the review: one verified read is asked for, if none is out. */
+    private fun heldBack(): Boolean {
         if (openReads == 0) scope.launch { refreshReview() }
         return false
     }

@@ -25,6 +25,8 @@ dependencies {
     testImplementation(project(":ui:resources:test-fixtures"))
     testImplementation(libs.bundles.compose.ui.testing)
     testImplementation(project(":libs:currency-math:test-fixtures"))
+    // The live-funding tests build the real `WithdrawalFunding`, which takes the currency preference controller.
+    testImplementation(project(":apps:flipcash:shared:region-selection:core"))
 
     androidTestImplementation(libs.junit)
     androidTestImplementation(libs.androidx.junit)
