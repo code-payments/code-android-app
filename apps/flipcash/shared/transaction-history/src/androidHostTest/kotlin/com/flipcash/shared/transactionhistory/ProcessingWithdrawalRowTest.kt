@@ -4,8 +4,10 @@ import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import com.flipcash.app.core.ui.DOLLARS_FALLBACK_ICON_TAG
 import com.flipcash.app.theme.FlipcashPreview
 import com.getcode.opencode.model.financial.CurrencyCode
 import com.getcode.opencode.model.financial.Fiat
@@ -14,6 +16,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlin.time.Clock
 import kotlin.time.Instant
@@ -81,5 +84,25 @@ class ProcessingWithdrawalRowTest {
 
         composeRule.onNodeWithTag("money_processing_withdrawal").assertDoesNotExist()
         composeRule.onNodeWithText("No activity yet").assertExists()
+    }
+
+    private fun fallbackCoins() =
+        composeRule.onAllNodesWithTag(DOLLARS_FALLBACK_ICON_TAG, useUnmergedTree = true).fetchSemanticsNodes().size
+
+    @Test
+    fun `with no cached Dollars image the row draws the bundled Dollars coin`() {
+        setSection(ProcessingWithdrawal(Fiat(10.0, CurrencyCode.USD), Clock.System.now(), dollarsImage = null), emptyList())
+
+        assertEquals(1, fallbackCoins())
+    }
+
+    @Test
+    fun `with a cached Dollars image the row draws that image, not the bundled coin`() {
+        setSection(
+            ProcessingWithdrawal(Fiat(10.0, CurrencyCode.USD), Clock.System.now(), dollarsImage = "https://img/dollars.png"),
+            emptyList(),
+        )
+
+        assertEquals(0, fallbackCoins())
     }
 }

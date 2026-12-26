@@ -13,6 +13,7 @@ import com.flipcash.shared.payments.withdrawal.WithdrawalFunding
 import com.flipcash.shared.transactionhistory.ActivityFeedCoordinator
 import com.flipcash.shared.transactionhistory.ProcessingWithdrawal
 import com.flipcash.shared.transactionhistory.TransactionRouter
+import com.getcode.solana.keys.Mint
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -20,6 +21,7 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.onStart
 import javax.inject.Inject
 import kotlin.time.Instant
 
@@ -49,8 +51,20 @@ internal class HiltWalletViewModel @Inject constructor(
     transactionRouter = transactionRouter,
 ) {
     init {
-        withdrawals.unresolved
-            .map { it?.let { item -> ProcessingWithdrawal(item.amount, item.startedAtMillis.takeIf { it > 0L }?.let(Instant::fromEpochMilliseconds)) } }
+        // The Dollars logo is whatever the token cache holds for the Dollars mint: Token.usdf is a constant with no image.
+        val dollarsImage = tokenCoordinator.observeTokenCache()
+            .map { cache -> cache[Mint.usdf]?.imageUrl?.takeIf { it.isNotBlank() } }
+            .distinctUntilChanged()
+            .onStart { emit(null) }
+        combine(withdrawals.unresolved, dollarsImage) { unresolved, image ->
+            unresolved?.let { item ->
+                ProcessingWithdrawal(
+                    amount = item.amount,
+                    startedAt = item.startedAtMillis.takeIf { it > 0L }?.let(Instant::fromEpochMilliseconds),
+                    dollarsImage = image,
+                )
+            }
+        }
             .flowOn(dispatchers.Default)
             .onEach { dispatchEvent(Event.OnProcessingWithdrawalChanged(it)) }
             .launchIn(viewModelScope)

@@ -111,14 +111,34 @@ class WithdrawBreakdownTest {
     )
 
     @Test
-    fun `each row carries the image of its currency, the Dollars one included`() {
+    fun `each row carries the image of its currency`() {
         val rows = WithdrawBreakdown.rows(
             legs = listOf(leg(WithdrawalFunding.DOLLARS_ID), leg("coin-a"), leg("coin-b")),
             tokenImageOf = { if (it == "coin-a") "https://img/a.png" else null },
             nameOf = { it },
         )
-        assertEquals(Token.usdf.imageUrl, rows[0].image, "Dollars use the app's Dollars icon")
         assertEquals("https://img/a.png", rows[1].image)
         assertEquals(null, rows[2].image, "a currency with no image keeps the null the icon's fallback reads")
+    }
+
+    @Test
+    fun `the Dollars row carries the image the token cache holds for Dollars`() {
+        val rows = WithdrawBreakdown.rows(
+            legs = listOf(leg(WithdrawalFunding.DOLLARS_ID), leg("coin-a")),
+            tokenImageOf = { if (it == WithdrawalFunding.DOLLARS_ID) "https://img/dollars.png" else null },
+            nameOf = { it },
+        )
+        // Token.usdf is a constant whose imageUrl is "", so reading it shows the person placeholder.
+        assertEquals("https://img/dollars.png", rows[0].image)
+    }
+
+    @Test
+    fun `the Dollars row carries no image when the cache holds none, so the bundled coin draws`() {
+        val rows = WithdrawBreakdown.rows(
+            legs = listOf(leg(WithdrawalFunding.DOLLARS_ID)),
+            tokenImageOf = { "" },
+            nameOf = { it },
+        )
+        assertEquals(null, rows[0].image)
     }
 }

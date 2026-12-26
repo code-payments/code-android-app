@@ -1,17 +1,19 @@
 package com.flipcash.shared.transactionhistory
 
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import com.flipcash.app.core.ui.DollarsIcon
 import com.flipcash.app.core.ui.inDisplayCurrency
 import com.flipcash.shared.transactionhistory.generated.resources.Res as TxRes
 import com.flipcash.shared.transactionhistory.generated.resources.label_activity_processing
 import com.flipcash.shared.transactionhistory.generated.resources.title_activity_withdrawal
 import com.getcode.opencode.model.financial.Fiat
-import com.getcode.opencode.model.financial.Token
-import com.getcode.opencode.model.financial.usdf
 import com.getcode.theme.CodeTheme
 import kotlinx.datetime.TimeZone
 import org.jetbrains.compose.resources.stringResource
@@ -24,7 +26,7 @@ import kotlin.time.Instant
  * and [startedAt] is null when the record carries no readable time: the row then says "Processing"
  * alone, never a date it made up.
  */
-data class ProcessingWithdrawal(val amount: Fiat?, val startedAt: Instant?)
+data class ProcessingWithdrawal(val amount: Fiat?, val startedAt: Instant?, val dollarsImage: String? = null)
 
 /**
  * How far before a local withdrawal's start a pending feed entry may be stamped and still be that
@@ -105,7 +107,12 @@ internal fun ProcessingWithdrawalRow(
         title = stringResource(TxRes.string.title_activity_withdrawal),
         subtitle = subtitle,
         modifier = modifier.fillMaxWidth().testTag("money_processing_withdrawal"),
-        avatar = { TransactionAvatarImage(TransactionAvatar.TokenIcon(Token.usdf)) },
+        // The cache's Dollars image, else the bundled coin: Token.usdf is a constant with no image, so it can't be the source.
+        avatar = {
+            Box(Modifier.requiredSize(CodeTheme.dimens.staticGrid.x10), contentAlignment = Alignment.Center) {
+                DollarsIcon(image = withdrawal.dollarsImage, modifier = Modifier.requiredSize(CodeTheme.dimens.staticGrid.x8))
+            }
+        },
         amount = {
             withdrawal.amount?.let {
                 Text(

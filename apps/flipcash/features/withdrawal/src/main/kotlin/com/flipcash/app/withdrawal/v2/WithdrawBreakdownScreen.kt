@@ -28,7 +28,9 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.flipcash.app.core.ui.DollarsIcon
 import com.flipcash.app.core.ui.TokenIcon
+import com.flipcash.shared.payments.withdrawal.WithdrawalFunding
 import com.flipcash.features.withdrawal.R as WithdrawalR
 import com.getcode.opencode.model.financial.CurrencyCode
 import com.getcode.theme.CodeTheme
@@ -131,10 +133,12 @@ private fun BreakdownRowItem(row: BreakdownRow, currencyCode: CurrencyCode) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         // Decorative: no description, so the row still reads as its name then its amount.
-        TokenIcon(
-            image = row.image,
-            modifier = Modifier.testTag(BREAKDOWN_ICON_TAG).size(BREAKDOWN_ICON_SIZE),
-        )
+        val iconModifier = Modifier.testTag(BREAKDOWN_ICON_TAG).size(BREAKDOWN_ICON_SIZE)
+        if (row.source == WithdrawalFunding.DOLLARS_ID) {
+            DollarsIcon(image = row.image, modifier = iconModifier)
+        } else {
+            TokenIcon(image = row.image, modifier = iconModifier)
+        }
         Spacer(Modifier.width(BREAKDOWN_ICON_GAP))
         Column(modifier = Modifier.weight(1f).padding(end = CodeTheme.dimens.grid.x2)) {
             Text(

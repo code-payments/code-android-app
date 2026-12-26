@@ -15,6 +15,9 @@ import com.flipcash.shared.transactionhistory.ProcessingWithdrawal
 import com.flipcash.shared.transactionhistory.TransactionRouter
 import com.getcode.opencode.model.financial.CurrencyCode
 import com.getcode.opencode.model.financial.Fiat
+import com.getcode.opencode.model.financial.Token
+import com.getcode.opencode.model.financial.usdf
+import com.getcode.solana.keys.Mint
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -64,14 +67,20 @@ class WalletProcessingWithdrawalTest {
         assertNull(viewModel.stateFlow.value.processingWithdrawal)
     }
 
-    private fun TestScope.viewModel(submission: WithdrawSubmission) = HiltWalletViewModel(
+    private fun TestScope.viewModel(
+        submission: WithdrawSubmission,
+        tokenCache: kotlinx.coroutines.flow.Flow<Map<Mint, Token>>? = null,
+    ) = HiltWalletViewModel(
         userManager = mockk(relaxed = true),
         userFlags = mockk(relaxed = true),
         dispatchers = TestDispatchers(testScheduler),
         purchaseMethodController = mockk(relaxed = true),
         analytics = FlipcashAnalytics.None,
         feedCoordinator = mockk(relaxed = true),
-        tokenCoordinator = mockk<TokenCoordinator>(relaxed = true) { every { hasAnyBalance } returns flowOf(false) },
+        tokenCoordinator = mockk<TokenCoordinator>(relaxed = true) {
+            every { hasAnyBalance } returns flowOf(false)
+            if (tokenCache != null) every { observeTokenCache() } returns tokenCache
+        },
         walletReveal = mockk<WalletRevealCoordinator>(relaxed = true) {
             every { pending } returns MutableStateFlow(null)
         },
@@ -95,5 +104,32 @@ class WalletProcessingWithdrawalTest {
         advanceUntilIdle()
 
         assertEquals(ProcessingWithdrawal(amount, startedAt = null), viewModel.stateFlow.value.processingWithdrawal)
+    }
+
+    @Test
+    fun `the row carries the Dollars image the token cache holds, and follows it as it arrives`() = runTest(mainCoroutineRule.dispatcher) {
+        val amount = Fiat(10.0, CurrencyCode.USD)
+        val unresolved = MutableStateFlow<UnresolvedWithdrawal?>(
+            UnresolvedWithdrawal(account = "owner", amount = amount, startedAtMillis = 5_000L),
+        )
+        val submission = mockk<WithdrawSubmission> {
+            every { this@mockk.unresolved } returns unresolved
+            every { availability() } returns WithdrawalAvailability.All
+        }
+        // Token.usdf is a constant with no image; the server's Dollars metadata is what carries the URL.
+        val cache = MutableStateFlow<Map<Mint, Token>>(emptyMap())
+        val viewModel = viewModel(submission, tokenCache = cache)
+        advanceUntilIdle()
+        assertEquals(
+            ProcessingWithdrawal(amount, Instant.fromEpochMilliseconds(5_000L), dollarsImage = null),
+            viewModel.stateFlow.value.processingWithdrawal,
+        )
+
+        cache.value = mapOf(Mint.usdf to Token.usdf.copy(imageUrl = "https://img/dollars.png"))
+        advanceUntilIdle()
+        assertEquals(
+            ProcessingWithdrawal(amount, Instant.fromEpochMilliseconds(5_000L), dollarsImage = "https://img/dollars.png"),
+            viewModel.stateFlow.value.processingWithdrawal,
+        )
     }
 }
