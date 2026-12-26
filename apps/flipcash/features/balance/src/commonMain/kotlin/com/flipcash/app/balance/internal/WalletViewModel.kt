@@ -7,6 +7,7 @@ import com.flipcash.app.analytics.FlipcashAnalytics
 import com.flipcash.app.core.AppRoute
 import com.flipcash.shared.transactionhistory.ActivityFeedCoordinator
 import com.flipcash.shared.transactionhistory.FeedSyncState
+import com.flipcash.shared.transactionhistory.ProcessingWithdrawal
 import com.flipcash.shared.transactionhistory.TransactionListItem
 import com.flipcash.shared.transactionhistory.TransactionRouter
 import com.flipcash.app.funding.PurchaseMethodController
@@ -90,9 +91,17 @@ open class WalletViewModel @Inject constructor(
          * balance can roll up to the money that already landed rather than opening on it.
          */
         val reveal: WalletReveal? = null,
+        /** A withdrawal whose end isn't known yet. No other can start until it has one. */
+        val processingWithdrawal: ProcessingWithdrawal? = null,
+        /** What Withdraw does at the money that can be withdrawn now (1.1a, 1.1b). */
+        val withdrawEntry: WithdrawEntry = WithdrawEntry.Open,
     ) {
         val hasReceivedMoney: Boolean
             get() = receivedMoney == true
+
+        /** One withdrawal at a time, and not with nothing to withdraw. */
+        val canWithdraw: Boolean
+            get() = processingWithdrawal == null && withdrawEntry != WithdrawEntry.NothingToWithdraw
 
         /**
          * Whether the Add Money row is drawn: money has not been added, and that is known.
@@ -130,6 +139,8 @@ open class WalletViewModel @Inject constructor(
         data class OnFeedSyncStateChanged(val syncState: FeedSyncState) : Event
 
         data class OnRevealChanged(val reveal: WalletReveal?) : Event
+        data class OnProcessingWithdrawalChanged(val withdrawal: ProcessingWithdrawal?) : Event
+        data class OnWithdrawEntryChanged(val entry: WithdrawEntry) : Event
 
         /** The screen has drawn [State.reveal]; starts the hold before the balance rolls up. */
         data object OnRevealDisplayed : Event
@@ -147,6 +158,13 @@ open class WalletViewModel @Inject constructor(
          * [PresentDepositOptions].
          */
         data class PresentMoneyDeposit(val rate: Rate) : Event
+
+        /**
+         * Withdraw was tapped with money that does not clear the flat fee ([fee], as the review writes it): the
+         * screen tells the user so (1.1b) in place of opening the flow. Its Add Money acts as [PresentMoneyDeposit]
+         * at [rate].
+         */
+        data class PresentWithdrawBelowFee(val fee: String, val rate: Rate) : Event
     }
 
     init {
@@ -257,7 +275,12 @@ open class WalletViewModel @Inject constructor(
         val updateStateForEvent: (Event) -> ((State) -> State) = { event ->
             when (event) {
                 Event.OpenCurrencySelection -> { state -> state }
+                is Event.OnWithdrawEntryChanged -> { state -> state.copy(withdrawEntry = event.entry) }
+                is Event.PresentWithdrawBelowFee -> { state -> state }
                 is Event.OnRevealChanged -> { state -> state.copy(reveal = event.reveal) }
+                is Event.OnProcessingWithdrawalChanged -> { state ->
+                    state.copy(processingWithdrawal = event.withdrawal)
+                }
                 Event.OnRevealDisplayed -> { state -> state }
                 is Event.OnPreferredOnRampProviderChanged -> { state ->
                     state.copy(preferredOnRampProvider = event.provider)
@@ -310,4 +333,19 @@ private suspend fun PurchaseMethodController.awaitCoinbaseOnRampOn(): Boolean {
         return false
     }
     return !settled.coinbaseOnRampOff && settled.coinbaseOnRampAvailable
+}
+
+/**
+ * What Withdraw does on Money, from the money that can be withdrawn now (not what is held in currencies a
+ * new withdrawal may not draw on while mixed withdrawals are paused).
+ */
+sealed interface WithdrawEntry {
+    /** There is money past the fee, or it cannot be read: Withdraw opens the flow, which says what is wrong. */
+    data object Open : WithdrawEntry
+
+    /** Nothing can be withdrawn in any currency (1.1a): Withdraw is a disabled secondary and Add Money stays primary. */
+    data object NothingToWithdraw : WithdrawEntry
+
+    /** Something, but no more than [fee], the flat fee as the review writes it: Withdraw opens a tray instead (1.1b). */
+    data class BelowFee(val fee: String) : WithdrawEntry
 }

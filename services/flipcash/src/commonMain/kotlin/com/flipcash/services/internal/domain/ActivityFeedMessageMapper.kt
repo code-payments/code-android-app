@@ -75,9 +75,7 @@ internal class ActivityFeedMessageMapper @Inject constructor(
                         returnedPayment = if (meta.hasReturnedPayment()) meta.returnedPayment.toDomain() else null,
                     )
                 }
-                Model.Notification.AdditionalMetadataCase.WITHDREW_CRYPTO -> NotificationMetadata.WithdrewCrypto(
-                    swapMetadata = from.withdrewCrypto.swapMetadataOrNull?.toDomain(),
-                )
+                Model.Notification.AdditionalMetadataCase.WITHDREW_CRYPTO -> from.withdrewCrypto.toDomain()
                 Model.Notification.AdditionalMetadataCase.INDIRECTLY_SENT_CRYPTO -> NotificationMetadata.IndirectlySentCrypto(
                     creator = from.indirectlySentCrypto.vault.value.toByteArray().toPublicKey(),
                     canCancel = from.indirectlySentCrypto.canInitiateCancelAction
@@ -103,12 +101,81 @@ internal class ActivityFeedMessageMapper @Inject constructor(
  * amounts in `additional_metadata` instead (see `activity/v1/model.proto`). The feed shows what the
  * user gave up, so the source (`from`) side is the row's amount — and, just as importantly, its mint,
  * which is what per-token surfaces filter on.
+ *
+ * A withdrawal that settles through a swap is the same shape: when the server sends no
+ * `payment_amount`, the swap's source side is what left the account. A source that is absent, zero or
+ * unreadable gives no amount rather than a made-up one.
  */
 private fun Model.Notification.multiMintAmount(): LocalFiat? =
     when (additionalMetadataCase) {
         Model.Notification.AdditionalMetadataCase.SWAPPED_CRYPTO -> localFiatOf(swappedCrypto.from)
+        Model.Notification.AdditionalMetadataCase.WITHDREW_CRYPTO ->
+            withdrewCrypto.swapMetadataOrNull
+                ?.takeIf { it.hasFrom() }
+                ?.from
+                ?.let { source -> runCatching { source.takeIf { it.isUsableSource() }?.let(::localFiatOf) }.getOrNull() }
         else -> null
     }
+
+/**
+ * A source amount can stand in for the feed amount only when it has quarks to show and a mint that
+ * is either unset (usdf) or a full 32-byte key.
+ */
+private fun Common.CryptoPaymentAmount.isUsableSource(): Boolean =
+    quarks > 0L && hasReadableNativeAmount() && (mintOrNull == null || mint.value.size() == MintKeyBytes)
+
+/**
+ * `Fiat(fiat: Double)` truncates `native * multiplier` to a Long: NaN reads as zero, +Inf as
+ * `Long.MAX_VALUE` and a negative stays negative, each a fabricated amount. Only a finite,
+ * non-negative native amount converts.
+ */
+private fun Double.isReadableNative(): Boolean = isFinite() && this >= 0.0
+
+private fun Common.CryptoPaymentAmount.hasReadableNativeAmount(): Boolean = nativeAmount.isReadableNative()
+
+/**
+ * A withdrawal and the swap behind it. Fee and Amount sent show only when the entry carries the
+ * value (Q49), so what the proto actually carried is read here, before any unreadable amount is
+ * replaced by a placeholder that would look like a real zero:
+ *
+ * - the fee is carried when it is set and readable; an explicit zero is carried;
+ * - an executed amount that cannot be read is no executed amount, so the row keeps the destination
+ *   mint and state but has no payout.
+ */
+private fun Model.WithdrewCryptoNotificationMetadata.toDomain(): NotificationMetadata.WithdrewCrypto {
+    val swap = swapMetadataOrNull
+    return NotificationMetadata.WithdrewCrypto(
+        swapMetadata = swap?.refusingUnreadableAmounts()?.toDomain(refuseUnreadableExecuted = true),
+        // Wire value 0 is "not set", which says nothing; any other value, including one
+        // this client does not recognise, is evidence of a state.
+        swapState = swapStateValue
+            .takeIf { it != 0 }
+            ?.let { swapState.toDomain() },
+        feeCarried = swap == null || (swap.hasFee() && swap.fee.nativeAmount.isReadableNative()),
+    )
+}
+
+/**
+ * The swap behind a withdrawal, with every unreadable source or fee amount replaced by an empty one
+ * before anything is converted: the source by a zero-quark amount (the same shape an empty source
+ * already takes), the fee by zero. The destination mint, the state and every readable amount are
+ * untouched. An unreadable executed amount is left for [toDomain] to drop. Ordinary swap
+ * notifications do not pass through here.
+ */
+private fun Model.SwappedCryptoNotificationMetadata.refusingUnreadableAmounts(): Model.SwappedCryptoNotificationMetadata {
+    val sourceUnreadable = hasFrom() && !from.hasReadableNativeAmount()
+    val feeUnreadable = hasFee() && !fee.nativeAmount.isReadableNative()
+    if (!sourceUnreadable && !feeUnreadable) return this
+    return toBuilder().apply {
+        if (sourceUnreadable) from = from.emptied()
+        if (feeUnreadable) fee = fee.toBuilder().setNativeAmount(0.0).build()
+    }.build()
+}
+
+private fun Common.CryptoPaymentAmount.emptied(): Common.CryptoPaymentAmount =
+    toBuilder().setQuarks(0L).setNativeAmount(0.0).build()
+
+private const val MintKeyBytes = 32
 
 /**
  * Builds a [LocalFiat] from a proto [Common.CryptoPaymentAmount]: usdf (or no mint) collapses to a
@@ -118,6 +185,16 @@ private fun localFiatOf(amount: Common.CryptoPaymentAmount): LocalFiat {
     val currencyCode = CurrencyCode.tryValueOf(amount.currency) ?: CurrencyCode.USD
     val tokenAmount = Fiat(quarks = amount.quarks)
     val nativeAmount = Fiat(fiat = amount.nativeAmount, currencyCode)
+    // An empty amount has no rate to derive: quarks-per-unit over zero is infinite and native over
+    // zero is NaN, and neither can be persisted. Read it as zero at one-to-one.
+    if (amount.quarks <= 0L) {
+        return LocalFiat(
+            underlyingTokenAmount = tokenAmount,
+            mint = Mint.usdf,
+            rate = Rate(1.0, currencyCode),
+            nativeAmount = nativeAmount,
+        )
+    }
     // if no mint, or it's usdf, then we can operate as a normal localized Fiat
     return if (amount.mintOrNull == Mint.usdf || amount.mintOrNull == null) {
         LocalFiat(
@@ -149,7 +226,9 @@ private fun Common.FiatPaymentAmount.toFiat(): Fiat {
  * the received amount ([SwappedCryptoMetadata.toAmount]) is only present once the swap has executed
  * (proto `to_amount`), otherwise only the mint (`to_mint`) is carried.
  */
-private fun Model.SwappedCryptoNotificationMetadata.toDomain(): SwappedCryptoMetadata {
+private fun Model.SwappedCryptoNotificationMetadata.toDomain(
+    refuseUnreadableExecuted: Boolean = false,
+): SwappedCryptoMetadata {
     val executed = toCase == Model.SwappedCryptoNotificationMetadata.ToCase.TO_AMOUNT
     return SwappedCryptoMetadata(
         from = localFiatOf(from),
@@ -158,7 +237,11 @@ private fun Model.SwappedCryptoNotificationMetadata.toDomain(): SwappedCryptoMet
         } else {
             toMint.value.toByteArray().toPublicKey()
         },
-        toAmount = if (executed) localFiatOf(toAmount) else null,
+        toAmount = when {
+            !executed -> null
+            refuseUnreadableExecuted && !toAmount.hasReadableNativeAmount() -> null
+            else -> localFiatOf(toAmount)
+        },
         fee = fee.toFiat(),
         swapState = swapState.toDomain(),
     )

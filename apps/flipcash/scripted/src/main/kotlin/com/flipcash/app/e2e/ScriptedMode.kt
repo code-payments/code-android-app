@@ -6,11 +6,11 @@ import android.util.Log
 import com.flipcash.app.auth.internal.accounts.AccountStore
 import com.flipcash.app.auth.internal.accounts.AccountStoreOverride
 import com.flipcash.app.auth.internal.accounts.processMemoryAccountStore
-import com.flipcash.app.e2e.payment.PaymentLedger
 import com.flipcash.app.e2e.payment.releasePayment
 import com.getcode.opencode.inject.ChannelKind
 import com.getcode.opencode.inject.ManagedChannelOverride
-import com.getcode.opencode.utils.network.defaultClientInterceptors
+import com.getcode.utils.network.NetworkConnectivityListener
+import com.getcode.utils.network.NetworkObserverOverride
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -32,10 +32,8 @@ import javax.inject.Singleton
 object ScriptedMode {
     private const val TAG = "ScriptedMode"
 
-    private val process = ScriptedProcessState()
+    internal val process = ScriptedProcessState()
     private val arming: ScriptedArming? get() = process.arming
-    private var server: ScriptedServer? = null
-    private var manualLaunch = false
 
     /** Where the call log is copied when the app is about to stop, set by the runner. */
     @Volatile
@@ -44,30 +42,106 @@ object ScriptedMode {
     /** Arms [spec] (`<id>` or `<id>:record`). Throws [ScriptedViolation] when it cannot. */
     @Synchronized
     fun arm(context: Context, spec: String) {
-        val assets = context.assets
-        process.arm(spec) {
-            ScriptedArming(
-                readAsset = { path -> assets.open(path).bufferedReader().use { it.readText() } },
-                logFile = File(context.cacheDir, "e2e/${ScriptedCallLog.EXPORT_NAME}"),
-            )
-        }
+        process.arm(spec) { newArming(context) }
     }
+
+    private fun newArming(context: Context): ScriptedArming {
+        val assets = context.assets
+        return ScriptedArming(
+            readAsset = { path -> assets.open(path).bufferedReader().use { it.readText() } },
+            logFile = logFile(context),
+        )
+    }
+
+    private fun logFile(context: Context) = File(context.cacheDir, "e2e/${ScriptedCallLog.EXPORT_NAME}")
+
+    /**
+     * The runner's first step, before it can read its arguments: continues the run a restart
+     * ticket names, or arms [defaultSpec]. [confirmRun] then checks the arguments.
+     */
+    @Synchronized
+    fun beginRun(context: Context, defaultSpec: String) {
+        val ticket = RestartTicket.take(context.dataDir, logFile(context), processIdentity())
+        if (ticket == null) arm(context, defaultSpec) else process.resume(ticket) { newArming(context) }
+    }
+
+    /**
+     * Applies the runner's `e2e_scenario`. A resumed process must be asked for the run it
+     * continues. Anything else wipes the kept data and stops before `Application.onCreate`.
+     */
+    @Synchronized
+    fun confirmRun(context: Context, spec: String?) {
+        if (!isResumed) {
+            if (spec != null) arm(context, spec)
+            return
+        }
+        if (spec == armedScenarioId) return
+        val problem = try {
+            ScriptedSessionGuard.apply(context.dataDir, armed = true)
+            "the restart is for another scenario"
+        } catch (violation: ScriptedViolation) {
+            violation.reason
+        }
+        stop("scripted.session: $problem")
+    }
+
+    /**
+     * Ends this process's money calls and leaves the ticket that lets the next runner process
+     * continue the run. Call it once the send is funded, as the last step before the process ends.
+     */
+    @Synchronized
+    fun prepareRestart(context: Context) {
+        val armed = arming?.armed ?: throw ScriptedViolation("not armed")
+        if (armed.isRecording || process.manualLaunch) throw ScriptedViolation("only a strict run restarts")
+        val snapshot = armed.responder.withState {
+            val ledger = withdrawal ?: throw ScriptedViolation("${armed.scenario.id} is not a withdrawal")
+            ledger.sealForRestart(owner)
+        }
+        RestartTicket(armed.scenario.id, processIdentity(), armed.log.lines().size, snapshot).write(context.dataDir)
+    }
+
+    /** True in the process that continues a run after its restart. */
+    val isResumed: Boolean get() = arming?.armed?.isResumed == true
+
+    private fun processIdentity() = "${Process.myPid()}@${Process.getStartElapsedRealtime()}"
 
     /** The armed scenario's id, or null when this launch is not scripted. */
     val armedScenarioId: String? get() = arming?.armed?.scenario?.id
 
     val isArmed: Boolean get() = arming?.armed != null
 
+    /**
+     * True only for an armed, strict, non-manual, non-recording withdrawal run whose in-process server is
+     * running and whose channel is open. Read live, never cached: the strict withdrawal entry and the
+     * network observer depend on this. It no longer decides settlement trust, which the app now
+     * attests in every build.
+     */
+    val isServingWithdrawal: Boolean get() = process.isServingWithdrawal
+
     @Synchronized
     internal fun prepareSession(context: Context) {
-        prepareSession(context.dataDir, isArmed) { spec ->
+        prepareSession(context.dataDir, isArmed, isResumed) { spec ->
             arm(context, spec)
-            manualLaunch = true
+            process.noteManualLaunch()
         }
     }
 
     /** The UI test calls this only after both lines of the Paying page are visible. */
     fun releasePayment() = checkNotNull(arming?.armed).responder.releasePayment()
+
+    /**
+     * The public launchpad seed addresses the armed withdrawal scenario seeded, as the app's RPC log prints
+     * them (Base58). Empty when no withdrawal is armed, so a log check then exempts nothing.
+     */
+    fun launchpadSeedAddresses(): Set<String> {
+        val armed = arming?.armed ?: return emptySet()
+        return runCatching {
+            armed.responder.withState { withdrawal?.seed?.tokens.orEmpty().map { ScriptedLogin.base58(it.seed.hexBytes()) }.toSet() }
+        }.getOrDefault(emptySet())
+    }
+
+    /** Moves a withdrawal to its scenario's `release` answers and sends new prices to the app. */
+    fun releaseWithdrawal() = checkNotNull(process.server) { "nothing is served yet" }.releaseWithdrawal()
 
     /** Dispatches the user's retry [click] through [dispatch], opening the responder's gate inside it. */
     fun retryTap(dispatch: (() -> Unit) -> Unit, click: () -> Boolean) {
@@ -79,27 +153,14 @@ object ScriptedMode {
     fun loggedCalls(method: String): Int =
         arming?.armed?.log?.lines().orEmpty().count { it.startsWith("$method ") }
 
+    /** Every swap and intent call in the log so far, under its wire method or an alias. */
+    fun loggedMoneyCalls(): List<String> = arming?.armed?.log?.moneyCalls().orEmpty()
+
     /** A plain launch built a real channel; arming after this fails closed. */
     internal fun noteRealChannel() = process.noteRealChannel()
 
     @Synchronized
-    internal fun channel(features: Provider<Set<ScriptedFeature>>): ManagedChannel? {
-        val armed = arming?.armed ?: return null
-        val running = server ?: run {
-            try {
-                val responder = armed.resolve(features.get())
-                if (manualLaunch) responder.withState {
-                    (featureState as? PaymentLedger)?.let { it.releaseAfterMs = it.payingDwellMs }
-                }
-            } catch (_: Exception) {
-                // Never return null here. That would select a real channel.
-                stop("scripted feature registration failed")
-                error("scripted process did not terminate")
-            }
-            ScriptedServer(armed, manualLaunch) { reason -> stop(reason) }.also { server = it }
-        }
-        return running.channelBuilder().intercept(defaultClientInterceptors()).build()
-    }
+    internal fun channel(features: Provider<Set<ScriptedFeature>>): ManagedChannel? = process.channel(features, ::stop)
 
     /** Copies the call log to the harness's output directory, if one was given. */
     fun exportLog() {
@@ -170,6 +231,11 @@ internal object ScriptedAccountStoreOverride : AccountStoreOverride {
         if (ScriptedMode.isArmed) processMemoryAccountStore() else null
 }
 
+/** The debug [NetworkObserverOverride]: see [ScriptedNetworkObserver]. Unarmed, it changes nothing. */
+internal class ScriptedNetworkObserverOverride(private val process: ScriptedProcessState) : NetworkObserverOverride {
+    override fun observer(real: NetworkConnectivityListener) = process.networkObserver(real)
+}
+
 @Module
 @InstallIn(SingletonComponent::class)
 internal object ScriptedModeModule {
@@ -182,6 +248,11 @@ internal object ScriptedModeModule {
     @Provides
     @Singleton
     fun provideAccountStoreOverride(): AccountStoreOverride = ScriptedAccountStoreOverride
+
+    @Provides
+    @Singleton
+    fun provideNetworkObserverOverride(): NetworkObserverOverride =
+        ScriptedNetworkObserverOverride(ScriptedMode.process)
 }
 
 @Module

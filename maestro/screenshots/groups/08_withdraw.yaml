@@ -10,44 +10,42 @@ tags:
 - runFlow:
     file: ../../helpers/screenshot.yaml
     env:
-      SCREENSHOT_NAME: withdraw_entry_screen
+      SCREENSHOT_NAME: withdraw_amount
 
-# Step 2: Enter amount and advance to destination
-- tapOn: 
-    id: "keypad_dot"
-- tapOn: 
-    id: "keypad_2"
-- tapOn: 
-    id: "keypad_5"
+# Step 2: Enter an amount above the $0.26 minimum and advance to destination
+- tapOn:
+    id: "keypad_1"
 - tapOn: Next
 - extendedWaitUntil:
     visible:
-      id: withdraw_destination_screen
+      id: withdraw_address_field
 - runFlow:
     file: ../../helpers/screenshot.yaml
     env:
-      SCREENSHOT_NAME: withdraw_destination_screen
+      SCREENSHOT_NAME: withdraw_address
 
-# Step 3: Enter a valid Solana address
-- tapOn: Enter address
-- inputText: EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v
+# Step 3: Enter a valid Solana owner address. The address is checked when the field loses focus, so move
+# focus off it (Tab, as the instrumented ScriptedWithdrawTest does) and wait for the check to say so.
+- tapOn:
+    id: withdraw_address_field
+- inputText: 9Rue1JwJedqLRxVNnBa9xQMopvGMjBNJPwbfdnV3b36d
+- pressKey: Tab
 - extendedWaitUntil:
-    visible: Next
+    visible: "Valid Solana address"
     timeout: 10000
 - runFlow:
     file: ../../helpers/screenshot.yaml
     env:
-      SCREENSHOT_NAME: withdraw_destination_filled
+      SCREENSHOT_NAME: withdraw_address_filled
 
-# Step 4: Advance to confirmation (do NOT tap "Withdraw")
+# Step 4: Advance to Review (do NOT swipe to withdraw)
 - tapOn: Next
 - extendedWaitUntil:
-    visible:
-      id: withdraw_confirmation_screen
+    visible: "Withdrawals are irreversible once sent"
 - runFlow:
     file: ../../helpers/screenshot.yaml
     env:
-      SCREENSHOT_NAME: withdraw_confirmation_screen
+      SCREENSHOT_NAME: withdraw_review
 
 # Back out without submitting
 - back

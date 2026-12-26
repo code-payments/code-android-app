@@ -6,6 +6,8 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertHasNoClickAction
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -13,11 +15,13 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import com.flipcash.app.core.AppRoute
 import com.flipcash.app.core.tokens.TokenPurpose
 import com.flipcash.app.theme.FlipcashPreview
 import com.flipcash.app.tokens.ui.SelectTokenViewModel
 import com.flipcash.shared.transactionhistory.FeedSyncState
+import com.flipcash.shared.transactionhistory.ProcessingWithdrawal
 import com.flipcash.shared.transactionhistory.TransactionAvatar
 import com.flipcash.shared.transactionhistory.TransactionListItem
 import com.getcode.opencode.model.financial.CurrencyCode
@@ -35,6 +39,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import kotlin.time.Clock
 import kotlin.time.Instant
 
 /**
@@ -82,12 +87,20 @@ class GroupMoneyShellSpecTest {
         canCancel = false,
     )
 
-    private fun setWallet(money: Boolean, tokenCount: Int = 3, activities: List<TransactionListItem> = listOf(activity)) {
+    private fun setWallet(
+        money: Boolean,
+        tokenCount: Int = 3,
+        activities: List<TransactionListItem> = listOf(activity),
+        processing: ProcessingWithdrawal? = null,
+        withdrawEntry: WithdrawEntry = WithdrawEntry.Open,
+    ) {
         val balanceState = WalletViewModel.State(
             receivedMoney = true,
             holdsBalance = true,
             feedSyncState = FeedSyncState.Synced,
             transactions = activities,
+            processingWithdrawal = processing,
+            withdrawEntry = withdrawEntry,
         )
         val tokenState = SelectTokenViewModel.State(
             purpose = TokenPurpose.Balance,
@@ -154,6 +167,68 @@ class GroupMoneyShellSpecTest {
             WalletViewModel.Event.OpenScreen(AppRoute.Transfers.Withdrawal(preselectedMint = null)),
             events.last(),
         )
+    }
+
+    @Test
+    fun `with nothing to withdraw Withdraw is a disabled secondary and Add Money stays enabled`() {
+        setWallet(money = true, withdrawEntry = WithdrawEntry.NothingToWithdraw)
+        composeRule.onNodeWithText("Withdraw").assertIsNotEnabled().performClick()
+        composeRule.onNodeWithText("Add Money").assertIsEnabled()
+        assertEquals(emptyList(), events.filterIsInstance<WalletViewModel.Event.OpenScreen>())
+        assertEquals(emptyList(), events.filterIsInstance<WalletViewModel.Event.PresentWithdrawBelowFee>())
+    }
+
+    @Test
+    fun `Withdraw below the fee shows the tray event in place of the flow`() {
+        setWallet(money = true, withdrawEntry = WithdrawEntry.BelowFee("$0.25"))
+        composeRule.onNodeWithText("Withdraw").assertIsEnabled().performClick()
+        assertEquals(
+            WalletViewModel.Event.PresentWithdrawBelowFee("$0.25", Rate.oneToOne),
+            events.last(),
+        )
+        assertEquals(emptyList(), events.filterIsInstance<WalletViewModel.Event.OpenScreen>())
+    }
+
+    @Test
+    fun `the classic wallet's Withdraw tile gives the same answers as the Money button`() {
+        setWallet(money = false, withdrawEntry = WithdrawEntry.BelowFee("$0.25"))
+        composeRule.onNodeWithText("Withdraw Dollars").performScrollTo().assertIsEnabled().performClick()
+        assertEquals(
+            WalletViewModel.Event.PresentWithdrawBelowFee("$0.25", Rate.oneToOne),
+            events.last(),
+        )
+        assertEquals(emptyList(), events.filterIsInstance<WalletViewModel.Event.OpenScreen>())
+    }
+
+    @Test
+    fun `the classic wallet's Withdraw tile does nothing with nothing to withdraw`() {
+        setWallet(money = false, withdrawEntry = WithdrawEntry.NothingToWithdraw)
+        composeRule.onNodeWithText("Withdraw Dollars").performScrollTo().assertIsNotEnabled().performClick()
+        assertEquals(emptyList(), events.filterIsInstance<WalletViewModel.Event.OpenScreen>())
+        assertEquals(emptyList(), events.filterIsInstance<WalletViewModel.Event.PresentWithdrawBelowFee>())
+    }
+
+    @Test
+    fun `a withdrawal in flight shows Processing and holds Withdraw`() {
+        setWallet(money = true, processing = ProcessingWithdrawal(Fiat(10.0, CurrencyCode.USD), Clock.System.now()))
+        composeRule.onNodeWithText("Processing · Today").assertExists()
+        composeRule.onNodeWithText("Withdraw").assertIsNotEnabled().performClick()
+        assertEquals(emptyList(), events.filterIsInstance<WalletViewModel.Event.OpenScreen>())
+        composeRule.onNodeWithText("Add Money").assertIsEnabled()
+    }
+
+    @Test
+    fun `a withdrawal in flight holds the classic wallet's Withdraw tile`() {
+        setWallet(money = false, processing = ProcessingWithdrawal(Fiat(10.0, CurrencyCode.USD), Clock.System.now()))
+        composeRule.onNodeWithText("Withdraw Dollars").performScrollTo().assertIsNotEnabled().performClick()
+        assertEquals(emptyList(), events.filterIsInstance<WalletViewModel.Event.OpenScreen>())
+    }
+
+    @Test
+    fun `the classic wallet's Withdraw tile opens Withdraw`() {
+        setWallet(money = false)
+        composeRule.onNodeWithText("Withdraw Dollars").performScrollTo().performClick()
+        assertEquals(1, events.filterIsInstance<WalletViewModel.Event.OpenScreen>().size)
     }
 
     @Test

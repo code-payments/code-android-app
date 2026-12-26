@@ -1,0 +1,498 @@
+package com.flipcash.shared.payments.withdrawal
+
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.datastore.preferences.core.edit
+import com.getcode.opencode.internal.solana.model.SwapId
+import com.getcode.opencode.model.financial.CurrencyCode
+import com.getcode.solana.keys.Mint
+import com.getcode.solana.keys.PublicKey
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.runTest
+import java.io.File
+import kotlin.io.path.createTempDirectory
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertIs
+import kotlin.test.assertNotEquals
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+class DataStoreWithdrawalStoreTest {
+
+    private val dir: File = createTempDirectory("withdrawal-attempts").toFile()
+    private val dataStore = PreferenceDataStoreFactory.create(produceFile = { File(dir, "attempts.preferences_pb") })
+    private val store = DataStoreWithdrawalStore(dataStore)
+    private val moony = Mint(List(32) { 7 })
+    private val bits = Mint(List(32) { 9 })
+
+    private val attempt = attempt(ACCOUNT, "review-1")
+
+    private fun authorization(account: String, id: String) = WithdrawalAuthorization(
+        id = id,
+        account = account,
+        currency = CurrencyCode.CAD,
+        amountMicros = 8_000_000,
+        fx = 1.3712345,
+        grossUsdMicros = 5_834_159,
+        feeUsdMicros = 500_000,
+        dollarsUsdMicros = 1_000_002,
+        sells = listOf(
+            AuthorizedSell(moony, 24_903_966_599, 2_000_002, sellFeeBps = 100, soldUsdMicros = 2_020_204),
+            AuthorizedSell(bits, 35_289_000_000, 2_834_155, sellFeeBps = 0, soldUsdMicros = 2_834_155),
+        ),
+        destination = PublicKey(List(32) { 22 }),
+        destinationOwner = PublicKey(List(32) { 21 }),
+    )
+
+    private fun attempt(account: String, id: String) = WithdrawalAttempt(
+        startedAtMillis = 1_700_000_000_000,
+        authorization = authorization(account, id),
+        sells = listOf(
+            WithdrawalSellRecord(
+                from = moony,
+                swapId = SwapId(List(32) { 3 }),
+                fundingIntentId = List(32) { 6 },
+                quarks = 24_903_966_599,
+                proceedsUsdMicros = 2_000_002,
+                heldQuarks = 24_903_966_599,
+                dollarsUsdMicros = 1_000_002,
+                state = WithdrawalSellState.Settled,
+                soldUsdMicros = 2_020_210,
+            ),
+            WithdrawalSellRecord(
+                from = bits,
+                swapId = SwapId(List(32) { 4 }),
+                fundingIntentId = List(32) { 5 },
+                quarks = 35_289_000_000,
+                proceedsUsdMicros = 2_834_155,
+                heldQuarks = 99_000_000_000,
+                dollarsUsdMicros = 3_000_004,
+                state = WithdrawalSellState.Finalized,
+                soldUsdMicros = 2_834_155,
+            ),
+        ),
+        withdrawal = WithdrawalSendRecord(SwapId(List(32) { 8 }), List(32) { 9 }),
+    )
+
+    private suspend fun read(account: String = ACCOUNT) = assertIs<StoredWithdrawal.Available>(store.read(account))
+
+    @AfterTest
+    fun cleanUp() {
+        dir.deleteRecursively()
+    }
+
+    @Test
+    fun `an attempt reads back exactly, ids and rate included`() = runTest {
+        assertTrue(store.replace(ACCOUNT, null, attempt))
+
+        assertEquals(attempt, read().attempt)
+        assertEquals(1.3712345, read().attempt?.authorization?.fx)
+    }
+
+    @Test
+    fun `every sell state reads back as itself`() = runTest {
+        var kept: WithdrawalAttempt? = null
+        for (state in WithdrawalSellState.entries) {
+            val next = attempt.copy(sells = attempt.sells.map { it.copy(state = state) })
+            assertTrue(store.replace(ACCOUNT, kept, next), "$state")
+            assertEquals(next, read().attempt)
+            kept = next
+        }
+    }
+
+    @Test
+    fun `an attempt that has started nothing reads back`() = runTest {
+        val fresh = attempt.copy(
+            authorization = attempt.authorization.copy(sells = emptyList()),
+            sells = emptyList(),
+            withdrawal = null,
+        )
+        assertTrue(store.replace(ACCOUNT, null, fresh))
+
+        assertEquals(fresh, read().attempt)
+    }
+
+    @Test
+    fun `nothing stored reads as empty, not unreadable`() = runTest {
+        assertEquals(StoredWithdrawal.Available(null, emptyList()), store.read(ACCOUNT))
+    }
+
+    @Test
+    fun `an attempt that can't be decoded is unreadable, and no write replaces it`() = runTest {
+        val key = DataStoreWithdrawalStore.attemptKey(ACCOUNT)
+        dataStore.edit { it[key] = "garbage" }
+
+        assertIs<StoredWithdrawal.Unreadable>(store.read(ACCOUNT))
+        assertFalse(store.replace(ACCOUNT, null, attempt))
+        assertFalse(store.finish(ACCOUNT, null, WithdrawalResult(attempt.authorization, 1)))
+        assertFalse(store.mark(ACCOUNT, "review-1", 1, WithdrawalDelivery.Reported))
+
+        assertEquals("garbage", dataStore.data.first()[key])
+    }
+
+    @Test
+    fun `results that can't be decoded make the account unreadable`() = runTest {
+        dataStore.edit { it[DataStoreWithdrawalStore.resultsKey(ACCOUNT)] = "v2\nresult=1|Sent" }
+
+        assertIs<StoredWithdrawal.Unreadable>(store.read(ACCOUNT))
+        assertFalse(store.replace(ACCOUNT, null, attempt))
+    }
+
+    @Test
+    fun `a write only replaces the attempt it read`() = runTest {
+        assertTrue(store.replace(ACCOUNT, null, attempt))
+        val next = attempt.copy(withdrawal = null)
+
+        assertFalse(store.replace(ACCOUNT, null, next))
+        assertFalse(store.replace(ACCOUNT, next, next))
+        assertFalse(store.finish(ACCOUNT, next, WithdrawalResult(attempt.authorization, 1)))
+        assertEquals(attempt, read().attempt)
+
+        assertTrue(store.replace(ACCOUNT, attempt, next))
+        assertEquals(next, read().attempt)
+    }
+
+    @Test
+    fun `of two writes from the same read, one lands`() = runTest {
+        val written = listOf("a", "b", "c", "d")
+            .map { id -> async { store.replace(ACCOUNT, null, attempt(ACCOUNT, id)) } }
+            .awaitAll()
+
+        assertEquals(1, written.count { it })
+    }
+
+    @Test
+    fun `finishing clears the attempt and keeps its result`() = runTest {
+        store.replace(ACCOUNT, null, attempt)
+        val result = WithdrawalResult(
+            authorization = attempt.authorization,
+            startedAtMillis = attempt.startedAtMillis,
+            failure = WithdrawalFailure.BalanceChanged,
+            completedSells = 2,
+            balanceAtOrBelowFee = true,
+        )
+
+        assertTrue(store.finish(ACCOUNT, attempt, result))
+
+        assertNull(read().attempt)
+        assertEquals(result, read().result("review-1"))
+        assertNull(read().result("review-2"))
+    }
+
+    @Test
+    fun `a result is marked reported once and seen once, each on its own`() = runTest {
+        store.finish(ACCOUNT, null, WithdrawalResult(attempt.authorization, 1))
+
+        assertTrue(store.mark(ACCOUNT, "review-1", 1, WithdrawalDelivery.Reported))
+        assertFalse(store.mark(ACCOUNT, "review-1", 1, WithdrawalDelivery.Reported))
+        assertFalse(store.mark(ACCOUNT, "review-1", 2, WithdrawalDelivery.Reported))
+        assertFalse(store.mark(ACCOUNT, "review-2", 1, WithdrawalDelivery.Reported))
+        assertEquals(WithdrawalResult(attempt.authorization, 1, reported = true), read().undelivered)
+
+        assertTrue(store.mark(ACCOUNT, "review-1", 1, WithdrawalDelivery.Seen))
+        assertFalse(store.mark(ACCOUNT, "review-1", 1, WithdrawalDelivery.Seen))
+        assertEquals(WithdrawalResult(attempt.authorization, 1, reported = true, seen = true), read().result("review-1"))
+        assertNull(read().undelivered)
+    }
+
+    @Test
+    fun `every result is kept, and nothing replaces a final one`() = runTest {
+        for (index in 1..40) {
+            assertTrue(store.finish(ACCOUNT, null, WithdrawalResult(authorization(ACCOUNT, "review-$index"), index.toLong())))
+        }
+        val again = WithdrawalResult(authorization(ACCOUNT, "review-1"), 41)
+        assertFalse(store.finish(ACCOUNT, null, again))
+        assertFalse(store.finish(ACCOUNT, null, again.copy(failure = WithdrawalFailure.PreSend)))
+
+        assertEquals((1..40).map { "review-$it" }, read().results.map { it.authorization.id })
+        assertEquals(1, read().result("review-1")?.startedAtMillis)
+    }
+
+    @Test
+    fun `a review that sold something and stopped is final, and one that didn't takes a later swipe`() = runTest {
+        val partial = WithdrawalResult(authorization(ACCOUNT, "partial"), 1, WithdrawalFailure.StaleRate, completedSells = 1)
+        val nothing = WithdrawalResult(authorization(ACCOUNT, "nothing"), 2, WithdrawalFailure.StaleRate)
+        assertTrue(store.finish(ACCOUNT, null, partial))
+        assertTrue(store.finish(ACCOUNT, null, nothing))
+
+        assertFalse(store.finish(ACCOUNT, null, partial.copy(startedAtMillis = 3, failure = null)))
+        assertFalse(store.finish(ACCOUNT, null, nothing.copy(failure = null)))
+        assertTrue(store.finish(ACCOUNT, null, nothing.copy(startedAtMillis = 3, failure = null)))
+
+        assertEquals(partial, read().result("partial"))
+        assertEquals(nothing, read().result("nothing", 2))
+        assertEquals(3, read().result("nothing")?.startedAtMillis)
+    }
+
+    @Test
+    fun `records from before the sell fee and the seen mark still read`() = runTest {
+        store.finish(ACCOUNT, null, WithdrawalResult(attempt.authorization, 1, reported = true))
+        val key = DataStoreWithdrawalStore.resultsKey(ACCOUNT)
+        val written = dataStore.data.first()[key].orEmpty()
+        val older = written.lines().joinToString("\n") { row ->
+            when {
+                row.startsWith("leg=") -> row.substringBeforeLast('|').substringBeforeLast('|')
+                // The sent figure and the seen mark, both written later than the rest.
+                row.startsWith("result=") -> row.substringBeforeLast('|').substringBeforeLast('|')
+                else -> row
+            }
+        }
+        assertNotEquals(written, older)
+        dataStore.edit { it[key] = older }
+
+        val result = read().results.single()
+        assertEquals(listOf(null, null), result.authorization.sells.map { it.sellFeeBps })
+        assertEquals(listOf(null, null), result.authorization.sells.map { it.soldUsdMicros })
+        assertEquals(attempt.authorization.sells.map { it.quarks }, result.authorization.sells.map { it.quarks })
+        assertTrue(result.reported && result.seen)
+    }
+
+    @Test
+    fun `what a result sent reads back, and a result from before it was kept reads as the approved send`() {
+        val sent = WithdrawalResult(attempt.authorization, 1, sentUsdMicros = attempt.authorization.grossUsdMicros - 7)
+        val text = WithdrawalCodec.encode(listOf(sent))
+        assertEquals(listOf(sent), WithdrawalCodec.results(text))
+        assertEquals(attempt.authorization.netUsdMicros - 7, WithdrawalCodec.results(text).single().sentNetUsdMicros)
+
+        val older = text.lines().joinToString("\n") { row ->
+            if (row.startsWith("result=")) row.substringBeforeLast('|') else row
+        }
+        assertNotEquals(text, older)
+        val read = WithdrawalCodec.results(older).single()
+        assertEquals(null, read.sentUsdMicros)
+        assertEquals(attempt.authorization.netUsdMicros, read.sentNetUsdMicros)
+    }
+
+    @Test
+    fun `records from before the sold worth still read, and only that is missing`() {
+        val text = WithdrawalCodec.encode(attempt)
+        val older = text.lines().joinToString("\n") { row ->
+            if (row.startsWith("leg=") || row.startsWith("sell=")) row.substringBeforeLast('|') else row
+        }
+        assertNotEquals(text, older)
+
+        val read = WithdrawalCodec.attempt(older)
+        val authorization = attempt.authorization
+        val sells = authorization.sells.map { it.copy(soldUsdMicros = null) }
+        assertEquals(
+            attempt.copy(
+                authorization = authorization.copy(sells = sells),
+                sells = attempt.sells.map { it.copy(soldUsdMicros = null) },
+            ),
+            read,
+        )
+    }
+
+    @Test
+    fun `accounts are kept apart, and one can't hold another's record`() = runTest {
+        assertTrue(store.replace(ACCOUNT, null, attempt))
+        assertNull(read(OTHER).attempt)
+        assertFalse(store.replace(OTHER, null, attempt))
+        assertFalse(store.finish(OTHER, null, WithdrawalResult(attempt.authorization, 1)))
+        assertEquals(StoredWithdrawal.Available(null, emptyList()), store.read(OTHER))
+
+        val theirs = attempt(OTHER, "review-9")
+        assertTrue(store.replace(OTHER, null, theirs))
+        assertEquals(attempt, read().attempt)
+        assertEquals(theirs, read(OTHER).attempt)
+    }
+
+    @Test
+    fun `an unknown version, a cut-off record or a sell that wasn't authorised doesn't decode`() {
+        val text = WithdrawalCodec.encode(attempt)
+        assertEquals(attempt, WithdrawalCodec.attempt(text))
+        val wrongSell = attempt.copy(sells = listOf(attempt.sells[0].copy(quarks = 1)))
+
+        for (bad in listOf(
+            "",
+            "v1\nstarted=x",
+            text.replaceFirst("v2", "v9"),
+            text.dropLast(1),
+            text.lines().dropLast(2).joinToString("\n"),
+            WithdrawalCodec.encode(wrongSell),
+        )) {
+            assertFailsWith<IllegalArgumentException>(bad) { WithdrawalCodec.attempt(bad) }
+        }
+    }
+
+    @Test
+    fun `the sales a result let go of are kept with it and read back`() = runBlocking {
+        val held = WithdrawalHeldSales(releasedAtMillis = 1_700_000_000_000, dollarsBeforeUsdMicros = listOf(1_000_000, 2_500_000))
+        val result = WithdrawalResult(
+            attempt.authorization, 1, failure = WithdrawalFailure.BalanceChanged, completedSells = 2, heldSales = held,
+        )
+        val plain = WithdrawalResult(authorization(ACCOUNT, "review-2"), 2)
+        assertEquals(listOf(result, plain), WithdrawalCodec.results(WithdrawalCodec.encode(listOf(result, plain))))
+
+        assertTrue(store.finish(ACCOUNT, null, result))
+        assertEquals(held, read().result("review-1")?.heldSales)
+    }
+
+    @Test
+    fun `results written before sales were remembered still read, with none held`() {
+        val result = WithdrawalResult(
+            attempt.authorization, 1, failure = WithdrawalFailure.BalanceChanged, completedSells = 1,
+            heldSales = WithdrawalHeldSales(1_700_000_000_000, listOf(1_000_000)),
+        )
+        val text = WithdrawalCodec.encode(listOf(result))
+        val older = text.lines().filterNot { it.startsWith("held=") }.joinToString("\n")
+        assertNotEquals(text, older)
+
+        assertEquals(listOf(result.copy(heldSales = null)), WithdrawalCodec.results(older))
+    }
+
+    @Test
+    fun `the tokens a result's sales sold are kept with it and read back`() {
+        val held = WithdrawalHeldSales(
+            releasedAtMillis = 1_700_000_000_000,
+            dollarsBeforeUsdMicros = listOf(1_000_000, 2_500_000),
+            soldTokens = listOf(WithdrawalHeldToken(moony, 24_903_966_599), WithdrawalHeldToken(bits, 35_289_000_000)),
+        )
+        val result = WithdrawalResult(
+            attempt.authorization, 1, failure = WithdrawalFailure.BalanceChanged, completedSells = 2, heldSales = held,
+        )
+
+        assertEquals(listOf(result), WithdrawalCodec.results(WithdrawalCodec.encode(listOf(result))))
+    }
+
+    @Test
+    fun `a held row written before the sold tokens were kept still reads, with no tokens`() {
+        val result = WithdrawalResult(
+            attempt.authorization, 1, failure = WithdrawalFailure.BalanceChanged, completedSells = 2,
+            heldSales = WithdrawalHeldSales(1_700_000_000_000, listOf(1_000_000, 2_500_000)),
+        )
+        val text = WithdrawalCodec.encode(listOf(result))
+        // The earlier row: the time, then only Dollars.
+        val older = text.lines().joinToString("\n") { if (it.startsWith("held=")) "held=1700000000000|1000000|2500000" else it }
+
+        assertEquals(listOf(result), WithdrawalCodec.results(older))
+        assertEquals(emptyList(), WithdrawalCodec.results(older).single().heldSales?.soldTokens)
+    }
+
+    @Test
+    fun `a result that released more than 32 sales still reads`() = runBlocking<Unit> {
+        val mints = List(40) { Mint(List(32) { _ -> (it + 1).toByte() }) }
+        val held = WithdrawalHeldSales(
+            releasedAtMillis = 1_700_000_000_000,
+            dollarsBeforeUsdMicros = List(40) { 1_000_000L + it },
+            soldTokens = mints.mapIndexed { i, mint -> WithdrawalHeldToken(mint, 5_000_000L + i) },
+        )
+        val result = WithdrawalResult(
+            attempt.authorization, 1, failure = WithdrawalFailure.BalanceChanged, completedSells = 40, heldSales = held,
+        )
+
+        assertEquals(listOf(result), WithdrawalCodec.results(WithdrawalCodec.encode(listOf(result))))
+
+        assertTrue(store.finish(ACCOUNT, null, result))
+        assertEquals(held, read().result("review-1")?.heldSales)
+        assertIs<StoredWithdrawal.Available>(store.read(ACCOUNT))
+    }
+
+    @Test
+    fun `sales over the same Dollars or the same token are kept once`() {
+        val held = WithdrawalHeldSales(
+            releasedAtMillis = 1_700_000_000_000,
+            dollarsBeforeUsdMicros = List(40) { 1_000_000L },
+            soldTokens = List(40) { WithdrawalHeldToken(moony, 7_000_000) },
+        )
+        val result = WithdrawalResult(
+            attempt.authorization, 1, failure = WithdrawalFailure.BalanceChanged, completedSells = 40, heldSales = held,
+        )
+        val text = WithdrawalCodec.encode(listOf(result))
+
+        assertEquals(1, text.lines().count { it.startsWith("held=") })
+        val row = text.lines().single { it.startsWith("held=") }.substringAfter('=').split('|')
+        assertEquals(3, row.size)
+        assertEquals(
+            held.copy(dollarsBeforeUsdMicros = listOf(1_000_000L), soldTokens = listOf(WithdrawalHeldToken(moony, 7_000_000))),
+            WithdrawalCodec.results(text).single().heldSales,
+        )
+    }
+
+    // region the credit-lag records and the Dollars a review was planned over
+
+    private val sale = WithdrawalLagSale("sale-1", 1_700_000_000_000, 1_000_000, 4_000_000)
+
+    @Test
+    fun `credit-lag records read back exactly, with a missing figure as missing`() {
+        val sales = listOf(
+            sale,
+            WithdrawalLagSale("sale-2", null, null, null, proven = true, void = true),
+            WithdrawalLagSale("sale-3", 5, 0, 0),
+        )
+
+        assertEquals(sales, WithdrawalCodec.lagSales(WithdrawalCodec.encodeLag(sales)))
+    }
+
+    @Test
+    fun `credit-lag records that can't be decoded make the account unreadable`() = runTest {
+        dataStore.edit { it[DataStoreWithdrawalStore.lagKey(ACCOUNT)] = "v2\nlag=sale-1|1|2" }
+
+        assertIs<StoredWithdrawal.Unreadable>(store.read(ACCOUNT))
+        assertFalse(store.replace(ACCOUNT, null, attempt))
+    }
+
+    @Test
+    fun `the records are replaced only from the records that were read`() = runTest {
+        assertTrue(store.replaceLag(ACCOUNT, emptyList(), listOf(sale)))
+        assertEquals(listOf(sale), read().lagSales)
+
+        assertFalse(store.replaceLag(ACCOUNT, emptyList(), listOf(sale.copy(proven = true))))
+        assertEquals(listOf(sale), read().lagSales)
+
+        assertTrue(store.replaceLag(ACCOUNT, listOf(sale), emptyList()))
+        assertEquals(emptyList(), read().lagSales)
+    }
+
+    @Test
+    fun `a write of the attempt and its records lands together or not at all`() = runTest {
+        assertTrue(store.replace(ACCOUNT, null, attempt) { it + sale })
+        assertEquals(listOf(sale), read().lagSales)
+        assertEquals(attempt, read().attempt)
+
+        // Lost to another write: the attempt is not replaced and the records are not touched.
+        assertFalse(store.replace(ACCOUNT, null, attempt.copy(withdrawal = null)) { it + sale.copy(id = "sale-2") })
+        assertEquals(listOf(sale), read().lagSales)
+        assertEquals(attempt, read().attempt)
+
+        val result = WithdrawalResult(attempt.authorization, 1)
+        assertTrue(store.finish(ACCOUNT, attempt, result) { it.map { s -> s.copy(proven = true) } })
+        assertEquals(listOf(sale.copy(proven = true)), read().lagSales)
+        assertEquals(null, read().attempt)
+    }
+
+    @Test
+    fun `the Dollars a review was planned over are kept in a tagged record, and a record without them reads as none`() {
+        val planned = attempt.copy(authorization = attempt.authorization.copy(plannedDollarsUsdMicros = 1_000_002))
+        val text = WithdrawalCodec.encode(planned)
+
+        assertEquals(13, text.lines().single { it.startsWith("authorization=") }.substringAfter('=').split('|').size)
+        assertEquals(planned, WithdrawalCodec.attempt(text))
+
+        val bare = WithdrawalCodec.encode(attempt)
+        assertEquals(12, bare.lines().single { it.startsWith("authorization=") }.substringAfter('=').split('|').size)
+        assertEquals(null, WithdrawalCodec.attempt(bare).authorization.plannedDollarsUsdMicros)
+    }
+
+    @Test
+    fun `an authorization row of eleven fields is neither kind and does not decode`() {
+        val text = WithdrawalCodec.encode(attempt).lines().joinToString("\n") { line ->
+            if (line.startsWith("authorization=")) line.split('|').take(11).joinToString("|") else line
+        }
+
+        assertFailsWith<Exception> { WithdrawalCodec.attempt(text) }
+    }
+
+    // endregion
+
+    private companion object {
+        const val ACCOUNT = "aa01"
+        const val OTHER = "bb02"
+    }
+}

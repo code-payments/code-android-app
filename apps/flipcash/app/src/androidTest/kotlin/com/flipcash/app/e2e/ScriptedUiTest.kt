@@ -6,6 +6,8 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.ParcelFileDescriptor
+import android.os.Process
+import android.os.SystemClock
 import android.util.Log
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -25,8 +27,11 @@ import com.flipcash.app.MainActivity
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Assume.assumeTrue
+import java.util.Locale
+import java.util.UUID
 
 /** Login keys stay in the target process. Never print a semantics tree on the access-key screen.
  * Compose waits advance the test clock so composition-scoped delays can finish. */
@@ -43,6 +48,20 @@ abstract class ScriptedUiTest(private val scenario: String) {
 
     private var activity: Activity? = null
 
+    /**
+     * The device log outlives a run, so a check starts where this process did, which covers app startup
+     * as well as the test body. The process runs the app and the test together.
+     */
+    private val processStartedAtMillis = System.currentTimeMillis() -
+        (SystemClock.elapsedRealtime() - Process.getStartElapsedRealtime())
+
+    /** Benign text written at both ends of a run, so an empty or cut log cannot pass as a clean one. */
+    private val runMarker = "e2e-scan-${UUID.randomUUID()}"
+
+    init {
+        Log.i(TAG, "$runMarker begin")
+    }
+
     /** Set once the tab bar is up: no screen after it shows a secret, so a failure may capture it. */
     private var pastOnboarding = false
 
@@ -58,15 +77,22 @@ abstract class ScriptedUiTest(private val scenario: String) {
         ScriptedMode.exportLog()
 
         val logcat = logcat()
+        // Zero hits only count from a log that holds both ends of this run; the log itself is never printed.
+        assertTrue("the scanned log is missing this run's start or end marker (bytes=${logcat.length})", logcat.hasMarkers())
         val keyHits = ScriptedLogin.keyOccurrences(logcat)
+        val pathHits = LOGIN_PATH_KEY.findAll(logcat).count()
+        val fragmentHits = LOGIN_FRAGMENT_KEY.findAll(logcat).count()
+        val seedHits = ScriptedSeedLog.unredactedSeedHits(logcat, ScriptedMode.launchpadSeedAddresses())
         Log.i(
             TAG,
             "logcat check: bytes=${logcat.length} keyHits=$keyHits " +
-                "loginPathHits=${LOGIN_PATH_KEY.findAll(logcat).count()} " +
-                "loginFragmentHits=${LOGIN_FRAGMENT_KEY.findAll(logcat).count()} " +
-                "seedHits=${UNREDACTED_SEED.findAll(logcat).count()}",
+                "loginPathHits=$pathHits loginFragmentHits=$fragmentHits seedHits=$seedHits",
         )
+        // Only counts are reported: the matching text could be the secret itself.
         assertEquals("the login key reached logcat", 0, keyHits ?: 0)
+        assertEquals("a login link path reached logcat", 0, pathHits)
+        assertEquals("a login link fragment reached logcat", 0, fragmentHits)
+        assertEquals("an unredacted seed reached logcat", 0, seedHits)
     }
 
     protected fun launch() {
@@ -76,6 +102,20 @@ abstract class ScriptedUiTest(private val scenario: String) {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         activity = instrumentation.startActivitySync(loginIntent(instrumentation.targetContext))
         assertNotNull("the scripted login trigger did not fire", ScriptedLogin.keyOccurrences(""))
+    }
+
+    /**
+     * Opens the app in the process after [ScriptedMode.prepareRestart]. The app has to come back
+     * by itself, so this sends no login trigger. The key made before the restart died with its
+     * process, so [tearDown] cannot look for the key here. It still fails on the login patterns.
+     */
+    protected fun launchResumed() {
+        assumeTrue("run with -e e2e_scenario $scenario", ScriptedMode.armedScenarioId == scenario)
+        assertTrue("this process continues no earlier run", ScriptedMode.isResumed)
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        activity = instrumentation.startActivitySync(
+            Intent(Intent.ACTION_MAIN).scripted(instrumentation.targetContext),
+        )
     }
 
     /**
@@ -202,18 +242,38 @@ abstract class ScriptedUiTest(private val scenario: String) {
 
     /** The trigger and the two extras the debug cross-check needs. No key: see the class doc. */
     private fun loginIntent(context: Context): Intent =
-        Intent(Intent.ACTION_VIEW, Uri.parse(ScriptedLogin.TRIGGER)).apply {
-            setClass(context, MainActivity::class.java)
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            putExtra(ScriptedArming.EXTRA_UI_TESTING, true)
-            putExtra(ScriptedArming.EXTRA_SCENARIO, scenario)
-        }
+        Intent(Intent.ACTION_VIEW, Uri.parse(ScriptedLogin.TRIGGER)).scripted(context)
 
-    /** The device log, held in memory only to be counted. */
-    private fun logcat(): String {
-        val fd = InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand("logcat -d")
-        return ParcelFileDescriptor.AutoCloseInputStream(fd).bufferedReader().use { it.readText() }
+    private fun Intent.scripted(context: Context): Intent = apply {
+        setClass(context, MainActivity::class.java)
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        putExtra(ScriptedArming.EXTRA_UI_TESTING, true)
+        putExtra(ScriptedArming.EXTRA_SCENARIO, scenario)
     }
+
+    /**
+     * This process's slice of the device log, held in memory only to be counted. The start is one
+     * epoch token (`seconds.millis`), so the shell cannot split it.
+     */
+    private fun logcat(): String {
+        val since = "%d.%03d".format(Locale.US, processStartedAtMillis / 1000, processStartedAtMillis % 1000)
+        val read = {
+            val fd = InstrumentationRegistry.getInstrumentation().uiAutomation
+                .executeShellCommand("logcat -d -T $since")
+            ParcelFileDescriptor.AutoCloseInputStream(fd).bufferedReader().use { it.readText() }
+        }
+        Log.i(TAG, "$runMarker end")
+        // The log service takes a moment to hand back what was just written.
+        val deadline = System.currentTimeMillis() + 5_000
+        var text = read()
+        while (!text.hasMarkers() && System.currentTimeMillis() < deadline) {
+            Thread.sleep(250)
+            text = read()
+        }
+        return text
+    }
+
+    private fun String.hasMarkers() = contains("$runMarker begin") && contains("$runMarker end")
 
     protected val expectedBalance = "\$25.00"
     protected val stepTimeoutMs = 30_000L
@@ -227,6 +287,5 @@ abstract class ScriptedUiTest(private val scenario: String) {
 
         val LOGIN_PATH_KEY = Regex("login/e=")
         val LOGIN_FRAGMENT_KEY = Regex("login#/?e=")
-        val UNREDACTED_SEED = Regex("seed=(?!<redacted>|null)")
     }
 }

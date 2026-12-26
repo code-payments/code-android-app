@@ -93,12 +93,20 @@ sealed interface NotificationMetadata {
 
     /**
      * @param swapMetadata When the withdrawal was executed as a swap, the metadata for that swap.
-     * Null for a plain withdrawal. (The server's deprecated per-half `swap_state` is superseded by
-     * this.)
+     * Null for a plain withdrawal.
+     * @param swapState The server's deprecated `swap_state`, carried as a fallback for a
+     * notification whose [swapMetadata] is missing or unknown. Null when the server sent none
+     * (the wire value 0), which is no evidence either way.
+     * @param feeCarried Whether the server sent a readable fee for the swap. False when the fee is
+     * unset or unreadable, in which case [SwappedCryptoMetadata.fee] is only a placeholder and the
+     * fee is not shown. An explicit zero fee is carried. Defaults to true, the reading of a
+     * withdrawal persisted before this field existed.
      */
     @Serializable
     data class WithdrewCrypto(
         val swapMetadata: SwappedCryptoMetadata? = null,
+        val swapState: SwapState? = null,
+        val feeCarried: Boolean = true,
     ) : NotificationMetadata
 
     // Superseded by [SwappedCrypto] (which models both halves of a swap as one event). Retained so

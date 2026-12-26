@@ -2,6 +2,8 @@ package com.flipcash.app.e2e
 
 import com.codeinc.flipcash.gen.common.v1.Common
 import com.flipcash.app.e2e.payment.SUBMIT_INTENT_PAYMENT
+import com.flipcash.app.e2e.withdraw.WITHDRAW_SCENARIOS
+import com.flipcash.app.e2e.withdraw.WithdrawLedger
 import com.google.protobuf.ByteString
 import com.google.protobuf.InvalidProtocolBufferException
 import io.grpc.Status
@@ -22,8 +24,8 @@ internal sealed interface ScriptedReply {
         override val outcome = code.name.lowercase()
     }
 
-    /** Accepts the call and never completes it. */
-    class Hold(val first: ByteArray?) : ScriptedReply {
+    /** Accepts the call, sends [first] and never completes it. */
+    class Hold(val first: List<ByteArray>) : ScriptedReply {
         override val outcome = "held"
     }
 
@@ -61,6 +63,10 @@ class ScriptedState internal constructor(scenario: ScriptedScenario) {
 
     /** The login's owner public key, in memory only. The payment rules check the payer against it. */
     internal var owner: ByteString? = null
+
+    /** Set only in a withdrawal scenario, because the base handlers read it too. */
+    internal val withdrawal: WithdrawLedger? =
+        if (scenario.id in WITHDRAW_SCENARIOS) WithdrawLedger(scenario.id, scenario.seed) else null
 }
 
 class ScriptedCalls internal constructor(val state: ScriptedState, val seed: JsonObject) {
@@ -70,7 +76,7 @@ class ScriptedCalls internal constructor(val state: ScriptedState, val seed: Jso
         val failure: Status.Code? = null,
         val admit: Call.() -> Unit = {},
         val answer: (Call.() -> ByteArray)? = null,
-        val first: (Call.() -> ByteArray)? = null,
+        val first: Call.() -> List<ByteArray> = { emptyList() },
     )
 
     internal val handlers = mutableMapOf<String, Handler>()
@@ -85,7 +91,10 @@ class ScriptedCalls internal constructor(val state: ScriptedState, val seed: Jso
         answer: Call.() -> ByteArray,
     ) = add(method, Handler(status, admit, answer))
 
-    fun hold(method: String, first: (Call.() -> ByteArray)? = null) = add(method, Handler(first = first))
+    fun hold(method: String, first: (Call.() -> ByteArray)? = null) = holdAll(method) { listOfNotNull(first?.invoke(this)) }
+
+    /** A held call whose opening data takes more than one message. */
+    fun holdAll(method: String, first: Call.() -> List<ByteArray>) = add(method, Handler(first = first))
 
     private fun add(method: String, handler: Handler) {
         if (handlers.put(method, handler) != null) throw ScriptedViolation("duplicate builder for $method")
@@ -140,6 +149,11 @@ internal class ScriptedResponder(
     @Synchronized
     internal fun <T> withState(block: ScriptedState.() -> T): T = state.block()
 
+    /** What a held [method] would open with now, for the streams already open. */
+    @Synchronized
+    internal fun heldMessages(method: String): List<ByteArray> =
+        handlers.getValue(method).first(ScriptedCalls.Call(ByteArray(0), 1, state))
+
     /**
      * Admission, counting and building a reply share the same session lock, across all channels.
      * With [counted] false the call does not use up its script: a payment's admission, whose one
@@ -155,7 +169,7 @@ internal class ScriptedResponder(
         return try {
             val number = (calls[method] ?: 0) + 1
             val call = ScriptedCalls.Call(request, number, state)
-            val answer = handler.answer ?: return ScriptedReply.Hold(handler.first?.invoke(call))
+            val answer = handler.answer ?: return ScriptedReply.Hold(handler.first(call))
             handler.admit(call)
             val script = scenario.calls.getValue(method).script
             if (counted) {

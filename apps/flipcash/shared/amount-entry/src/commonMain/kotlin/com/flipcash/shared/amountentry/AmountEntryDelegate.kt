@@ -115,17 +115,19 @@ class AmountEntryDelegate(
         val floorStands = hasFloorHint &&
             (max == null || currentStyle.standingHint == AmountEntryStyle.StandingHint.Floor)
 
+        val boundText = currentStyle.boundText ?: { bound -> bound.formatted() }
         val hint = when {
             isBelowMin && currentStyle.belowMinHint != null ->
-                AmountEntryHint.Error(currentStyle.belowMinHint!!(min!!.formatted()))
-            isOverMax -> AmountEntryHint.Error(currentStyle.overMaxHint(max!!.formatted()))
-            floorStands -> AmountEntryHint.Info(currentStyle.belowMinHint!!(min!!.formatted()))
-            max != null -> AmountEntryHint.Info(currentStyle.infoHint(max.formatted()))
+                AmountEntryHint.Error(currentStyle.belowMinHint!!(boundText(min!!)))
+            isOverMax -> AmountEntryHint.Error(currentStyle.overMaxHint(boundText(max!!)))
+            floorStands -> AmountEntryHint.Info(currentStyle.belowMinHint!!(boundText(min!!)))
+            max != null -> AmountEntryHint.Info(currentStyle.infoHint(boundText(max)))
             else -> AmountEntryHint.None
         }
 
         AmountEntryConfig(
             hint = hint,
+            symbolOverride = entryCurrency?.let { currentStyle.symbolFor?.invoke(it) },
             canConfirm = delegateState.enteredAmount > 0.0 && confirmAllowed &&
                 (!currentStyle.requireMinimum || !isBelowMin),
             action = AmountEntryAction(

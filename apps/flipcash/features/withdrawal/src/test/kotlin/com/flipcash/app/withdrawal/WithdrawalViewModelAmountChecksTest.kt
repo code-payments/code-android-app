@@ -6,6 +6,7 @@ import com.flipcash.app.core.dispatchers.TestDispatchers
 import com.flipcash.app.tokens.TokenCoordinator
 import com.flipcash.app.userflags.UserFlagsCoordinator
 import com.flipcash.services.user.UserManager
+import com.flipcash.shared.payments.withdrawal.LegacyWithdrawalGuard
 import com.flipcash.shared.transactionhistory.ActivityFeedCoordinator
 import com.getcode.manager.BottomBarManager
 import com.getcode.opencode.controllers.TransactionOperations
@@ -64,6 +65,7 @@ class WithdrawalViewModelAmountChecksTest {
             activityFeedCoordinator = mockk<ActivityFeedCoordinator>(relaxed = true),
             analytics = mockk<FlipcashAnalytics>(relaxed = true),
             tokenCoordinator = mockk<TokenCoordinator>(relaxed = true),
+            withdrawalGuard = mockk<LegacyWithdrawalGuard>(relaxed = true),
             dispatchers = dispatchers,
         )
         vm.dispatchEvent(WithdrawalViewModel.Event.OnEntryRateUpdated(Rate(1.0, CurrencyCode.USD)))

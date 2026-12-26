@@ -46,13 +46,33 @@ internal class SwapService @Inject constructor(
 
     suspend fun getPendingSwaps(
         owner: KeyPair,
+    ): Result<List<Swap>> = pendingSwaps(owner, everyEntry = false)
+
+    /**
+     * The same read as [getPendingSwaps], except that an entry that can't be decoded fails it with
+     * [GetPendingSwapsError.Undecodable] instead of being left out. For a caller that decides that something is
+     * *not* pending from what the list lacks, and so can't leave out an entry it can't read.
+     */
+    suspend fun getEveryPendingSwap(
+        owner: KeyPair,
+    ): Result<List<Swap>> = pendingSwaps(owner, everyEntry = true)
+
+    private suspend fun pendingSwaps(
+        owner: KeyPair,
+        everyEntry: Boolean,
     ): Result<List<Swap>> = runCatching {
         api.getPendingSwaps(owner)
     }.foldWithSuppression(
         onSuccess = { response ->
             when (val result = response.result) {
                 OcpTransactionService.GetPendingSwapsResponse.Result.OK -> {
-                    Result.success(response.swapsList.mapNotNull { value -> swapMetadataMapper.map(value) })
+                    val swaps = response.swapsList.mapNotNull { value -> swapMetadataMapper.map(value) }
+                    val undecoded = response.swapsList.size - swaps.size
+                    if (everyEntry && undecoded > 0) {
+                        Result.failure(GetPendingSwapsError.Undecodable(undecoded))
+                    } else {
+                        Result.success(swaps)
+                    }
                 }
                 OcpTransactionService.GetPendingSwapsResponse.Result.NOT_FOUND -> Result.failure(GetPendingSwapsError.NotFound())
                 OcpTransactionService.GetPendingSwapsResponse.Result.UNRECOGNIZED -> Result.failure(GetPendingSwapsError.Unrecognized())

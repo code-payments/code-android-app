@@ -21,6 +21,7 @@ import com.flipcash.app.core.feed.ActivityFeedMessageWithToken
 import com.flipcash.app.core.feed.MessageMetadata
 import com.flipcash.app.core.feed.MessageState
 import com.flipcash.app.theme.FlipcashPreview
+import com.flipcash.shared.transactionhistory.TransactionListItem
 import com.getcode.opencode.compose.ExchangeStub
 import com.getcode.opencode.compose.LocalExchange
 import com.getcode.opencode.model.financial.CurrencyCode
@@ -41,6 +42,8 @@ internal fun FeedItem(
     modifier: Modifier = Modifier,
     onCancel: () -> Unit,
     onViewDetails: () -> Unit,
+    withdrawal: TransactionListItem? = null,
+    onOpenWithdrawal: () -> Unit = {},
 ) {
     val elevation by animateDpAsState(if (isExpanded) 8.dp else 0.dp)
 
@@ -58,6 +61,8 @@ internal fun FeedItem(
                     .fillMaxWidth(),
                 onCancel = onCancel,
                 onViewDetails = onViewDetails,
+                withdrawal = withdrawal,
+                onOpenWithdrawal = onOpenWithdrawal,
             )
         }
 

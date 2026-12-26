@@ -52,6 +52,13 @@ data class ResolvedUserFlags(
     val messageDeleteWindow: ResolvedFlag<Duration?>,
 )
 
+/** The fee [overrides] set, else the one [server] sent, which may be an explicit zero. Null with neither. */
+internal fun resolveWithdrawalFee(server: UserFlags?, overrides: Overrides): Fiat? =
+    when (val override = overrides.withdrawalFeeAmount) {
+        is FieldOverride.None -> server?.withdrawalFeeAmount
+        is FieldOverride.Value -> override.value
+    }
+
 internal fun UserFlags.resolve(overrides: Overrides): ResolvedUserFlags {
     val supportedProviders = ResolvedFlag(
         supportedOnRampProviders.filterIsInstance<OnRampProvider.Defined>(),

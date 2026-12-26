@@ -74,6 +74,7 @@ import com.flipcash.app.core.ui.TileButtonStyle
 import com.flipcash.app.tokens.ui.SelectTokenViewModel
 import com.flipcash.shared.transactionhistory.FeedSyncState
 import com.flipcash.shared.transactionhistory.MoneyActivitySection
+import com.flipcash.shared.transactionhistory.moneyActivityWindow
 import com.flipcash.shared.transactionhistory.recentActivitySection
 import com.flipcash.app.core.tokens.TokenPurpose
 import com.getcode.theme.CodeTheme
@@ -216,8 +217,15 @@ private fun WalletBody(
     // The preview is read one row past what this layout lists (see WalletViewModel), so a layout can
     // tell whether history lies past its rows: the Money tab offers See More only then.
     val previewLimit = if (money) WalletViewModel.MONEY_PREVIEW_COUNT else WalletViewModel.RECENT_PREVIEW_COUNT
-    val listedTransactions = balanceState.transactions.take(previewLimit)
-    val hasMoreActivity = balanceState.transactions.size > previewLimit
+    // The Money tab's placeholder for a withdrawal in flight takes one of the rows and gives way
+    // once the feed lists that withdrawal; the wallet layout draws no placeholder.
+    val activity = moneyActivityWindow(
+        transactions = balanceState.transactions,
+        processing = balanceState.processingWithdrawal.takeIf { money },
+        limit = previewLimit,
+    )
+    val listedTransactions = activity.rows
+    val hasMoreActivity = activity.hasMore
 
     // A claim the user just accepted, held until the bill it came from is off screen so the money
     // arrives rather than being there already. Reported as displayed *after* the loading gate above,
@@ -295,10 +303,14 @@ private fun WalletBody(
                     currencyCount = tokenState.tokens?.size ?: 0,
                     rate = tokenState.rate,
                     balanceAlpha = { 1f - heroProgress() },
+                    // One withdrawal at a time, and not with nothing to withdraw (1.1a).
+                    canWithdraw = balanceState.canWithdraw,
+                    withdrawEntry = balanceState.withdrawEntry,
                     dispatchEvent = dispatchEvent,
                 )
                 MoneyActivitySection(
                     transactions = listedTransactions,
+                    processing = activity.processing,
                     // Until a fetch has answered, an empty feed is a cache that has not heard from
                     // the server, and an established account must not be told it has no activity.
                     showEmpty = balanceState.feedSyncState != FeedSyncState.Unknown,
@@ -493,14 +505,10 @@ private fun WalletBody(
                             style = TileButtonStyle.Spread,
                             text = stringResource(Res.string.action_withdrawDollars),
                             icon = painterResource(Res.drawable.ic_menu_withdraw),
+                            // One withdrawal at a time: inert until the last one has an end.
+                            enabled = balanceState.canWithdraw,
                         ) {
-                            // No preselected mint: the flow opens on the currency picker, which lists
-                            // every balance (Dollars included).
-                            dispatchEvent(
-                                WalletViewModel.Event.OpenScreen(
-                                    AppRoute.Transfers.Withdrawal(preselectedMint = null)
-                                )
-                            )
+                            dispatchEvent(withdrawEvent(balanceState.withdrawEntry, tokenState.rate))
                         }
                     }
                 }
@@ -524,6 +532,8 @@ private fun MoneyHeader(
     currencyCount: Int,
     rate: Rate,
     balanceAlpha: () -> Float,
+    canWithdraw: Boolean,
+    withdrawEntry: WithdrawEntry,
     dispatchEvent: (WalletViewModel.Event) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -597,9 +607,9 @@ private fun MoneyHeader(
                 text = stringResource(Res.string.action_withdraw),
                 primary = false,
                 modifier = Modifier.weight(1f),
+                enabled = canWithdraw,
             ) {
-                // No preselected mint, as from the wallet's tile: the flow opens on the currency picker.
-                dispatchEvent(WalletViewModel.Event.OpenScreen(AppRoute.Transfers.Withdrawal(preselectedMint = null)))
+                dispatchEvent(withdrawEvent(withdrawEntry, rate))
             }
         }
     }
@@ -694,3 +704,14 @@ private val MoneyActionsToActivityGap = 44.dp
 
 /** The visible gap from the last Recent Activity row's content to the See More button below it. */
 private val SEE_MORE_GAP = 16.dp
+
+/**
+ * What a tap on Withdraw sends, for both its openers (the Money button and the wallet's tile): the flow, or the
+ * below-the-fee tray when the money that can be withdrawn does not clear the fee. The flow gets no preselected
+ * mint: Withdraw is v2's, which reads the balances itself.
+ */
+internal fun withdrawEvent(entry: WithdrawEntry, rate: Rate): WalletViewModel.Event = when (entry) {
+    is WithdrawEntry.BelowFee -> WalletViewModel.Event.PresentWithdrawBelowFee(entry.fee, rate)
+    WithdrawEntry.Open, WithdrawEntry.NothingToWithdraw ->
+        WalletViewModel.Event.OpenScreen(AppRoute.Transfers.Withdrawal(preselectedMint = null))
+}

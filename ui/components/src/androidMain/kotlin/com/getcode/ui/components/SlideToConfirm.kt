@@ -238,7 +238,8 @@ private enum class SlidePhase {
  * failure beat (a red track, a cross and a shake) before the thumb returns; the beat runs its full
  * length however soon [isFailure] turns off, and it must be off before the next commit.
  * [onProgress] reports the thumb's travel, 0 at rest to 1 at the end, on every frame it moves.
- * [trackShape] and [trackColor] default to the capsule and its faint `action` wash.
+ * [trackShape] and [trackColor] default to the capsule and its faint `action` wash. [successTint] is
+ * the check's colour and defaults to the thumb's `textMain`, as every caller has drawn it.
  */
 @Composable
 fun SlideToConfirm(
@@ -249,6 +250,7 @@ fun SlideToConfirm(
     enabled: Boolean = true,
     isLoading: Boolean = false,
     isSuccess: Boolean = false,
+    successTint: Color = CodeTheme.colors.textMain,
     label: String = stringResource(R.string.action_swipeToPay),
     /** What TalkBack reads for the track in place of [label]; null reads [label]. */
     accessibilityLabel: String? = null,
@@ -550,6 +552,7 @@ fun SlideToConfirm(
             phase = phase,
             isLoading = isLoading,
             isSuccess = isSuccess,
+            successTint = successTint,
             color = thumbColor,
             modifier = Modifier
                 .align(Alignment.CenterStart)
@@ -573,9 +576,11 @@ private fun Thumb(
     phase: SlidePhase,
     isLoading: Boolean,
     isSuccess: Boolean,
+    successTint: Color,
     color: Color,
     modifier: Modifier = Modifier,
 ) {
+    val reduceMotion = rememberAnimationScale().value == 0f
     Box(
         modifier = modifier
             .height(SwipeMetrics.Height - SwipeMetrics.ThumbInset * 2)
@@ -591,7 +596,14 @@ private fun Thumb(
             isSuccess -> FlipcashIcon(
                 icon = CentralIcon.checkmark1,
                 size = StateGlyphSize,
-                tint = CodeTheme.colors.textMain,
+                tint = successTint,
+            )
+            // Reduce Motion: a still three-quarter ring in place of the spinning one.
+            isLoading && reduceMotion -> CodeCircularProgressIndicator(
+                progress = 0.75f,
+                modifier = Modifier.size(StateGlyphSize),
+                color = CodeTheme.colors.textSecondary,
+                strokeWidth = CodeTheme.dimens.thickBorder,
             )
             isLoading -> CodeCircularProgressIndicator(
                 modifier = Modifier.size(StateGlyphSize),

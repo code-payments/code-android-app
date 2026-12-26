@@ -130,6 +130,8 @@ fun BoxScope.AmountEntryField(
     hintAlpha: () -> Float = { 1f },
     /** Applied to the amount itself (its symbol and digits), not the field around it. */
     amountModifier: Modifier = Modifier,
+    /** False draws each digit at once instead of rolling it in and out. */
+    digitTransitions: Boolean = true,
 ) {
     val networkObserver = LocalNetworkObserver.current
     val networkState by networkObserver.state.collectAsStateWithLifecycle()
@@ -156,6 +158,7 @@ fun BoxScope.AmountEntryField(
         captionTextStyle = CodeTheme.typography.textMedium,
         captionSpacing = CodeTheme.dimens.grid.x1,
         captionAlpha = hintAlpha,
+        digitTransitions = digitTransitions,
     )
 }
 
@@ -179,6 +182,8 @@ fun LargeAmountField(
     caption: (@Composable () -> Unit)? = null,
     /** The hint's and [caption]'s opacity, read at draw time; amount entry dims them under a travelling swipe. */
     hintAlpha: () -> Float = { 1f },
+    /** False draws each digit at once instead of rolling it in and out. */
+    digitTransitions: Boolean = true,
 ) {
     val networkObserver = LocalNetworkObserver.current
     val networkState by networkObserver.state.collectAsStateWithLifecycle()
@@ -225,6 +230,7 @@ fun LargeAmountField(
             captionTextStyle = CodeTheme.typography.textBody,
             captionSpacing = CodeTheme.dimens.grid.x1,
             captionAlpha = hintAlpha,
+            digitTransitions = digitTransitions,
         )
         caption?.let {
             Box(

@@ -11,10 +11,28 @@ import java.lang.reflect.Modifier
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
 
 class ResolvedUserFlagsTest {
+
+    @Test
+    fun `a withdrawal fee is null until flags load, and an explicit zero is a fee`() {
+        assertNull(resolveWithdrawalFee(server = null, Overrides.None))
+        assertEquals(Fiat(quarks = 3_000_000L), resolveWithdrawalFee(ServerFlags, Overrides.None))
+
+        val free = ServerFlags.copy(withdrawalFeeAmount = Fiat(quarks = 0L))
+        assertEquals(Fiat(quarks = 0L), resolveWithdrawalFee(free, Overrides.None))
+    }
+
+    @Test
+    fun `an overridden withdrawal fee stands with or without the server's`() {
+        val overrides = Overrides.None.copy(withdrawalFeeAmount = FieldOverride.Value(Fiat(quarks = 0L)))
+
+        assertEquals(Fiat(quarks = 0L), resolveWithdrawalFee(ServerFlags, overrides))
+        assertEquals(Fiat(quarks = 0L), resolveWithdrawalFee(server = null, overrides))
+    }
 
     @Test
     fun `resolve without overrides exposes the server value for every flag`() {

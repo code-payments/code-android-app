@@ -180,6 +180,17 @@ class ActivityFeedCoordinator @Inject internal constructor(
         }
 
     /**
+     * The withdrawal row for [item], or null for any other entry. For lists that draw their own
+     * layout but must read a withdrawal as every other surface does (see [withdrawalTitle]).
+     */
+    fun withdrawalRowOf(item: ActivityFeedMessageWithToken): TransactionListItem? =
+        if (item.message.metadata is MessageMetadata.WithdrewCrypto) {
+            transactionItemMapper.map(item to emptyMap())
+        } else {
+            null
+        }
+
+    /**
      * Presentation-ready recent activity across every token, newest first.
      *
      * Raw message pages are cached in [scope] (so they survive config changes and re-subscription),
@@ -465,8 +476,27 @@ class ActivityFeedCoordinator @Inject internal constructor(
     fun hasEverReceivedMoney(): Flow<Boolean?> =
         resolveHasReceivedMoney(syncState, dataSource::hasEverReceivedMoney)
 
+    /**
+     * Re-reads one entry by id and writes it to the cache, which redraws any screen observing it.
+     *
+     * The poll for a withdrawal that is still settling: its outer entry is already completed, so
+     * [checkPendingMessagesForUpdates] has no reason to look at it, while the swap behind it is
+     * not final. A failed read leaves the cache as it was.
+     */
+    suspend fun refreshEntry(id: ID): Result<Unit> =
+        activityFeedController.getNotificationsById(listOf(id))
+            .mapCatching { dataSource.upsert(it) }
+
     suspend fun checkPendingMessagesForUpdates(): Result<Int> {
-        val pendingMessages = dataSource.query(whereClause = "state = '${NotificationState.PENDING.name}'")
+        // A withdrawal whose swap has not settled stays in the feed as a completed entry with a
+        // pending swap, so the outer state alone would never ask about it again. Read it by its
+        // settlement, not by amount or time.
+        val settling = dataSource.query(
+            whereClause = "state != '${NotificationState.PENDING.name}' AND metadata LIKE '%WithdrewCrypto%'"
+        ).filter {
+            (it.metadata as? MessageMetadata.WithdrewCrypto)?.settlement(it.state) == WithdrawalSettlement.Pending
+        }
+        val pendingMessages = dataSource.query(whereClause = "state = '${NotificationState.PENDING.name}'") + settling
 
         if (pendingMessages.isEmpty()) {
             trace(

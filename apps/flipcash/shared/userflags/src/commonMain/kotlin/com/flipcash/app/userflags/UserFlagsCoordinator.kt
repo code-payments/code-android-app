@@ -17,6 +17,7 @@ import com.getcode.opencode.model.financial.Fiat
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
@@ -101,7 +102,7 @@ class UserFlagsCoordinator @Inject constructor(
     )
 
     // Parse DataStore prefs → Overrides
-    private val overrides: StateFlow<Overrides> = dataStore.data.map { prefs ->
+    private val storedOverrides: Flow<Overrides> = dataStore.data.map { prefs ->
         Overrides(
             preferredOnRampProvider = prefs.readOverride(Field.PreferredProvider),
             supportedOnRampProviders = prefs.readOverride(Field.SupportedProviders),
@@ -117,7 +118,10 @@ class UserFlagsCoordinator @Inject constructor(
             messageEditWindow = prefs.readOverride(Field.MessageEditWindow),
             messageDeleteWindow = prefs.readOverride(Field.MessageDeleteWindow),
         )
-    }.stateIn(scope, SharingStarted.Eagerly, Overrides.None)
+    }
+
+    private val overrides: StateFlow<Overrides> =
+        storedOverrides.stateIn(scope, SharingStarted.Eagerly, Overrides.None)
 
     val resolvedFlags: StateFlow<ResolvedUserFlags> = combine(
         userManager.state.map { it.flags }.distinctUntilChanged(),
@@ -125,6 +129,23 @@ class UserFlagsCoordinator @Inject constructor(
     ) { server, overrides ->
         server?.resolve(overrides) ?: UserFlags.Default.resolve(overrides)
     }.stateIn(scope, SharingStarted.Eagerly, UserFlags.Default.resolve(Overrides.None))
+
+    /**
+     * The withdrawal fee to charge, or null while the server hasn't said and nothing overrides it.
+     * [resolvedFlags] reads that as [UserFlags.Default]'s zero, which can't be told from a free
+     * withdrawal the server did send.
+     */
+    val withdrawalFee: StateFlow<Fiat?> = combine(
+        userManager.state.map { it.flags }.distinctUntilChanged(),
+        overrides,
+        ::resolveWithdrawalFee,
+    ).stateIn(scope, SharingStarted.Eagerly, null)
+
+    /**
+     * The withdrawal fee [server] sets, for flags fetched just now rather than the ones [withdrawalFee]
+     * has cached. A staff override still wins, read from disk so one isn't missed before it has loaded.
+     */
+    suspend fun withdrawalFeeFor(server: UserFlags): Fiat? = resolveWithdrawalFee(server, storedOverrides.first())
 
     fun <Stored, Domain> set(field: Field<Stored, Domain>, value: Domain) {
         scope.launch {
