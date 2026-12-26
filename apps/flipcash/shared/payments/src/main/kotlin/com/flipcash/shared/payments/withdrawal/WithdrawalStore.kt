@@ -53,10 +53,13 @@ sealed interface StoredWithdrawal {
  * attempt was authorised by, never whichever is signed in, and every write names the record it
  * replaces, so a write from a run that lost its place changes nothing.
  *
- * Every write reads the record again and changes it in one step that no other write can come between, and
- * is on disk before it returns true. What the record says about paying a swap ([WithdrawalSwapFunding]) is only
- * changed by [allowFunding] and [letGo]. A copy read before one of them still names the same record, and saving
- * it leaves that as it is.
+ * Every write reads the record again and changes it in one step that no other write can come between. One that
+ * returned true survives the app being killed: it was synced to a scratch file, which then took the record's place.
+ * The folder isn't synced after that, so a power loss can bring back the record from before the write. What the
+ * lookups find on the server then settles its swap in flight.
+ *
+ * What the record says about paying a swap ([WithdrawalSwapFunding]) is only changed by [allowFunding] and [letGo].
+ * A copy read before one of them still names the same record, and saving it leaves that as it is.
  */
 interface WithdrawalStore {
     suspend fun read(account: String): StoredWithdrawal
@@ -76,8 +79,8 @@ interface WithdrawalStore {
 
     /**
      * Asked by everything about to sign the funding of [attempt]'s swap in flight. True once the record says that it
-     * may be signed. False, and it must not be, when the record isn't that swipe with that swap in it, one of its
-     * swaps was [let go][letGo], or the write fails.
+     * may be signed. False, and it must not be, when the record isn't that swipe with that swap in flight, one of
+     * its swaps was [let go][letGo], or the write fails.
      */
     suspend fun allowFunding(account: String, attempt: WithdrawalAttempt): Boolean
 
@@ -160,7 +163,7 @@ internal fun StoredWithdrawal.Available.replacing(expected: WithdrawalAttempt?, 
 /** The record once [asked]'s swap in flight may be paid for, or null when it may not be. Shared by every [WithdrawalStore.allowFunding]. */
 internal fun StoredWithdrawal.Available.allowingFunding(asked: WithdrawalAttempt): WithdrawalAttempt? {
     val swap = asked.inFlight ?: return null
-    val kept = attempt?.takeIf { it.isSameSwipe(asked) && it.legs.any(swap::isSameSwap) } ?: return null
+    val kept = attempt?.takeIf { it.isSameSwipe(asked) && it.inFlight?.isSameSwap(swap) == true } ?: return null
     if (kept.isReleased) return null
     return kept.withFunding(WithdrawalSwapFunding(maySign = true), swap)
 }

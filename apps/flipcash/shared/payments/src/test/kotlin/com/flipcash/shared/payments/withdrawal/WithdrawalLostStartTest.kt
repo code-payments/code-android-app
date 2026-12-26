@@ -4,6 +4,7 @@ import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import com.flipcash.shared.payments.withdrawal.FakeWithdrawalTransport.Submit
 import com.getcode.opencode.internal.solana.model.SwapId
 import com.getcode.opencode.model.accounts.AccountCluster
+import com.getcode.opencode.model.core.errors.ComputeVerifiedFiatError
 import com.getcode.opencode.model.core.errors.GetSwapError
 import com.getcode.opencode.model.core.errors.SubmitIntentError
 import com.getcode.opencode.model.core.errors.SwapError
@@ -14,11 +15,14 @@ import com.getcode.solana.keys.base58
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import java.io.File
@@ -64,6 +68,11 @@ class WithdrawalLostStartTest {
     private class GateSpy(private val fake: FakeWithdrawalTransport) : WithdrawalTransport by fake {
         var beforeGate: suspend () -> Unit = {}
 
+        /** The session the swipe came from ended, and the same account has signed in again. */
+        var signedInAgain = false
+
+        override fun isSignedIn(owner: AccountCluster) = !signedInAgain && fake.isSignedIn(owner)
+
         private fun asked(mayFund: suspend () -> Boolean): suspend () -> Boolean = {
             beforeGate()
             mayFund()
@@ -87,7 +96,11 @@ class WithdrawalLostStartTest {
     }
 
     /** The swap whose start is lost, and how many sales are final by then. */
-    private enum class Leg(val completedSells: Int) { Send(0), FirstSale(0), SecondSale(1), SendAfterSale(1) }
+    private enum class Leg(val completedSells: Int) {
+        Send(0), FirstSale(0), SecondSale(1), SendAfterSale(1);
+
+        val isSale get() = this == FirstSale || this == SecondSale
+    }
 
     private class Killed : Error("the app was killed")
 
@@ -168,9 +181,17 @@ class WithdrawalLostStartTest {
         val failed = assertIs<WithdrawalOutcome.Failed>(outcome, leg.name)
         assertEquals(leg.completedSells, failed.completedSells, leg.name)
         assertEquals(WithdrawalFailure.PostSend, failed.failure, leg.name)
+        assertRoute(WithdrawalScreen.SendFailed, failed, leg)
         assertNull(stored().attempt, leg.name)
         assertEquals(leg.completedSells, paid(), leg.name)
         assertEquals(leg.completedSells + 1, starts().size, "${leg.name} was started again")
+    }
+
+    /** [failed] opens [screen], or 4.3d once a sale is final. */
+    private fun assertRoute(screen: WithdrawalScreen, failed: WithdrawalOutcome.Failed, leg: Leg) {
+        val expected = if (leg.completedSells > 0) WithdrawalScreen.PartialConversion else screen
+        assertEquals(expected, WithdrawalExecutor.route(failed.failure, failed.completedSells), leg.name)
+        assertEquals(expected, failed.screen, leg.name)
     }
 
     /** Nothing changes for as long as it is asked about, by this process or the next. */
@@ -253,9 +274,20 @@ class WithdrawalLostStartTest {
 
         val another = submit(authorization.copy(id = "another review"), SWIPE + 1)
 
-        assertIs<WithdrawalOutcome.Failed>(another, leg.name)
+        // The new swipe sold and sent nothing. It only says so when the one before it moved no money either.
+        val refused = assertIs<WithdrawalOutcome.Failed>(another, leg.name)
+        val (failure, screen) = when (leg.completedSells) {
+            0 -> WithdrawalFailure.PreSend to WithdrawalScreen.NothingSent
+            else -> WithdrawalFailure.BalanceChanged to WithdrawalScreen.BalanceChanged
+        }
+        assertEquals(failure, refused.failure, leg.name)
+        assertEquals(0, refused.completedSells, leg.name)
+        assertEquals(screen, WithdrawalExecutor.route(refused.failure, refused.completedSells), leg.name)
+        assertEquals(screen, refused.screen, leg.name)
         assertNull(stored().attempt, leg.name)
-        assertEquals(leg.completedSells, stored().result(authorization.id)?.completedSells, leg.name)
+        val letGo = assertNotNull(stored().result(authorization.id), leg.name)
+        assertEquals(WithdrawalFailure.PostSend, letGo.failure, leg.name)
+        assertEquals(leg.completedSells, letGo.completedSells, leg.name)
         assertEquals(leg.completedSells + 1, starts().size, leg.name)
         assertEquals(leg.completedSells, paid(), leg.name)
     }
@@ -277,6 +309,52 @@ class WithdrawalLostStartTest {
             assertNull(refused.stored().attempt, leg.name)
         } finally {
             refused.cleanUp()
+        }
+    }
+
+    @Test
+    fun `a refused start that is let go keeps the screen of its refusal`() = eachLeg { leg ->
+        val fee = when {
+            leg.isSale -> WithdrawalFailure.BalanceChanged to WithdrawalScreen.BalanceChanged
+            else -> WithdrawalFailure.FeeExceedsAmount to WithdrawalScreen.FeeExceedsAmount
+        }
+        val sendFailed = WithdrawalFailure.PostSend to WithdrawalScreen.SendFailed
+        for ((refusal, expected) in listOf(
+            SwapError.Denied(listOf("swap would not generate a sell fee")) to fee,
+            SwapError.InvalidSwap(listOf("insufficient balance")) to
+                (WithdrawalFailure.BalanceChanged to WithdrawalScreen.BalanceChanged),
+            SwapError.Denied(listOf("not today")) to sendFailed,
+            SwapError.InvalidSwap(listOf("bad")) to sendFailed,
+            SwapError.Signature() to sendFailed,
+            SwapError.Unrecognized() to sendFailed,
+        )) {
+            val (failure, screen) = expected
+            val test = WithdrawalLostStartTest()
+            try {
+                val ended = test.submit(test.review(leg, Submit.Refuse(refusal)))
+
+                val failed = assertIs<WithdrawalOutcome.Failed>(ended, "${leg.name}, $refusal")
+                assertEquals(failure, failed.failure, "${leg.name}, $refusal")
+                assertEquals(leg.completedSells, failed.completedSells, "${leg.name}, $refusal")
+                assertRoute(screen, failed, leg)
+                assertEquals<Throwable?>(refusal, failed.cause, leg.name)
+                assertNull(test.stored().attempt, leg.name)
+            } finally {
+                test.cleanUp()
+            }
+        }
+    }
+
+    /** StartSwap has no refusal of its own that says the rate went stale, so this asks the class directly. */
+    @Test
+    fun `a refusal for a stale rate opens the stale rate screen`() {
+        for (refusal in listOf(SubmitIntentError.StaleState(listOf("stale")), ComputeVerifiedFiatError.StaleRate())) {
+            for (sell in listOf(true, false)) {
+                val failure = WithdrawalExecutor.classifyRefusal(refusal, sell)
+                assertEquals(WithdrawalFailure.StaleRate, failure, "$refusal")
+                assertEquals(WithdrawalScreen.StaleRate, WithdrawalExecutor.route(failure, completedSells = 0))
+                assertEquals(WithdrawalScreen.PartialConversion, WithdrawalExecutor.route(failure, completedSells = 1))
+            }
         }
     }
 
@@ -368,6 +446,41 @@ class WithdrawalLostStartTest {
         assertEquals(WithdrawalSwapFunding(maySign = true), kept().inFlight?.funding, leg.name)
         assertStaysKept(authorization, leg.name)
         assertEquals(leg.completedSells + 1, paid(), leg.name)
+    }
+
+    @Test
+    fun `a found swap whose record doesn't say is paid for once, after the record says it may be`() = eachLeg { leg ->
+        val authorization = review(leg, Submit.StartUnanswered)
+        val goOffline: suspend () -> Unit = {
+            if (starts().size == leg.completedSells + 1) {
+                fake.swapLookupError = GetSwapError.Other(IOException("offline"))
+                fake.pendingLookupError = IOException("offline")
+            }
+        }
+        fake.onSell = goOffline
+        fake.onWithdraw = goOffline
+        assertIs<WithdrawalOutcome.Pending>(submit(authorization), leg.name)
+        fake.onSell = {}
+        fake.onWithdraw = {}
+        fake.swapLookupError = null
+        fake.pendingLookupError = null
+        // As a build from before the record said anything about paying left it.
+        val old = WithdrawalSwapFunding()
+        val attempt = kept()
+        rewrite(attempt.copy(
+            sells = attempt.sells.map { it.copy(funding = old) },
+            withdrawal = attempt.withdrawal?.copy(funding = old),
+        ))
+        val lost = starts().last()
+        var paying: WithdrawalSwapFunding? = null
+        fake.onAwait = { if (paying == null) paying = kept().legs.single { it.swapId == lost }.funding }
+
+        assertIs<WithdrawalOutcome.Sent>(submit(authorization, SWIPE + 1), leg.name)
+
+        assertEquals(WithdrawalSwapFunding(maySign = true), paying, leg.name)
+        assertEquals(listOf(fundingIds()[leg.completedSells]), fake.funded, leg.name)
+        assertEquals(starts().distinct(), starts(), leg.name)
+        assertEquals(1, fake.withdrawals.size, leg.name)
     }
 
     // endregion
@@ -521,6 +634,41 @@ class WithdrawalLostStartTest {
         rewrite(attempt.copy(sells = listOf(first) + attempt.sells.drop(1)))
 
         assertStaysKept(authorization, "first sale let go")
+
+        // Nor does the swap in flight being let go as well clear it.
+        rewrite(kept().withFunding(WithdrawalSwapFunding(maySign = false, released = true)))
+        assertStaysKept(authorization, "both sales let go")
+    }
+
+    @Test
+    fun `a session that ends during the last lookup lets nothing go`() = eachLeg { leg ->
+        val authorization = review(leg, Submit.Unanswered(landed = false))
+        fake.onPending = { if (starts().size == leg.completedSells + 1) transport.signedInAgain = true }
+
+        val outcome = assertIs<WithdrawalOutcome.Pending>(submit(authorization), leg.name)
+
+        assertIs<WithdrawalError.AccountChanged>(outcome.cause, leg.name)
+        assertEquals(WithdrawalSwapFunding(maySign = false, released = false), kept().inFlight?.funding, leg.name)
+
+        // Check Status goes by the account, which is the same one.
+        assertLetGo(executor.reconcile(owner), leg)
+    }
+
+    @Test
+    fun `an account that changes during the last lookup of a status check lets nothing go`() = eachLeg { leg ->
+        val authorization = keptUnanswered(leg)
+        for (check in listOf<suspend () -> WithdrawalOutcome?>(
+            { executor.reconcile(owner) },
+            { executor.status(owner, authorization.id) },
+        )) {
+            fake.onPending = { fake.account = "another account" }
+            assertIs<WithdrawalOutcome.Pending>(check(), leg.name)
+            fake.account = account
+            assertEquals(WithdrawalSwapFunding(maySign = false, released = false), kept().inFlight?.funding, leg.name)
+        }
+        fake.onPending = {}
+
+        assertLetGo(executor.reconcile(owner), leg)
     }
 
     // endregion
@@ -556,6 +704,23 @@ class WithdrawalLostStartTest {
         val authorization = killedBeforeClearing(leg)
 
         assertFinishedClearing(submit(authorization), leg)
+    }
+
+    @Test
+    fun `a caller cancelled after the last lookup still has the marker written`() = eachLeg { leg ->
+        val authorization = keptUnanswered(leg)
+        val paid = paid()
+        coroutineScope {
+            val caller = launch(start = CoroutineStart.LAZY) { submit(authorization) }
+            fake.onPending = { caller.cancel() }
+            caller.join()
+            assertTrue(caller.isCancelled, leg.name)
+        }
+        fake.onPending = {}
+
+        assertEquals(WithdrawalSwapFunding(maySign = false, released = true), kept().inFlight?.funding, leg.name)
+        assertEquals(paid, paid(), leg.name)
+        assertLetGo(executor.reconcile(owner), leg)
     }
 
     @Test

@@ -429,6 +429,29 @@ class DataStoreWithdrawalStoreTest {
     }
 
     @Test
+    fun `a sale the attempt has moved on from isn't paid for again`() = runTest {
+        // A copy from while each sale was still in flight, over a record that has reached the send.
+        val selling = sending.sells.indices.map { last ->
+            val sells = sending.sells.take(last + 1)
+            sending.copy(sells = sells.dropLast(1) + sells.last().copy(state = WithdrawalSellState.Dispatched), withdrawal = null)
+        }
+        val unmarked = sending.copy(sells = sending.sells.map { it.copy(funding = notSigned) })
+        assertTrue(store.replace(ACCOUNT, null, unmarked))
+        for (asked in selling) {
+            assertFalse(store.allowFunding(ACCOUNT, asked))
+            assertKept(unmarked, "$asked")
+        }
+
+        // Nor once all of its sales are final and the send isn't recorded yet.
+        val sold = unmarked.copy(withdrawal = null)
+        assertTrue(store.replace(ACCOUNT, unmarked, sold))
+        for (asked in selling) {
+            assertFalse(store.allowFunding(ACCOUNT, asked))
+            assertKept(sold, "$asked")
+        }
+    }
+
+    @Test
     fun `only a swap whose funding was never signed is let go`() = runTest {
         for (funding in listOf(WithdrawalSwapFunding(), signed, WithdrawalSwapFunding(null, true), WithdrawalSwapFunding(true, true))) {
             val kept = sending.withFunding(funding)
