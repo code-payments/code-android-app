@@ -97,7 +97,8 @@ jobs:
   test:
     needs: verify-ci
     if: ${{ needs.verify-ci.outputs.verified != 'true' }}
-    runs-on: ubuntu-24.04
+    # Repository variable ANDROID_LINUX_RUNNER switches the runner pool; unset means GitHub-hosted.
+    runs-on: ${{ vars.ANDROID_LINUX_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
@@ -141,7 +142,8 @@ jobs:
   lint:
     needs: verify-ci
     if: ${{ needs.verify-ci.outputs.verified != 'true' }}
-    runs-on: ubuntu-24.04
+    # Repository variable ANDROID_LINUX_RUNNER switches the runner pool; unset means GitHub-hosted.
+    runs-on: ${{ vars.ANDROID_LINUX_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4

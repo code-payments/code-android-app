@@ -43,7 +43,8 @@ jobs:
   unit-tests:
     name: Unit tests
     if: github.event_name != 'schedule'
-    runs-on: ubuntu-24.04
+    # Repository variable ANDROID_LINUX_RUNNER switches the runner pool; unset means GitHub-hosted.
+    runs-on: ${{ vars.ANDROID_LINUX_RUNNER || 'ubuntu-24.04' }}
     # Passing runs take 17-25 min. A hung runner otherwise holds the job for GitHub's 6 h limit
     # (run 46946252722 lost its runner after 59 min).
     timeout-minutes: 45
@@ -198,7 +199,8 @@ jobs:
   lint:
     name: Lint
     if: github.event_name != 'schedule'
-    runs-on: ubuntu-24.04
+    # Repository variable ANDROID_LINUX_RUNNER switches the runner pool; unset means GitHub-hosted.
+    runs-on: ${{ vars.ANDROID_LINUX_RUNNER || 'ubuntu-24.04' }}
     steps:
       - uses: actions/checkout@v4
         with:
