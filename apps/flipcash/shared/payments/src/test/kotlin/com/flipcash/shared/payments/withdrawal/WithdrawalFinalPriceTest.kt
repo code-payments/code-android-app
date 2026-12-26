@@ -25,6 +25,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
 
@@ -265,7 +266,7 @@ class WithdrawalFinalPriceTest {
     }
 
     @Test
-    fun `a final price that can't be kept sells nothing and stays pending under its ids`() = runTest {
+    fun `a final price that can't be kept sells nothing, and its swap is let go once that can be kept`() = runTest {
         val authorization = reviewTwoSales()
         signed.onDispatch = { store.failWrites = true }
 
@@ -276,13 +277,13 @@ class WithdrawalFinalPriceTest {
         val record = kept().sells.single()
         assertEquals(jeffy to 5_000_000_000_000, record.from to record.quarks)
 
-        // The ids may stand for a sale nobody can account for, so they are looked for and never sent again.
+        // Nothing was signed under the ids and the server doesn't have them, so they are given up and never sent again.
         store.failWrites = false
         signed.onDispatch = {}
         executor = newExecutor()
-        assertIs<WithdrawalOutcome.Pending>(submit(authorization, SWIPE + 1))
+        assertIs<WithdrawalOutcome.Failed>(submit(authorization, SWIPE + 1))
         assertNothingSigned("not kept, asked again")
-        assertEquals(record, kept().sells.single())
+        assertNull(store.attempts[account])
     }
 
     @Test

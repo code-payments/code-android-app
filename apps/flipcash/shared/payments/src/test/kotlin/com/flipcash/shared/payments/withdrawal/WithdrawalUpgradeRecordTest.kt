@@ -75,7 +75,8 @@ class WithdrawalUpgradeRecordTest {
         assertEquals(WithdrawalTerms.Untagged, read.authorization.terms)
         // The installed build never wrote the planned Dollars, so an upgraded record reads it as absent.
         assertEquals(kept.authorization.copy(terms = WithdrawalTerms.Untagged, plannedDollarsUsdMicros = null), read.authorization)
-        assertEquals(kept.sells, read.sells)
+        // Nor did it write whether a swap may be paid for.
+        assertEquals(kept.sells.map { it.copy(funding = WithdrawalSwapFunding()) }, read.sells)
         assertEquals(kept.withdrawal?.swapId, read.withdrawal?.swapId)
         assertNull(read.withdrawal?.sendUsdMicros)
         store.attempts[account] = read
@@ -110,7 +111,7 @@ class WithdrawalUpgradeRecordTest {
         assertIs<WithdrawalOutcome.Pending>(executor.submit(authorization, owner, SWIPE + 1))
         assertEquals(1, transport.sells.size)
         assertEquals(emptyList(), transport.withdrawals)
-        assertEquals(sale, store.attempts.getValue(account).sells.single())
+        assertEquals(sale.copy(funding = WithdrawalSwapFunding()), store.attempts.getValue(account).sells.single())
 
         end(ended, sale.swapId)
         val outcome = executor.submit(authorization, owner, SWIPE + 2)

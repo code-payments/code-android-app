@@ -43,6 +43,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 import java.math.BigDecimal
 import java.math.MathContext
@@ -265,6 +266,10 @@ data class WithdrawalHoldings(val quarks: Map<Mint, Long>) {
  * with nothing left to wait for before the request. It fails with [WithdrawalTransportError.NotDispatched]
  * when the terms no longer hold or the caller gave up, and with [WithdrawalTransportError.AccountChanged]
  * when the owner's session is over. None of these sends anything.
+ *
+ * Its `mayFund` is asked after the server holds the swap and before anything pays for it, even when that comes
+ * after the call has run out of time. Unless it answers true, nothing is signed and the call fails with
+ * [SubmitIntentError.Withheld], the swap left CREATED.
  */
 interface WithdrawalTransport {
     /** The [withdrawalAccount] signed in now, or null when nobody is. */
@@ -326,6 +331,7 @@ interface WithdrawalTransport {
         sell: ApprovedSell,
         swapId: SwapId,
         fundingIntentId: List<Byte>,
+        mayFund: suspend () -> Boolean,
         willSign: suspend (PricedSell) -> Boolean,
     ): Result<Unit>
 
@@ -343,6 +349,7 @@ interface WithdrawalTransport {
         destinationOwner: PublicKey,
         swapId: SwapId,
         fundingIntentId: List<Byte>,
+        mayFund: suspend () -> Boolean,
     ): Result<Unit>
 
     /** GetSwap. Fails with [com.getcode.opencode.model.core.errors.GetSwapError.NotFound] when the server never saw it. */
@@ -360,6 +367,7 @@ interface WithdrawalTransport {
         owner: AccountCluster,
         debit: ApprovedDebit,
         fundingIntentId: List<Byte>,
+        mayFund: suspend () -> Boolean,
         willSign: suspend (PricedSell) -> Boolean,
     ): Result<Unit>
 
@@ -527,6 +535,7 @@ internal class OpenCodeWithdrawalTransport @Inject constructor(
         sell: ApprovedSell,
         swapId: SwapId,
         fundingIntentId: List<Byte>,
+        mayFund: suspend () -> Boolean,
         willSign: suspend (PricedSell) -> Boolean,
     ): Result<Unit> = dispatched("submitting a sell", owner, ready = { sell.ready(owner) }, willSign) { signing ->
         transactions.sell(
@@ -535,7 +544,7 @@ internal class OpenCodeWithdrawalTransport @Inject constructor(
             of = signing.token,
             swapId = swapId,
             source = SwapFundingSource.SubmitIntent(fundingIntentId),
-            mayFund = { isSignedIn(owner) },
+            mayFund = { signs(owner, mayFund) },
         )
     }.map { }
 
@@ -566,6 +575,7 @@ internal class OpenCodeWithdrawalTransport @Inject constructor(
         destinationOwner: PublicKey,
         swapId: SwapId,
         fundingIntentId: List<Byte>,
+        mayFund: suspend () -> Boolean,
     ): Result<Unit> = dispatched("submitting the withdrawal", owner, ready = { send.ready(owner) }) { signing ->
         transactions.withdrawUsdf(
             amount = signing.amount,
@@ -575,7 +585,7 @@ internal class OpenCodeWithdrawalTransport @Inject constructor(
             fee = checkNotNull(signing.fee),
             swapId = swapId,
             source = SwapFundingSource.SubmitIntent(fundingIntentId),
-            mayFund = { isSignedIn(owner) },
+            mayFund = { signs(owner, mayFund) },
         )
     }.map { }
 
@@ -604,12 +614,25 @@ internal class OpenCodeWithdrawalTransport @Inject constructor(
         owner: AccountCluster,
         debit: ApprovedDebit,
         fundingIntentId: List<Byte>,
+        mayFund: suspend () -> Boolean,
         willSign: suspend (PricedSell) -> Boolean,
     ): Result<Unit> = dispatched("funding a recorded swap", owner, ready = { debit.ready(owner) }, willSign) { signing ->
-        transactions.fundSwap(owner, signing.token, signing.amount, fundingIntentId, mayFund = { isSignedIn(owner) })
+        transactions.fundSwap(owner, signing.token, signing.amount, fundingIntentId, mayFund = { signs(owner, mayFund) })
     }.recoverCatching { error ->
         if ((error as? SubmitIntentError.StaleState)?.isIntentAlreadyExists != true) throw error
     }.map { }
+
+    /**
+     * Whether [owner]'s funding may be signed now. The controller asks from its own scope on the IO dispatcher, which
+     * outlives the call that started it, and can't suspend for the answer, so this blocks that thread and never the
+     * main one. An answer that is late or fails is a no. The session comes first, so that a funding it refuses leaves
+     * no trace in the record, and again after, since keeping the answer takes time.
+     */
+    private fun signs(owner: AccountCluster, mayFund: suspend () -> Boolean): Boolean {
+        if (!isSignedIn(owner)) return false
+        val allowed = runCatching { runBlocking { withTimeoutOrNull(GATE_DEADLINE) { mayFund() } } }.getOrNull()
+        return allowed == true && isSignedIn(owner)
+    }
 
     override suspend fun awaitFinalized(owner: AccountCluster, swapId: SwapId): Result<SwapView> =
         bounded("polling a swap", POLL_BUDGET + PAY_PATH_DEADLINE) {
@@ -741,6 +764,9 @@ internal class OpenCodeWithdrawalTransport @Inject constructor(
 
         /** How long a poll can outlive its session. Shorter than the poll's own interval. */
         val SESSION_CHECK = 100.milliseconds
+
+        /** Longest wait for the record to say that a funding may be signed. */
+        val GATE_DEADLINE = 5.seconds
     }
 }
 
