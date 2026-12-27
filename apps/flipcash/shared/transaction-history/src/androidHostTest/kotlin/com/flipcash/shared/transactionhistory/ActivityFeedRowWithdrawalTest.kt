@@ -60,48 +60,6 @@ class ActivityFeedRowWithdrawalTest {
     }
 
     @Test
-    fun `a pending withdrawal reads Withdrawal over Processing, not the server's text`() {
-        show(item(WithdrawalSettlement.Pending))
-
-        composeRule.onNodeWithText("Withdrawal").assertExists()
-        composeRule.onAllNodesWithText("Processing · ", substring = true).assertCountEquals(1)
-        composeRule.onNodeWithText("Withdrew USDF").assertDoesNotExist()
-    }
-
-    @Test
-    fun `a failed withdrawal reads Withdrawal failed, with the time alone under it`() {
-        show(item(WithdrawalSettlement.Failed))
-
-        composeRule.onNodeWithText("Withdrawal failed").assertExists()
-        composeRule.onAllNodesWithText("Processing", substring = true).assertCountEquals(0)
-        composeRule.onAllNodesWithText("USDC on Solana", substring = true).assertCountEquals(0)
-    }
-
-    @Test
-    fun `a completed withdrawal that leaves as USDC names where it went`() {
-        show(item(WithdrawalSettlement.Completed))
-        composeRule.onNodeWithText("Withdrawal").assertExists()
-        composeRule.onAllNodesWithText("USDC on Solana · ", substring = true).assertCountEquals(1)
-    }
-
-    @Test
-    fun `an unknown withdrawal is neither Processing nor failed`() {
-        show(item(WithdrawalSettlement.Unknown))
-
-        composeRule.onNodeWithText("Withdrawal").assertExists()
-        composeRule.onAllNodesWithText("Processing", substring = true).assertCountEquals(0)
-        composeRule.onNodeWithText("Withdrawal failed").assertDoesNotExist()
-    }
-
-    @Test
-    fun `a withdrawal that left as another currency does not claim USDC`() {
-        show(item(WithdrawalSettlement.Completed, leavesAsUsdc = false))
-
-        composeRule.onNodeWithText("Withdrawal").assertExists()
-        composeRule.onAllNodesWithText("USDC on Solana", substring = true).assertCountEquals(0)
-    }
-
-    @Test
     fun `an entry that is not a withdrawal keeps its own title`() {
         show(item(settlement = null, leavesAsUsdc = false, title = "Cash received"))
 

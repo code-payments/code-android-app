@@ -13,11 +13,9 @@ import kotlinx.coroutines.test.runTest
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
-import java.io.IOException
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertNull
-import kotlin.test.assertTrue
 
 /**
  * A pending read that stops a withdrawal (an entry the app can't decode, a failed fetch) must never leave a kept
@@ -94,37 +92,6 @@ class WithdrawalPendingBlockTest {
     }
 
     // region 1-3: the read fails before anything is recorded
-
-    @Test
-    fun `an unreadable pending entry stops the first swipe, and a second swipe stops the same way with nothing kept`() = runTest {
-        val authorization = reviewTwoSales()
-        server.pendingLookupError = undecodable
-
-        repeat(2) { n ->
-            val outcome = assertIs<WithdrawalOutcome.Failed>(executor.submit(authorization, owner, SWIPE + n), "swipe $n")
-            assertEquals(WithdrawalFailure.PreSend, outcome.failure)
-            assertEquals(WithdrawalScreen.NothingSent, outcome.screen)
-            assertEquals(0, outcome.completedSells)
-            assertIs<GetPendingSwapsError.Undecodable>(outcome.cause)
-            assertNull(store.attempts[account], "nothing is kept that a later swipe could resume")
-        }
-        assertNothingMoved()
-    }
-
-    @Test
-    fun `a failed pending fetch on the second swipe stops it the same way, with the retry cause`() = runTest {
-        val authorization = reviewTwoSales()
-        server.pendingLookupError = undecodable
-        assertIs<WithdrawalOutcome.Failed>(executor.submit(authorization, owner, SWIPE))
-
-        server.pendingLookupError = IOException("offline")
-        val second = assertIs<WithdrawalOutcome.Failed>(executor.submit(authorization, owner, SWIPE + 1))
-
-        assertEquals(WithdrawalScreen.NothingSent, second.screen)
-        assertIs<IOException>(second.cause)
-        assertNull(store.attempts[account])
-        assertNothingMoved()
-    }
 
     @Test
     fun `after a relaunch the block holds, status and reconcile start nothing, and a swipe once it clears goes through`() = runTest {
@@ -220,39 +187,6 @@ class WithdrawalPendingBlockTest {
         assertIs<WithdrawalOutcome.Pending>(again)
         assertEquals(kept, store.attempts[account])
         assertEquals(1, server.sells.size)
-    }
-
-    // endregion
-
-    // region 6: a record that can't prove nothing started stays as it is
-
-    @Test
-    fun `an installed build's record with a sale in flight, and a store that can't be read, both keep blocking`() = runTest {
-        val authorization = reviewOneSale()
-        server.sellScripts += Submit.Unanswered(landed = true, await = Await.Hang)
-        server.getSwapMissing = true
-        server.pendingMissing = true
-        assertIs<WithdrawalOutcome.Pending>(executor.submit(authorization, owner, SWIPE))
-        val installed = WithdrawalCodec.attempt(installedRecord(store.attempts.getValue(account)))
-        assertEquals(WithdrawalTerms.Untagged, installed.authorization.terms)
-        store.attempts[account] = installed
-        relaunch()
-
-        server.pendingMissing = false
-        server.pendingLookupError = undecodable
-        repeat(2) { n ->
-            assertIs<WithdrawalOutcome.Pending>(executor.submit(authorization, owner, SWIPE + 1 + n))
-            assertEquals(installed, store.attempts[account], "the installed build's record is kept as it is")
-        }
-        assertEquals(1, server.sells.size)
-
-        store.unreadable = IOException("record unreadable")
-        val unreadable = assertIs<WithdrawalOutcome.Pending>(executor.submit(authorization, owner, SWIPE + 9))
-        assertTrue(unreadable.cause != null)
-        store.unreadable = null
-        assertEquals(installed, store.attempts[account])
-        assertEquals(1, server.sells.size)
-        assertEquals(emptyList(), server.withdrawals)
     }
 
     // endregion

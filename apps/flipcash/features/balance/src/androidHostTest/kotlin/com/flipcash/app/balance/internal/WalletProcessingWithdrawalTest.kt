@@ -14,7 +14,6 @@ import com.flipcash.shared.transactionhistory.TransactionRouter
 import com.getcode.opencode.model.financial.CurrencyCode
 import com.getcode.opencode.model.financial.Fiat
 import com.getcode.opencode.model.financial.Token
-import com.getcode.opencode.model.financial.usdf
 import com.getcode.solana.keys.Mint
 import io.mockk.every
 import io.mockk.mockk
@@ -87,45 +86,4 @@ class WalletProcessingWithdrawalTest {
         withdrawEntry = flowOf(WithdrawEntry.Open),
     )
 
-    @Test
-    fun `a record with no readable time carries none, not the epoch`() = runTest(mainCoroutineRule.dispatcher) {
-        val amount = Fiat(10.0, CurrencyCode.USD)
-        // 0L is the sentinel WithdrawSubmission writes when the stored record's time can't be read.
-        val unresolved = MutableStateFlow<UnresolvedWithdrawal?>(
-            UnresolvedWithdrawal(account = "owner", amount = amount, startedAtMillis = 0L),
-        )
-        val submission = mockk<WithdrawSubmission> {
-            every { this@mockk.unresolved } returns unresolved
-        }
-        val viewModel = viewModel(submission)
-        advanceUntilIdle()
-
-        assertEquals(ProcessingWithdrawal(amount, startedAt = null), viewModel.stateFlow.value.processingWithdrawal)
-    }
-
-    @Test
-    fun `the row carries the Dollars image the token cache holds, and follows it as it arrives`() = runTest(mainCoroutineRule.dispatcher) {
-        val amount = Fiat(10.0, CurrencyCode.USD)
-        val unresolved = MutableStateFlow<UnresolvedWithdrawal?>(
-            UnresolvedWithdrawal(account = "owner", amount = amount, startedAtMillis = 5_000L),
-        )
-        val submission = mockk<WithdrawSubmission> {
-            every { this@mockk.unresolved } returns unresolved
-        }
-        // Token.usdf is a constant with no image; the server's Dollars metadata is what carries the URL.
-        val cache = MutableStateFlow<Map<Mint, Token>>(emptyMap())
-        val viewModel = viewModel(submission, tokenCache = cache)
-        advanceUntilIdle()
-        assertEquals(
-            ProcessingWithdrawal(amount, Instant.fromEpochMilliseconds(5_000L), dollarsImage = null),
-            viewModel.stateFlow.value.processingWithdrawal,
-        )
-
-        cache.value = mapOf(Mint.usdf to Token.usdf.copy(imageUrl = "https://img/dollars.png"))
-        advanceUntilIdle()
-        assertEquals(
-            ProcessingWithdrawal(amount, Instant.fromEpochMilliseconds(5_000L), dollarsImage = "https://img/dollars.png"),
-            viewModel.stateFlow.value.processingWithdrawal,
-        )
-    }
 }

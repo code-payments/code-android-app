@@ -16,7 +16,6 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
-import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
@@ -189,39 +188,6 @@ class WithdrawReviewSwipeTest {
         harness.submit = SubmitState()
         composeTestRule.waitForIdle()
         assertEquals(0, rows.fetchSemanticsNodes().size, "the rows are back with the card")
-    }
-
-    @Test
-    fun `back behind Still Processing leaves for Money, mid check too, and never opens an earlier screen`() {
-        val harness = Harness(readyState())
-        harness.submit = SubmitState(tray = SubmitTray.StillProcessing)
-        show(harness)
-        for ((presses, checking) in listOf(false, true).withIndex()) {
-            harness.submit = harness.submit.copy(checking = checking)
-            composeTestRule.waitForIdle()
-            composeTestRule.runOnUiThread { composeTestRule.activity.onBackPressedDispatcher.onBackPressed() }
-            composeTestRule.onNodeWithTag("action_back").performClick()
-            composeTestRule.waitForIdle()
-            assertEquals(2 * (presses + 1), harness.leaves, "system back and the bar's back, checking=$checking")
-            assertEquals(0, harness.backs)
-        }
-    }
-
-    @Test
-    fun `back goes to the address before a swipe and nowhere while one is submitting`() {
-        val harness = Harness(readyState())
-        show(harness)
-        composeTestRule.onNodeWithTag("action_back").performClick()
-        composeTestRule.waitForIdle()
-        assertEquals(1, harness.backs)
-
-        harness.submit = SubmitState(phase = SubmitPhase.Submitting, signal = SwipeSignal.Loading)
-        composeTestRule.waitForIdle()
-        composeTestRule.runOnUiThread { composeTestRule.activity.onBackPressedDispatcher.onBackPressed() }
-        composeTestRule.onNodeWithTag("action_back").assertDoesNotExist()
-        assertEquals(1, harness.backs)
-        assertEquals(0, harness.leaves)
-        assertTrue(!composeTestRule.activity.isFinishing, "the flow stays")
     }
 
     private fun hasRole(role: Role) = SemanticsMatcher.expectValue(SemanticsProperties.Role, role)

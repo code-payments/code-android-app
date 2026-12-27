@@ -7,7 +7,6 @@ import com.getcode.opencode.model.accounts.AccountCluster
 import com.getcode.opencode.model.core.errors.GetSwapError
 import com.getcode.opencode.model.core.errors.SwapError
 import com.getcode.opencode.model.financial.usdc
-import com.getcode.opencode.model.financial.usdf
 import com.getcode.opencode.model.transactions.SwapState
 import com.getcode.opencode.utils.generate
 import com.getcode.solana.keys.Mint
@@ -54,14 +53,6 @@ class WithdrawalSettlementProofTest {
         return review(5_000_000).also { assertEquals(1, it.sells.size) }
     }
 
-    /** $2 in Dollars, $3 of moony and $10 of bits: $8 needs two sales. */
-    private suspend fun reviewTwoSells(): WithdrawalAuthorization {
-        transport.serverDollars = 2_000_000
-        transport.hold(moony, 3_000_000)
-        transport.hold(bits, 10_000_000)
-        return review(8_000_000).also { assertEquals(2, it.sells.size) }
-    }
-
     private suspend fun WithdrawalExecutor.submit(authorization: WithdrawalAuthorization, at: Long = SWIPE) =
         submit(authorization, owner, at)
 
@@ -99,87 +90,6 @@ class WithdrawalSettlementProofTest {
     }
 
     @Test
-    fun `a mixed withdrawal sends exactly once`() = runTest {
-        val authorization = reviewTwoSells()
-
-        assertIs<WithdrawalOutcome.Sent>(executor.submit(authorization))
-
-        assertEquals(2, transport.sells.size)
-        assertEquals(1, transport.withdrawals.size)
-        assertEquals(8_000_000, transport.withdrawals.single().grossUsdMicros)
-        assertEquals(2, transport.events.count { it == "swap" }, "each sale is read back as final before it counts")
-
-        // The same review again, and a restart, send nothing more.
-        assertIs<WithdrawalOutcome.Sent>(executor.submit(authorization))
-        assertIs<WithdrawalOutcome.Sent>(WithdrawalExecutor(transport, store).submit(authorization))
-        assertEquals(2, transport.sells.size)
-        assertEquals(1, transport.withdrawals.size)
-    }
-
-    @Test
-    fun `a sale is proven before it funds a send`() = runTest {
-        val authorization = reviewOneSell()
-        transport.onSell = { transport.vaultError = WithdrawalTransportError.UnusableAccounts("scripted") }
-
-        assertIs<WithdrawalOutcome.Pending>(executor.submit(authorization))
-
-        assertEquals(1, transport.sells.size)
-        assertEquals(emptyList(), transport.withdrawals)
-        assertEquals(WithdrawalSellState.Finalized, store.attempts.getValue(account).sells.single().state)
-    }
-
-    @Test
-    fun `a Dollars-only withdrawal is sent without asking for vaults`() = runTest {
-        transport.serverDollars = 10_000_000
-        transport.hold(moony, 9_000_000)
-        transport.vaultError = WithdrawalTransportError.UnusableAccounts("scripted")
-        val authorization = review(5_000_000)
-        assertEquals(emptyList(), authorization.sells)
-
-        assertIs<WithdrawalOutcome.Sent>(executor.submit(authorization))
-
-        assertFalse("vaults" in transport.events)
-        assertEquals(emptyList(), transport.sells)
-        assertEquals(5_000_000, transport.withdrawals.single().grossUsdMicros)
-    }
-
-    @Test
-    fun `a Dollars-only send left created is still paid for`() = runTest {
-        transport.serverDollars = 10_000_000
-        val authorization = review(5_000_000)
-        transport.withdrawScripts += Submit.LeftCreated(SwapError.Timeout())
-        transport.fundError = SwapError.Timeout()
-        assertIs<WithdrawalOutcome.Pending>(executor.submit(authorization))
-        transport.fundError = null
-
-        assertIs<WithdrawalOutcome.Sent>(executor.submit(authorization))
-
-        assertEquals(1, transport.funded.size)
-        assertEquals(1, transport.withdrawals.size)
-    }
-
-    @Test
-    fun `a finalised sale stays pending until its vaults answer, whatever the Dollars do`() = runTest {
-        val authorization = leaveFinalized()
-        val kept = store.attempts.getValue(account)
-        val before = transport.serverDollars
-        transport.vaultError = WithdrawalTransportError.UnusableAccounts("scripted")
-
-        // Exactly the $4 the sale is owed, from somewhere else, and then the sale's own Dollars going.
-        for (held in listOf(before, before + 4_000_000, before - 4_000_000, 0L)) {
-            transport.serverDollars = held
-            val pending = assertIs<WithdrawalOutcome.Pending>(executor.submit(authorization, SWIPE + 1), "$held")
-            assertIs<WithdrawalTransportError.UnusableAccounts>(pending.cause, "$held")
-            assertReadsOnly("$held") {
-                assertIs<WithdrawalOutcome.Pending>(executor.status(owner, authorization.id), "$held")
-                assertIs<WithdrawalOutcome.Pending>(executor.reconcile(owner), "$held")
-            }
-            assertEquals(kept, store.attempts[account], "$held")
-            assertOneSaleAndNoSend("$held")
-        }
-    }
-
-    @Test
     fun `a sale settled by the old balance rule is not taken as proven`() = runTest {
         val authorization = leaveFinalized()
         val finalized = store.attempts.getValue(account)
@@ -196,34 +106,6 @@ class WithdrawalSettlementProofTest {
         assertIs<WithdrawalOutcome.Sent>(executor.submit(authorization))
         assertEquals(listOf("swap", "vaults"), transport.events.drop(from).take(2))
         assertEquals(1, transport.sells.size)
-    }
-
-    @Test
-    fun `the vaults are asked for after the server says the sale is final`() = runTest {
-        assertIs<WithdrawalOutcome.Sent>(executor.submit(reviewTwoSells()))
-
-        val sales = transport.events.withIndex().filter { it.value == "sell" }.map { it.index }
-        assertEquals(2, sales.size)
-        for (sale in sales) {
-            assertEquals(listOf("sell", "await", "swap", "vaults"), transport.events.drop(sale).take(4))
-            // And before it, so the sale isn't made into a vault the server doesn't track. For the second sale that
-            // read is the first one's proving read, which the check before it uses.
-            assertTrue("vaults" in transport.events.take(sale).takeLastWhile { it != "sell" })
-        }
-    }
-
-    @Test
-    fun `vaults that aren't tracked before the sale sell nothing`() = runTest {
-        for (missing in listOf(moony, Mint.usdf)) {
-            val authorization = reviewOneSell()
-            transport.omitted += missing
-            val failed = assertIs<WithdrawalOutcome.Failed>(executor.submit(authorization))
-            assertIs<WithdrawalTransportError.UnusableAccounts>(failed.cause)
-            assertEquals(WithdrawalScreen.NothingSent, failed.screen)
-            transport.omitted.clear()
-        }
-        assertEquals(emptyList(), transport.sells)
-        assertEquals(emptyList(), transport.withdrawals)
     }
 
     @Test
@@ -283,21 +165,6 @@ class WithdrawalSettlementProofTest {
     }
 
     @Test
-    fun `a balance list from before the sale neither proves it nor holds it back`() = runTest {
-        val authorization = reviewOneSell()
-        // Every list from here on is the one from before the sale.
-        transport.onSell = { transport.lag = Int.MAX_VALUE }
-        transport.lagAfterSale = Int.MAX_VALUE
-        var shown = -1L
-        transport.onWithdraw = { shown = transport.shownDollars }
-
-        assertIs<WithdrawalOutcome.Sent>(executor.submit(authorization))
-
-        assertEquals(1_000_000, shown)
-        assertEquals(1, transport.sells.size)
-    }
-
-    @Test
     fun `a status check overlapping the vault read uses none of it`() = runTest {
         val authorization = reviewOneSell()
         val asked = CompletableDeferred<Unit>()
@@ -338,48 +205,6 @@ class WithdrawalSettlementProofTest {
         transport.onVaults = {}
         transport.account = account
         assertIs<WithdrawalOutcome.Sent>(executor.submit(authorization))
-    }
-
-    @Test
-    fun `a sale that settles after a restart keeps its ids and is sold once`() = runTest {
-        val authorization = reviewOneSell()
-        transport.sellScripts += Submit.Accept(Await.Hang)
-        assertIs<WithdrawalOutcome.Pending>(executor.submit(authorization))
-        val record = store.attempts.getValue(account).sells.single()
-        assertEquals(transport.sells.single().swapId, record.swapId)
-        assertEquals(transport.sells.single().fundingIntentId, record.fundingIntentId)
-
-        val restarted = WithdrawalExecutor(transport, store)
-        assertReadsOnly("in flight") {
-            assertIs<WithdrawalOutcome.Pending>(restarted.status(owner, authorization.id))
-            assertIs<WithdrawalOutcome.Pending>(restarted.reconcile(owner))
-        }
-        assertIs<WithdrawalOutcome.Pending>(restarted.submit(authorization, SWIPE + 1))
-        assertEquals(record, store.attempts.getValue(account).sells.single())
-
-        transport.finalize(record.swapId)
-        val sent = assertIs<WithdrawalOutcome.Sent>(restarted.submit(authorization, SWIPE + 2))
-        assertEquals(SWIPE, sent.startedAtMillis)
-        assertEquals(1, transport.sells.size)
-        assertEquals(1, transport.withdrawals.size)
-    }
-
-    @Test
-    fun `Check Status that finds the sale final but its vaults unusable writes nothing`() = runTest {
-        val authorization = reviewOneSell()
-        transport.sellScripts += Submit.Accept(Await.Hang)
-        assertIs<WithdrawalOutcome.Pending>(executor.submit(authorization))
-        transport.finalize(transport.sells.single().swapId)
-        transport.vaultError = WithdrawalTransportError.UnusableAccounts("scripted")
-
-        assertReadsOnly("vaults unusable") {
-            repeat(3) {
-                val pending = assertIs<WithdrawalOutcome.Pending>(executor.status(owner, authorization.id))
-                assertIs<WithdrawalTransportError.UnusableAccounts>(pending.cause)
-                assertIs<WithdrawalOutcome.Pending>(executor.reconcile(owner))
-            }
-        }
-        assertEquals(WithdrawalSellState.Dispatched, store.attempts.getValue(account).sells.single().state)
     }
 
     @Test

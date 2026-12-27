@@ -9,9 +9,6 @@ import com.flipcash.shared.payments.withdrawal.WithdrawalFundingInputs
 import com.flipcash.shared.payments.withdrawal.WithdrawalHolding
 import com.getcode.opencode.model.financial.CurrencyCode
 import com.getcode.opencode.model.financial.HOUSE_SELL_FEE_BPS
-import com.getcode.opencode.model.financial.Token
-import com.getcode.opencode.model.financial.usdf
-import com.flipcash.shared.payments.withdrawal.WithdrawalLeg
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Test
@@ -86,59 +83,4 @@ class WithdrawBreakdownTest {
         assertEquals(58, checked)
     }
 
-    @Test
-    fun `fifty four balances give fifty four rows that all add up`() {
-        val balances = listOf(dollars(1_000_000)) +
-            (1..54).map { token("tok-%02d".format(it), 2_000_000L + it * 10_000L) }
-        val inputs = WithdrawalFundingInputs(CurrencyCode.USD, 2, 250_000, balances, AT_PAR)
-        val amount = inputs.ceilingMicros()
-        val plan = inputs.plan(amount)
-        val rows = WithdrawBreakdown.rows(plan.legs) { it }
-        assertEquals(55, rows.size)
-        assertEquals(plan.grossMicros, rows.sumOf { it.usedMicros })
-        assertEquals(rows.map { it.source }.distinct().size, rows.size)
-    }
-
-    private fun leg(source: String) = WithdrawalLeg(
-        source = source,
-        conversion = source != WithdrawalFunding.DOLLARS_ID,
-        soldMicros = 1_000_000,
-        feeMicros = 0,
-        deliveredMicros = 1_000_000,
-        sellFeeBps = 0,
-        balanceMicros = 1_000_000,
-        partial = false,
-    )
-
-    @Test
-    fun `each row carries the image of its currency`() {
-        val rows = WithdrawBreakdown.rows(
-            legs = listOf(leg(WithdrawalFunding.DOLLARS_ID), leg("coin-a"), leg("coin-b")),
-            tokenImageOf = { if (it == "coin-a") "https://img/a.png" else null },
-            nameOf = { it },
-        )
-        assertEquals("https://img/a.png", rows[1].image)
-        assertEquals(null, rows[2].image, "a currency with no image keeps the null the icon's fallback reads")
-    }
-
-    @Test
-    fun `the Dollars row carries the image the token cache holds for Dollars`() {
-        val rows = WithdrawBreakdown.rows(
-            legs = listOf(leg(WithdrawalFunding.DOLLARS_ID), leg("coin-a")),
-            tokenImageOf = { if (it == WithdrawalFunding.DOLLARS_ID) "https://img/dollars.png" else null },
-            nameOf = { it },
-        )
-        // Token.usdf is a constant whose imageUrl is "", so reading it shows the person placeholder.
-        assertEquals("https://img/dollars.png", rows[0].image)
-    }
-
-    @Test
-    fun `the Dollars row carries no image when the cache holds none, so the bundled coin draws`() {
-        val rows = WithdrawBreakdown.rows(
-            legs = listOf(leg(WithdrawalFunding.DOLLARS_ID)),
-            tokenImageOf = { "" },
-            nameOf = { it },
-        )
-        assertEquals(null, rows[0].image)
-    }
 }

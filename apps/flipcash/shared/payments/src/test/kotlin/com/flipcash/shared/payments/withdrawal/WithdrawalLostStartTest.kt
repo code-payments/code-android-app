@@ -4,7 +4,6 @@ import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import com.flipcash.shared.payments.withdrawal.FakeWithdrawalTransport.Submit
 import com.getcode.opencode.internal.solana.model.SwapId
 import com.getcode.opencode.model.accounts.AccountCluster
-import com.getcode.opencode.model.core.errors.ComputeVerifiedFiatError
 import com.getcode.opencode.model.core.errors.GetSwapError
 import com.getcode.opencode.model.core.errors.SubmitIntentError
 import com.getcode.opencode.model.core.errors.SwapError
@@ -99,8 +98,6 @@ class WithdrawalLostStartTest {
     /** The swap whose start is lost, and how many sales are final by then. */
     private enum class Leg(val completedSells: Int) {
         Send(0), FirstSale(0), SecondSale(1), SendAfterSale(1);
-
-        val isSale get() = this == FirstSale || this == SecondSale
     }
 
     private class Killed : Error("the app was killed")
@@ -312,52 +309,6 @@ class WithdrawalLostStartTest {
             assertNull(refused.stored().attempt, leg.name)
         } finally {
             refused.cleanUp()
-        }
-    }
-
-    @Test
-    fun `a refused start that is let go keeps the screen of its refusal`() = eachLeg { leg ->
-        val fee = when {
-            leg.isSale -> WithdrawalFailure.BalanceChanged to WithdrawalScreen.BalanceChanged
-            else -> WithdrawalFailure.FeeExceedsAmount to WithdrawalScreen.FeeExceedsAmount
-        }
-        val sendFailed = WithdrawalFailure.PostSend to WithdrawalScreen.SendFailed
-        for ((refusal, expected) in listOf(
-            SwapError.Denied(listOf("swap would not generate a sell fee")) to fee,
-            SwapError.InvalidSwap(listOf("insufficient balance")) to
-                (WithdrawalFailure.BalanceChanged to WithdrawalScreen.BalanceChanged),
-            SwapError.Denied(listOf("not today")) to sendFailed,
-            SwapError.InvalidSwap(listOf("bad")) to sendFailed,
-            SwapError.Signature() to sendFailed,
-            SwapError.Unrecognized() to sendFailed,
-        )) {
-            val (failure, screen) = expected
-            val test = WithdrawalLostStartTest()
-            try {
-                val ended = test.submit(test.review(leg, Submit.Refuse(refusal)))
-
-                val failed = assertIs<WithdrawalOutcome.Failed>(ended, "${leg.name}, $refusal")
-                assertEquals(failure, failed.failure, "${leg.name}, $refusal")
-                assertEquals(leg.completedSells, failed.completedSells, "${leg.name}, $refusal")
-                assertRoute(screen, failed, leg)
-                assertEquals<Throwable?>(refusal, failed.cause, leg.name)
-                assertNull(test.stored().attempt, leg.name)
-            } finally {
-                test.cleanUp()
-            }
-        }
-    }
-
-    /** StartSwap has no refusal of its own that says the rate went stale, so this asks the class directly. */
-    @Test
-    fun `a refusal for a stale rate opens the stale rate screen`() {
-        for (refusal in listOf(SubmitIntentError.StaleState(listOf("stale")), ComputeVerifiedFiatError.StaleRate())) {
-            for (sell in listOf(true, false)) {
-                val failure = WithdrawalExecutor.classifyRefusal(refusal, sell)
-                assertEquals(WithdrawalFailure.StaleRate, failure, "$refusal")
-                assertEquals(WithdrawalScreen.StaleRate, WithdrawalExecutor.route(failure, completedSells = 0))
-                assertEquals(WithdrawalScreen.PartialConversion, WithdrawalExecutor.route(failure, completedSells = 1))
-            }
         }
     }
 

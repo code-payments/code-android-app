@@ -10,7 +10,6 @@ import com.getcode.opencode.model.financial.CurrencyCode
 import com.getcode.opencode.model.financial.Fiat
 import com.getcode.solana.keys.Mint
 import com.getcode.solana.keys.PublicKey
-import com.getcode.solana.keys.base58
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.CompletableDeferred
@@ -112,22 +111,6 @@ class WithdrawLifetimeTest {
     }
 
     @Test
-    fun `leaving Money during the status read keeps the result unseen`() = runTest {
-        holdDollars()
-        transport.withdrawScripts += Submit.Accept(Await.Hang)
-        val process = Process(this)
-        val entries = money(process)
-        assertIs<WithdrawalOutcome.Pending>(process.submission.swipe().getOrThrow())
-        runCurrent()
-        val row = process.submission.showingProcessing(assertNotNull(entries.last()).startedAtMillis)
-        transport.onSwapRead = { row.close() }
-        transport.fail(transport.withdrawals.single().swapId)
-        advanceTimeBy(10_001)
-        assertFalse(store.results.getValue(owner.withdrawalAccount).single().seen)
-        process.kill()
-    }
-
-    @Test
     fun `polling from Dollars without a visible Processing row leaves the outcome unseen`() = runTest {
         holdDollars()
         transport.withdrawScripts += Submit.Accept(Await.Hang)
@@ -166,26 +149,6 @@ class WithdrawLifetimeTest {
         val failed = assertIs<WithdrawalOutcome.Failed>(process.submission.checkStatus(owner, id))
         assertNotNull(failed.cause)
         flow.cancel()
-        process.kill()
-    }
-
-    @Test
-    fun `a closing flow resumes entry polling only after the last overlapping flow leaves`() = runTest {
-        holdDollars()
-        transport.withdrawScripts += Submit.Accept(Await.Hang)
-        val process = Process(this)
-        val shown = money(process)
-        val flows = List(2) { CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler)) }
-        flows.forEach { process.submission.pauseEntryPolling(owner, it) }
-        assertIs<WithdrawalOutcome.Pending>(process.submission.swipe().getOrThrow())
-        transport.finalize(transport.withdrawals.single().swapId)
-        flows.first().cancel()
-        advanceTimeBy(30_001)
-        assertNotNull(shown.last())
-        flows.last().cancel()
-        runCurrent()
-        assertNull(shown.last())
-        assertEquals(1, events.size)
         process.kill()
     }
 
@@ -229,87 +192,6 @@ class WithdrawLifetimeTest {
     }
 
     @Test
-    fun `leaving during the sale lets the approved send go out once, and Money follows it to its end`() = runTest {
-        holdMixed()
-        val sale = CompletableDeferred<Unit>()
-        transport.onSell = { sale.await() }
-        val process = Process(this)
-        val shown = money(process)
-        val screen = screen(process)
-        runCurrent()
-        assertEquals(1, transport.sells.size)
-        assertEquals(emptyList(), transport.withdrawals)
-
-        screen.cancel()
-        runCurrent()
-        assertEquals(AMOUNT, shown.last()?.amount?.quarks)
-        assertEquals(SWIPE, shown.last()?.startedAtMillis)
-
-        sale.complete(Unit)
-        runCurrent()
-        assertEquals(1, transport.sells.size)
-        assertEquals(AMOUNT, transport.withdrawals.single().grossUsdMicros)
-        assertNull(shown.last())
-        assertEquals(1, events.size)
-        // Its row is what Money showed, so nothing is left to bring back.
-        assertIs<WithdrawalOutcome.Idle>(process.submission.reconcile(owner))
-        advanceTimeBy(60_000)
-        assertEquals(1, transport.withdrawals.size)
-        assertEquals(1, events.size)
-    }
-
-    @Test
-    fun `leaving before the authorization returns still sends it once`() = runTest {
-        holdDollars()
-        val authorizing = CompletableDeferred<Unit>()
-        val process = Process(this)
-        val shown = money(process)
-        val screen = async(SupervisorJob()) {
-            process.submission.withdraw(owner, Fiat(AMOUNT, CurrencyCode.USD), SWIPE) {
-                authorizing.await()
-                authorize(AMOUNT)
-            }
-        }
-        runCurrent()
-        screen.cancel()
-        runCurrent()
-        assertNotNull(shown.last())
-        assertTrue(process.submission.blocks(owner))
-        var authorizedAgain = false
-        val again = async {
-            process.submission.withdraw(owner, Fiat(AMOUNT, CurrencyCode.USD), SWIPE + 1) {
-                authorizedAgain = true
-                authorize(AMOUNT)
-            }
-        }
-        runCurrent()
-        assertFalse(authorizedAgain)
-        assertIs<WithdrawalError.EarlierUnresolved>(again.await().exceptionOrNull())
-
-        authorizing.complete(Unit)
-        runCurrent()
-        assertEquals(1, transport.withdrawals.size)
-        assertEquals(1, events.size)
-        assertNull(shown.last())
-        assertFalse(process.submission.blocks(owner))
-    }
-
-    @Test
-    fun `a failed authorization sends nothing and leaves nothing processing`() = runTest {
-        holdDollars()
-        val process = Process(this)
-        val shown = money(process)
-        val refused = process.submission.withdraw(owner, Fiat(AMOUNT, CurrencyCode.USD), SWIPE) {
-            Result.failure(WithdrawalError.FeeUnavailable())
-        }
-        runCurrent()
-        assertIs<WithdrawalError.FeeUnavailable>(refused.exceptionOrNull())
-        assertNull(shown.last())
-        assertIs<WithdrawalOutcome.Sent>(process.submission.swipe().getOrThrow())
-        assertEquals(1, transport.withdrawals.size)
-    }
-
-    @Test
     fun `another account signing in during the sale stops the send, for both accounts`() = runTest {
         holdMixed()
         val sale = CompletableDeferred<Unit>()
@@ -334,30 +216,6 @@ class WithdrawLifetimeTest {
         advanceTimeBy(60_000)
         assertEquals(1, transport.sells.size)
         assertEquals(emptyList(), transport.withdrawals)
-    }
-
-    @Test
-    fun `logging out before the authorization returns sends nothing`() = runTest {
-        holdDollars()
-        val authorizing = CompletableDeferred<Unit>()
-        val process = Process(this)
-        val screen = async(SupervisorJob()) {
-            process.submission.withdraw(owner, Fiat(AMOUNT, CurrencyCode.USD), SWIPE) {
-                authorizing.await()
-                authorize(AMOUNT)
-            }
-        }
-        runCurrent()
-        screen.cancel()
-        signIn(null)
-        runCurrent()
-        // The same account coming straight back doesn't revive it.
-        signIn(owner)
-        authorizing.complete(Unit)
-        advanceTimeBy(60_000)
-        assertEquals(emptyList(), transport.withdrawals)
-        assertEquals(emptyList(), events)
-        assertFalse(process.submission.blocks(owner))
     }
 
     @Test

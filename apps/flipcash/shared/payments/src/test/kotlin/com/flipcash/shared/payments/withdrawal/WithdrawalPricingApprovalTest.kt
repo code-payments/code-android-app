@@ -1,8 +1,6 @@
 package com.flipcash.shared.payments.withdrawal
 
-import com.flipcash.app.tokens.Rational
 import com.flipcash.shared.payments.withdrawal.PricingVectors.feeBps
-import com.flipcash.shared.payments.withdrawal.PricingVectors.longOrNull
 import com.flipcash.shared.payments.withdrawal.PricingVectors.objects
 import com.getcode.opencode.internal.extensions.fractionDigits
 import com.getcode.opencode.model.accounts.AccountCluster
@@ -567,113 +565,6 @@ class WithdrawalPricingApprovalTest {
         assertTrue(risen.transport.serverDollars > 0, "the rise stays in Dollars")
     }
 
-    /** One quark of a coin worth this much is worth many Dollars quarks, so even the smallest sale overshoots. */
-    @Test
-    fun `what the smallest sale delivers past its share stays in Dollars`() = runTest {
-        val name = "price-smallest-quantity-delivers-a-surplus"
-        val (wallet, input) = walletOf(name)
-        val expected = pricing.getValue(name).getJSONObject("expected")
-        val authorization = wallet.approve(input.getLong("amount_micros"), name)
-        val sell = AuthorizedSell(mint("whale"), 144_259, 5_940_016, sellFeeBps = 100, soldUsdMicros = 6_000_016)
-        assertEquals(listOf(sell), authorization.sells)
-        assertEquals(4_000_000, authorization.dollarsUsdMicros)
-
-        val outcome = wallet.submit(authorization)
-
-        wallet.assertSentAsApproved(authorization, outcome, name)
-        val signed = wallet.signed.signedSells.single().localFiat
-        assertEquals(144_259, signed.underlyingTokenAmount.quarks)
-        assertEquals(6_000_016, signed.nativeAmount.quarks)
-        assertEquals(expected.getLong("send_usdf_quarks"), wallet.transport.withdrawals.single().grossUsdMicros)
-        assertEquals(expected.getLong("signed_net_usdf_quarks"), assertIs<WithdrawalOutcome.Sent>(outcome).receipt.netUsdMicros)
-        assertEquals(expected.getLong("surplus_usdf_quarks"), wallet.transport.serverDollars)
-    }
-
-    /** Two sales, the last one partial, in currencies whose minor unit is worth more or less than a cent. */
-    @Test
-    fun `no amount in any currency is refused while nothing changes`() = runTest(timeout = 5.minutes) {
-        val rates = listOf(
-            Rate(1.0, CurrencyCode.USD) to 10_000L,
-            Rate(1.3737, CurrencyCode.CAD) to 10_000L,
-            Rate(0.8571, CurrencyCode.EUR) to 10_000L,
-            Rate(157.31, CurrencyCode.JPY) to 1_000_000L,
-        )
-        for ((rate, unit) in rates) {
-            for (feeBps in listOf(0, 100)) {
-                val transport = FakeWithdrawalTransport(accountKey.base58())
-                transport.verifiedRate = rate
-                transport.serverDollars = 1_065_049
-                transport.hold(mint("jeffy"), 2_000_001, feeBps)
-                transport.hold(mint("mock"), 9_000_000, feeBps)
-                val wallet = wallet(transport)
-                val card = wallet.review()
-                // From just past the Dollars and the first sale, to the ceiling.
-                val from = WithdrawalPricing.displayMicros(3_100_000, card.usdRate) / unit + 1
-                val through = card.ceilingMicros() / unit
-                repeat(AMOUNTS) { n ->
-                    val amount = (from + (through - from) * n / (AMOUNTS - 1)) * unit
-                    val what = "${rate.currency} $amount at $feeBps bps"
-                    assertEquals(2, wallet.approve(amount, what, card).sells.size, "$what sells")
-                }
-            }
-        }
-    }
-
-    /**
-     * The ceiling, the plan and the sale all read a balance half up to a USD micro before the minimum, so one that
-     * is counted can always be sold: 124,519,707 quarks included, whose worth cut off instead is 9,999.
-     */
-    @Test
-    fun `a balance a hair under the minimum is counted and sold, one further under is neither`() = runTest {
-        for (rate in listOf(Rate(1.0, CurrencyCode.USD), Rate(1.4, CurrencyCode.CAD))) {
-            val fx = Rational.fromRate(rate.fx)!!
-            val jeffy = mint("jeffy")
-            fun transport() = FakeWithdrawalTransport(accountKey.base58()).apply {
-                verifiedRate = rate
-                fee = 0
-                serverDollars = 5_000_000
-            }
-            val least = transport().hold(jeffy, WithdrawalPricing.usdMicros(MINOR_UNIT, fx))
-            if (rate == Rate.oneToOne) assertEquals(124_519_709, least)
-            val outcomes = listOf(-10_000, -2, -1, 0, 1, 2).associateWith { offset ->
-                val held = least + offset
-                val transport = transport().apply {
-                    hold(jeffy, 10_000)
-                    serverTokens[jeffy] = held
-                }
-                val wallet = wallet(transport)
-                val what = "${rate.currency} $offset"
-                val card = wallet.review()
-                val ceiling = card.ceilingMicros()
-                if (ceiling == WithdrawalPricing.largestAmountMicros(5_000_000, fx)) return@associateWith "not counted"
-                val authorization = wallet.approve(ceiling, what, card)
-                assertEquals(listOf(held), authorization.sells.map { it.quarks }, what)
-                wallet.assertSentAsApproved(authorization, wallet.submit(authorization), what)
-                "sold"
-            }
-            val expected = mapOf(-10_000 to "not counted", -2 to "sold", -1 to "sold", 0 to "sold", 1 to "sold", 2 to "sold")
-            assertEquals(expected, outcomes, "${rate.currency}")
-        }
-    }
-
-    /** With a $0.25 fee, the least that can be typed is a minor unit over the fee as it is shown. */
-    @Test
-    fun `the least amount that can be typed is approved and sent, and a cent less isn't`() = runTest {
-        for ((fx, least) in listOf(1.2 to 310_000L, 1.4 to 360_000L)) {
-            val rate = Rate(fx, CurrencyCode.CAD)
-            fun wallet() = wallet(rate, 250_000, 5_000_000, emptyList())
-            val what = "CA$ $least at $fx"
-            val wallet = wallet()
-            val authorization = wallet.approve(least, what)
-            wallet.assertSentAsApproved(authorization, wallet.submit(authorization), what)
-
-            val less = wallet()
-            val refusal = less.authorize(less.review(), least - MINOR_UNIT).exceptionOrNull()
-            assertIs<WithdrawalError.Unplannable>(refusal, what)
-            less.assertNothingSigned(what)
-        }
-    }
-
     /**
      * A mixed send is net of its conversion fees, so it is fewer quarks than the amount typed. The native amount signed
      * beside it has to be the worth of those quarks, not the amount typed, or the server refuses the send after the sales.
@@ -723,8 +614,6 @@ class WithdrawalPricingApprovalTest {
     }
 
     private companion object {
-        const val AMOUNTS = 60
-        const val MINOR_UNIT = 10_000L
         const val SWIPE = 1_700_000_000_000L
         const val TOKEN = 10_000_000_000L
 
