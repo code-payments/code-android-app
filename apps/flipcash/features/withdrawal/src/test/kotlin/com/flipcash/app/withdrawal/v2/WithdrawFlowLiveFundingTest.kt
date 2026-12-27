@@ -5,7 +5,6 @@ import com.flipcash.services.user.UserManager
 import com.flipcash.shared.payments.withdrawal.WithdrawSubmission
 import com.flipcash.shared.payments.withdrawal.WithdrawalAuthorization
 import com.flipcash.shared.payments.withdrawal.WithdrawalAuthorizer
-import com.flipcash.shared.payments.withdrawal.WithdrawalAvailability
 import com.flipcash.shared.payments.withdrawal.WithdrawalError
 import com.flipcash.shared.payments.withdrawal.WithdrawalFunding
 import com.flipcash.shared.payments.withdrawal.WithdrawalFundingInputs
@@ -88,7 +87,6 @@ class WithdrawFlowLiveFundingTest {
     }
     private val submission = mockk<WithdrawSubmission> {
         every { pauseEntryPolling(any(), any()) } returns Unit
-        every { availability() } returns WithdrawalAvailability.DollarsOnly
         coEvery { blocks(any()) } returns false
         coEvery { withdraw(any(), any(), any(), any(), any()) } coAnswers {
             arg<suspend () -> Result<WithdrawalAuthorization>>(4)().map { error("nothing is approved in these tests") }
@@ -163,7 +161,6 @@ class WithdrawFlowLiveFundingTest {
     @Test
     fun `a not-loaded null then a lower cached figure keeps a mixed card ready and its first swipe on the read's Dollars`() =
         runTest(dispatcher) {
-            every { submission.availability() } returns WithdrawalAvailability.All
             verified = Result.success(mixed(4_000_000))
             wallet.tick(dollarsMicros = 3_900_000, withCoin = true)
             val session = opened(amountMicros = 6_000_000)
@@ -329,10 +326,9 @@ class WithdrawFlowLiveFundingTest {
     fun `a cached figure that is there before the submit model exists still waits for it`() = runTest(dispatcher) {
         Dispatchers.setMain(ImmediateMain(dispatcher))
         hop = StandardTestDispatcher(testScheduler)
-        every { submission.availability() } returns WithdrawalAvailability.DollarsOnly
         val replay = MutableSharedFlow<WithdrawalFundingInputs?>(replay = 1, extraBufferCapacity = 8)
         check(replay.tryEmit(inputs(3_000_000)))
-        val replayed = mockk<WithdrawalFunding> { every { observe(any()) } returns replay }
+        val replayed = mockk<WithdrawalFunding> { every { observe() } returns replay }
         val session = opened(amountMicros = 1_000_000, funding = replayed)
         settle()
         assertTrue(session.review.state.value.canSwipe)

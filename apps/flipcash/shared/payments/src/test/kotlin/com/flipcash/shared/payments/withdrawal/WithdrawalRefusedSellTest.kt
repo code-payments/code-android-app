@@ -36,11 +36,11 @@ abstract class RefusedSellScenarios(private val refusal: Throwable) {
 
     private val transport = FakeWithdrawalTransport(account)
     private val store = InMemoryWithdrawalStore()
-    private var executor = WithdrawalExecutor(transport, store, trust = { true })
+    private var executor = WithdrawalExecutor(transport, store)
 
     /** What a new process has: the server, the wallet and the file, and nothing the executor remembered. */
     private fun relaunch() {
-        executor = WithdrawalExecutor(transport, store, trust = { true })
+        executor = WithdrawalExecutor(transport, store)
     }
 
     /** $1 in Dollars and $9 of moony: $5 sells $4 of moony and then sends. */

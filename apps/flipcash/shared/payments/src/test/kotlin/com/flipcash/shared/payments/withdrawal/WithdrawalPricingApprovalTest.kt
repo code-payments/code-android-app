@@ -61,7 +61,7 @@ class WithdrawalPricingApprovalTest {
     private fun wallet(transport: FakeWithdrawalTransport): Wallet {
         val signed = SignedWithdrawalTransport(transport, owner)
         val store = InMemoryWithdrawalStore()
-        return Wallet(transport, signed, store, WithdrawalExecutor(signed, store, trust = { true }))
+        return Wallet(transport, signed, store, WithdrawalExecutor(signed, store))
     }
 
     private fun wallet(rate: Rate, fee: Long, dollars: Long, sources: List<JSONObject>): Wallet {

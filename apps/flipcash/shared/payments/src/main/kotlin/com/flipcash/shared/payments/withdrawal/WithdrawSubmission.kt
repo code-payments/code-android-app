@@ -62,9 +62,6 @@ class WithdrawSubmission @Inject constructor(
 
     private val held = MutableStateFlow<Held?>(null)
 
-    /** What a new withdrawal may draw on now. See [WithdrawalExecutor.availability]. */
-    fun availability(): WithdrawalAvailability = executor.availability()
-
     /**
      * The swipe: authorizes, then submits that authorization once, for [owner] only. [onAuthorized] gets
      * the id to look it up by. A failure means nothing was sent: [authorize]'s own, or

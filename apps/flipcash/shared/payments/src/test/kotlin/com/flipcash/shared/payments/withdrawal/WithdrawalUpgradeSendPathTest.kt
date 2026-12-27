@@ -48,7 +48,7 @@ class WithdrawalUpgradeSendPathTest {
     private val server = FakeWithdrawalTransport(account)
     private val signed = SignedWithdrawalTransport(server, owner)
     private val store = InMemoryWithdrawalStore()
-    private var executor = WithdrawalExecutor(signed, store, trust = { true })
+    private var executor = WithdrawalExecutor(signed, store)
 
     private fun hold(mint: Mint, quarks: Long) {
         server.pools[mint] = FakeWithdrawalTransport.Pool(mint, REVIEWED_SUPPLY, 100)
@@ -81,7 +81,7 @@ class WithdrawalUpgradeSendPathTest {
         val read = WithdrawalCodec.attempt(installedRecord(kept))
         assertEquals(WithdrawalTerms.Untagged, read.authorization.terms)
         store.attempts[account] = read
-        executor = WithdrawalExecutor(signed, store, trust = { true })
+        executor = WithdrawalExecutor(signed, store)
     }
 
     /**
@@ -180,7 +180,7 @@ class WithdrawalUpgradeSendPathTest {
         server.fundError = null
         signed.signedFundings.clear()
         signed.fundingIntents.clear()
-        executor = WithdrawalExecutor(signed, store, trust = { true })
+        executor = WithdrawalExecutor(signed, store)
 
         assertIs<WithdrawalOutcome.Sent>(executor.submit(authorization, owner, SWIPE + 1))
 

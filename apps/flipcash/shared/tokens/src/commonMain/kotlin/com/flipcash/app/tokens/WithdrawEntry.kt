@@ -2,10 +2,7 @@ package com.flipcash.app.tokens
 
 import com.flipcash.app.core.AppRoute
 
-/**
- * What Withdraw does on Money and Dollars, from the money that can be withdrawn now (not what is held in currencies a
- * new withdrawal may not draw on while mixed withdrawals are paused).
- */
+/** What Withdraw does on Money and Dollars, from the money that can be withdrawn now. */
 sealed interface WithdrawEntry {
     /** There is money past the fee, or it cannot be read: Withdraw opens the flow, which says what is wrong. */
     data object Open : WithdrawEntry

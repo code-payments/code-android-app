@@ -7,7 +7,6 @@ import com.flipcash.app.core.dispatchers.TestDispatchers
 import com.flipcash.app.tokens.TokenCoordinator
 import com.flipcash.app.tokens.WalletRevealCoordinator
 import com.flipcash.shared.payments.withdrawal.UnresolvedWithdrawal
-import com.flipcash.shared.payments.withdrawal.WithdrawalAvailability
 import com.flipcash.app.tokens.WithdrawEntry
 import com.flipcash.shared.payments.withdrawal.WithdrawSubmission
 import com.flipcash.shared.transactionhistory.ProcessingWithdrawal
@@ -47,7 +46,6 @@ class WalletProcessingWithdrawalTest {
         val unresolved = MutableStateFlow<UnresolvedWithdrawal?>(null)
         val submission = mockk<WithdrawSubmission> {
             every { this@mockk.unresolved } returns unresolved
-            every { availability() } returns WithdrawalAvailability.All
         }
         val viewModel = viewModel(submission)
         advanceUntilIdle()
@@ -98,7 +96,6 @@ class WalletProcessingWithdrawalTest {
         )
         val submission = mockk<WithdrawSubmission> {
             every { this@mockk.unresolved } returns unresolved
-            every { availability() } returns WithdrawalAvailability.All
         }
         val viewModel = viewModel(submission)
         advanceUntilIdle()
@@ -114,7 +111,6 @@ class WalletProcessingWithdrawalTest {
         )
         val submission = mockk<WithdrawSubmission> {
             every { this@mockk.unresolved } returns unresolved
-            every { availability() } returns WithdrawalAvailability.All
         }
         // Token.usdf is a constant with no image; the server's Dollars metadata is what carries the URL.
         val cache = MutableStateFlow<Map<Mint, Token>>(emptyMap())

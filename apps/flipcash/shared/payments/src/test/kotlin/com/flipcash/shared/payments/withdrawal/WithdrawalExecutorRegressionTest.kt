@@ -64,7 +64,6 @@ class WithdrawalExecutorRegressionTest {
     private val clock = WithdrawalClock { nowMillis }
 
     private var store = openStore()
-    private var trusted = true
     private var executor = newExecutor()
 
     private fun openStore() = HookedStore(
@@ -77,7 +76,7 @@ class WithdrawalExecutorRegressionTest {
         ),
     )
 
-    private fun newExecutor() = WithdrawalExecutor(transport, store, trust = { trusted }, clock = clock)
+    private fun newExecutor() = WithdrawalExecutor(transport, store, clock = clock)
 
     /** Ends the process and starts another on the same file. */
     private suspend fun recreateProcess() {
@@ -809,20 +808,18 @@ class WithdrawalExecutorRegressionTest {
         val authorization = leaveSaleUnproven()
         val kept = assertNotNull(stored().attempt)
         val before = transport.serverDollars
-        // Without a server to trust, vaults that answer perfectly prove nothing. With one, they have to answer.
+        // The vaults have to answer for the sale to be proven.
         val unproven = listOf(
-            Triple(false, false, emptySet()),
-            Triple(false, false, setOf(moony, Mint.usdf)),
-            Triple(true, true, emptySet()),
-            Triple(true, false, setOf(moony)),
-            Triple(true, false, setOf(Mint.usdf)),
-            Triple(true, false, setOf(moony, Mint.usdf)),
+            true to emptySet(),
+            false to setOf(moony),
+            false to setOf(Mint.usdf),
+            false to setOf(moony, Mint.usdf),
         )
 
         // Just under the old tolerance, just over it, a sale less its fee, and the proceeds to the micro.
         for (credit in listOf(3_959_999L, 3_960_000L, 3_980_000L, 4_000_000L)) {
-            for ((attested, blocked, missing) in unproven) {
-                val where = "$credit credited, attested $attested, blocked $blocked, missing ${missing.size}"
+            for ((blocked, missing) in unproven) {
+                val where = "$credit credited, blocked $blocked, missing ${missing.size}"
                 transport.serverDollars = before + credit
                 transport.omitted.clear()
                 // The second $5 is reviewed on Dollars that aren't the sale's, which is what sold twice.
@@ -830,16 +827,11 @@ class WithdrawalExecutorRegressionTest {
                 transport.omitted += missing
                 unblockVaults()
                 if (blocked) transport.vaultError = WithdrawalTransportError.UnusableAccounts("scripted")
-                trusted = attested
                 recreateProcess()
 
                 for (outcome in listOf(executor.reconcile(owner), executor.status(owner, authorization.id))) {
                     val pending = assertIs<WithdrawalOutcome.Pending>(outcome, where)
-                    if (attested) {
-                        assertIs<WithdrawalTransportError.UnusableAccounts>(pending.cause, where)
-                    } else {
-                        assertIs<WithdrawalError.ProceedsUnproven>(pending.cause, where)
-                    }
+                    assertIs<WithdrawalTransportError.UnusableAccounts>(pending.cause, where)
                     assertEquals(SWIPE, pending.startedAtMillis, where)
                 }
                 assertIs<WithdrawalOutcome.Pending>(submit(authorization, SWIPE + 1), where)

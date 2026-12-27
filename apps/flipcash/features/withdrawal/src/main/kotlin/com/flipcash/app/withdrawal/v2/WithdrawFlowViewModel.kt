@@ -19,7 +19,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.dropWhile
 import kotlinx.coroutines.flow.filter
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.launch
 import javax.inject.Inject
@@ -91,7 +90,7 @@ internal class WithdrawFlowViewModel @Inject constructor(
                 _opening.value = FlowOpening.Unavailable
                 return@launch
             }
-            val inputs = authorizer.review(owner, currency).getOrNull()?.spendable(submission.availability())
+            val inputs = authorizer.review(owner, currency).getOrNull()
             if (inputs == null) {
                 _opening.value = FlowOpening.Unavailable
                 return@launch
@@ -102,8 +101,7 @@ internal class WithdrawFlowViewModel @Inject constructor(
             // What the user swiped on stays on the card until the swipe is answered. `observe` leads with a null
             // while the currency preference loads, which says nothing about the card, so the flow starts at its
             // first real value. A null after that is a real loss and turns the card off.
-            val live = funding.observe(submission::availability)
-                .map { it?.spendable(submission.availability()) }
+            val live = funding.observe()
                 .dropWhile { it == null }
                 .filter { submit.await().admitsLive(it) }
             val refresh = MutableSharedFlow<WithdrawalFundingInputs?>(extraBufferCapacity = 4)

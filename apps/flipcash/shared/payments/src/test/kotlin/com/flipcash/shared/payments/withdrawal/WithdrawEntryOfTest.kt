@@ -41,72 +41,51 @@ class WithdrawEntryOfTest {
         unpriced = unpriced,
     )
 
-    private val all = WithdrawalAvailability.All
-    private val paused = WithdrawalAvailability.DollarsOnly
-
     @Test
     fun `nothing held in any currency is nothing to withdraw`() {
-        assertEquals(WithdrawEntry.NothingToWithdraw, withdrawEntryOf(held(0), all))
-        assertEquals(WithdrawEntry.NothingToWithdraw, withdrawEntryOf(held(0), paused))
+        assertEquals(WithdrawEntry.NothingToWithdraw, withdrawEntryOf(held(0)))
     }
 
     @Test
     fun `money at or below the fee is the tray, written as the review writes the fee`() {
-        assertEquals(WithdrawEntry.BelowFee("$0.25"), withdrawEntryOf(held(250_000), all))
-        assertEquals(WithdrawEntry.BelowFee("$0.25"), withdrawEntryOf(held(10_000), all))
-        assertEquals(WithdrawEntry.Open, withdrawEntryOf(held(260_000), all))
+        assertEquals(WithdrawEntry.BelowFee("$0.25"), withdrawEntryOf(held(250_000)))
+        assertEquals(WithdrawEntry.BelowFee("$0.25"), withdrawEntryOf(held(10_000)))
+        assertEquals(WithdrawEntry.Open, withdrawEntryOf(held(260_000)))
     }
 
     @Test
     fun `the fee is written in the wallet's currency`() {
         val cad = held(dollarsMicros = 100_000, currency = CurrencyCode.CAD, feeMicros = 350_000)
-        assertEquals(WithdrawEntry.BelowFee("CA$0.35"), withdrawEntryOf(cad, all))
+        assertEquals(WithdrawEntry.BelowFee("CA$0.35"), withdrawEntryOf(cad))
     }
 
     @Test
-    fun `while mixed withdrawals are paused another currency does not stop Dollars being nothing`() {
-        val noDollars = held(dollarsMicros = 0, otherMicros = 6_000_000)
-        assertEquals(WithdrawEntry.Open, withdrawEntryOf(noDollars, all))
-        assertEquals(WithdrawEntry.NothingToWithdraw, withdrawEntryOf(noDollars, paused))
-    }
-
-    @Test
-    fun `while mixed withdrawals are paused another currency does not lift Dollars past the fee`() {
-        val atFee = held(dollarsMicros = 250_000, otherMicros = 6_000_000)
-        assertEquals(WithdrawEntry.Open, withdrawEntryOf(atFee, all))
-        assertEquals(WithdrawEntry.BelowFee("$0.25"), withdrawEntryOf(atFee, paused))
+    fun `another currency opens Withdraw with no Dollars, or Dollars at the fee`() {
+        assertEquals(WithdrawEntry.Open, withdrawEntryOf(held(dollarsMicros = 0, otherMicros = 6_000_000)))
+        assertEquals(WithdrawEntry.Open, withdrawEntryOf(held(dollarsMicros = 250_000, otherMicros = 6_000_000)))
     }
 
     @Test
     fun `no rate or fee to price with lets the tap through`() {
-        assertEquals(WithdrawEntry.Open, withdrawEntryOf(null, all))
-        assertEquals(WithdrawEntry.Open, withdrawEntryOf(null, paused))
+        assertEquals(WithdrawEntry.Open, withdrawEntryOf(null))
     }
 
     @Test
     fun `no rate or fee, with nothing a withdrawal may use held, is nothing to withdraw`() {
-        assertEquals(WithdrawEntry.NothingToWithdraw, withdrawEntryOf(null, all, EligibleHoldings.None))
-        assertEquals(WithdrawEntry.NothingToWithdraw, withdrawEntryOf(null, paused, EligibleHoldings.None))
+        assertEquals(WithdrawEntry.NothingToWithdraw, withdrawEntryOf(null, EligibleHoldings.None))
     }
 
     @Test
     fun `no rate or fee, with something held or not yet synced, lets the tap through`() {
         for (held in listOf(EligibleHoldings.Some, EligibleHoldings.Unknown)) {
-            assertEquals(WithdrawEntry.Open, withdrawEntryOf(null, all, held), held.name)
-            assertEquals(WithdrawEntry.Open, withdrawEntryOf(null, paused, held), held.name)
+            assertEquals(WithdrawEntry.Open, withdrawEntryOf(null, held), held.name)
         }
     }
 
     @Test
     fun `a balance that could not be priced is never called nothing`() {
-        assertEquals(WithdrawEntry.Open, withdrawEntryOf(held(0, unpriced = listOf("jeffy")), all))
-        assertEquals(WithdrawEntry.Open, withdrawEntryOf(held(100_000, unpriced = listOf("jeffy")), all))
-    }
-
-    @Test
-    fun `a balance that could not be priced is set aside while mixed withdrawals are paused`() {
-        // Paused, only Dollars can be withdrawn, so the unpriced one cannot be the shortfall.
-        assertEquals(WithdrawEntry.NothingToWithdraw, withdrawEntryOf(held(0, unpriced = listOf("jeffy")), paused))
+        assertEquals(WithdrawEntry.Open, withdrawEntryOf(held(0, unpriced = listOf("jeffy"))))
+        assertEquals(WithdrawEntry.Open, withdrawEntryOf(held(100_000, unpriced = listOf("jeffy"))))
     }
 
     @Test
@@ -114,12 +93,11 @@ class WithdrawEntryOfTest {
         val pending = MutableStateFlow<UnresolvedWithdrawal?>(null)
         val submission = mockk<WithdrawSubmission> {
             every { unresolved } returns pending
-            every { availability() } returns all
         }
         val inputs = held(100_000)
         val funding = mockk<WithdrawalFunding> {
-            every { observe(any()) } returns flowOf(inputs)
-            every { observeEligibleHoldings(any()) } returns flowOf(EligibleHoldings.Some)
+            every { observe() } returns flowOf(inputs)
+            every { observeEligibleHoldings() } returns flowOf(EligibleHoldings.Some)
         }
         val entry = observeWithdrawEntry(funding, submission)
         pending.value = UnresolvedWithdrawal("owner", null, 0L)

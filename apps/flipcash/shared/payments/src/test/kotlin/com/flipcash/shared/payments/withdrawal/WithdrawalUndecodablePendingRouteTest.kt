@@ -60,7 +60,7 @@ class WithdrawalUndecodablePendingRouteTest {
         override suspend fun pendingSwaps(owner: AccountCluster) = decoding.pendingSwaps(owner)
     }
     private val store = InMemoryWithdrawalStore()
-    private val executor = WithdrawalExecutor(transport, store, trust = { true })
+    private val executor = WithdrawalExecutor(transport, store)
 
     private fun answers(vararg swaps: OcpTransactionService.SwapMetadata) {
         coEvery { api.getPendingSwaps(any()) } returns GetPendingSwapsResponse.newBuilder()

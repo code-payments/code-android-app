@@ -52,10 +52,10 @@ class WithdrawLifetimeTest {
     }
 
     /** One process: the executor and everything it remembers, and the scope that ends with it. */
-    private inner class Process(test: TestScope, attested: Boolean = true) {
+    private inner class Process(test: TestScope) {
         private val scope = CoroutineScope(StandardTestDispatcher(test.testScheduler) + SupervisorJob())
         val submission = WithdrawSubmission(
-            WithdrawalExecutor(transport, store, trust = { attested }), analytics, userManager, scope,
+            WithdrawalExecutor(transport, store), analytics, userManager, scope,
         )
 
         fun kill() = scope.cancel()
@@ -474,22 +474,6 @@ class WithdrawLifetimeTest {
         assertTrue(process.submission.blocks(owner))
         assertIs<WithdrawalError.EarlierUnresolved>(process.submission.swipe().exceptionOrNull())
         assertEquals(emptyList(), transport.withdrawals)
-    }
-
-    @Test
-    fun `with conversions paused Dollars still go and a mixed amount moves nothing`() = runTest {
-        holdMixed()
-        val process = Process(this, attested = false)
-        assertIs<WithdrawalOutcome.Failed>(process.submission.swipe().getOrThrow())
-        assertEquals(emptyList(), transport.sells)
-        assertEquals(emptyList(), transport.withdrawals)
-        assertFalse(process.submission.blocks(owner))
-
-        val dollars = screen(process, amount = 900_000)
-        runCurrent()
-        assertIs<WithdrawalOutcome.Sent>(dollars.await().getOrThrow())
-        assertEquals(emptyList(), transport.sells)
-        assertEquals(900_000, transport.withdrawals.single().grossUsdMicros)
     }
 
     private companion object {

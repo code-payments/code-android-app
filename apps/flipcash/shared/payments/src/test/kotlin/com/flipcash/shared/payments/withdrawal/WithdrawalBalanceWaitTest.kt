@@ -93,7 +93,7 @@ class WithdrawalBalanceWaitTest {
         file = { File(dir, "attempts.preferences_pb") },
     )
 
-    private fun newExecutor() = WithdrawalExecutor(session, store, trust = { true }, pause = pausing, clock = clock)
+    private fun newExecutor() = WithdrawalExecutor(session, store, pause = pausing, clock = clock)
 
     /** Ends the process and starts another on the same file. */
     private suspend fun recreateProcess() {
@@ -338,7 +338,7 @@ class WithdrawalBalanceWaitTest {
     fun `the production pause really waits 20 seconds in virtual time`() = runTest {
         val authorization = reviewOneSell()
         fake.vaultLagAfterSale = Int.MAX_VALUE
-        val real = WithdrawalExecutor(session, store, trust = { true }, pause = DelayingWithdrawalPause())
+        val real = WithdrawalExecutor(session, store, pause = DelayingWithdrawalPause())
 
         val started = currentTime
         assertIs<WithdrawalOutcome.Failed>(real.submit(authorization, owner, SWIPE))

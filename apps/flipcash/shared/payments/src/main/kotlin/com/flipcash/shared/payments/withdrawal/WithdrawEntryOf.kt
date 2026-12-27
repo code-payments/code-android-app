@@ -10,17 +10,16 @@ internal fun observeWithdrawEntry(
     funding: WithdrawalFunding,
     withdrawals: WithdrawSubmission,
 ): Flow<WithdrawEntry> = combine(
-    funding.observe(withdrawals::availability),
-    funding.observeEligibleHoldings(withdrawals::availability),
+    funding.observe(),
+    funding.observeEligibleHoldings(),
     withdrawals.unresolved,
 ) { inputs, held, unresolved ->
     if (unresolved != null) WithdrawEntry.Processing
-    else withdrawEntryOf(inputs, withdrawals.availability(), held)
+    else withdrawEntryOf(inputs, held)
 }.distinctUntilChanged()
 
 /**
- * What Withdraw does on Money at [inputs] (1.1a, 1.1b). [availability] narrows the balances first, so while
- * mixed withdrawals are paused only Dollars decide whether there is nothing to withdraw or only a fee's worth.
+ * What Withdraw does on Money at [inputs] (1.1a, 1.1b).
  *
  * With no [inputs], no rate or fee to price with, [held] decides: nothing that a withdrawal may use is
  * held, so there is nothing to withdraw, which needs no rate. Anything else opens, and the flow says what is
@@ -28,15 +27,13 @@ internal fun observeWithdrawEntry(
  */
 internal fun withdrawEntryOf(
     inputs: WithdrawalFundingInputs?,
-    availability: WithdrawalAvailability,
     held: EligibleHoldings = EligibleHoldings.Unknown,
 ): WithdrawEntry {
     if (inputs == null) {
         return if (held == EligibleHoldings.None) WithdrawEntry.NothingToWithdraw else WithdrawEntry.Open
     }
-    val spendable = inputs.spendable(availability)
-    val state = inputs.moneyState(availability)
-    if (state != WithdrawalMoneyState.Spendable && spendable.unpriced.isNotEmpty()) return WithdrawEntry.Open
+    val state = inputs.moneyState()
+    if (state != WithdrawalMoneyState.Spendable && inputs.unpriced.isNotEmpty()) return WithdrawEntry.Open
     return when (state) {
         WithdrawalMoneyState.Spendable -> WithdrawEntry.Open
         WithdrawalMoneyState.Zero -> WithdrawEntry.NothingToWithdraw

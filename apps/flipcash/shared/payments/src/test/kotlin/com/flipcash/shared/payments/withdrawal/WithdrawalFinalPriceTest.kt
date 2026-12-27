@@ -55,7 +55,7 @@ class WithdrawalFinalPriceTest {
     private val store = InMemoryWithdrawalStore()
     private var executor = newExecutor()
 
-    private fun newExecutor() = WithdrawalExecutor(signed, store, trust = { true })
+    private fun newExecutor() = WithdrawalExecutor(signed, store)
 
     private fun hold(mint: Mint, quarks: Long, feeBps: Int = 100) {
         server.pools[mint] = FakeWithdrawalTransport.Pool(mint, REVIEWED_SUPPLY, feeBps)
@@ -834,8 +834,8 @@ class WithdrawalFinalPriceTest {
     }
 
     /**
-     * Once the sale is proven on record, a stopped attempt is otherwise let go by a status check, a new swipe
-     * or the pause. This one's ids are all that can still settle what it was charged.
+     * Once the sale is proven on record, a stopped attempt is otherwise let go by a status check or a new
+     * swipe. This one's ids are all that can still settle what it was charged.
      */
     @Test
     fun `nothing lets go of a finished only sale with no usable record of its fee`() = runTest {
@@ -854,9 +854,6 @@ class WithdrawalFinalPriceTest {
                 wallet.assertHeld(last, wallet.executor.reconcile(owner), "$what $state reconcile")
                 wallet.assertHeld(last, wallet.submit(newer, SWIPE + 1), "$what $state new swipe")
                 assertEquals(spoiled, wallet.kept(), "$what $state only read")
-                if (!proven) continue
-                wallet.executor = WithdrawalExecutor(wallet.signed, wallet.store, trust = { false })
-                wallet.assertHeld(last, wallet.submit(authorization, SWIPE + 2), "$what paused")
             }
         }
     }

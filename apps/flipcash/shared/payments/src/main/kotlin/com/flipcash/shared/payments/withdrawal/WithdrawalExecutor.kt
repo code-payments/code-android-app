@@ -214,9 +214,6 @@ sealed class WithdrawalError(message: String) : Exception(message) {
     /** A sell finalised, but the server hasn't been shown to credit it before reporting it final. */
     class ProceedsUnproven : WithdrawalError("a converted sell isn't shown final under the signed terms")
 
-    /** Withdrawals that need a sale are paused, so nothing was sold or paid for. */
-    class ConversionsPaused : WithdrawalError("withdrawals that convert balances are paused")
-
     /** An earlier withdrawal stopped before it was sent, so this swipe sent nothing. */
     class StaleAttempt : WithdrawalError("an earlier withdrawal stopped before it was sent")
 
@@ -241,11 +238,10 @@ sealed class WithdrawalError(message: String) : Exception(message) {
  * A sell counts only once the server has shown it final under exactly the terms signed ([prove]), and is shown so
  * again before every balance read after it ([check]). That says the Dollars were credited, not that the vaults
  * already list them: a read can lag. How far a balance moved is never proof: a deposit of the same amount looks
- * the same. It holds only on a server that [WithdrawalSettlementTrust] vouches for, and the app does. Under a trust that doesn't, a withdrawal that
- * needs a sell stops before the first one ([availability]), a sell or send left CREATED for one isn't paid
- * for, and an attempt with a finalised sell stays [WithdrawalOutcome.Pending] unless its send finalised:
- * letting go would let a new review, on Dollars from before the sale, sell again for what was already
- * converted. With every sell proven, an attempt that can't go on ends as a partial conversion, unless its
+ * the same. It holds because the server credits a sale to the seller's Dollars before it reports that sale
+ * final, and answers GetSwap and GetTokenAccountInfos from the one database that did both. An attempt with an
+ * unproven sell stays [WithdrawalOutcome.Pending] unless its send finalised: letting go would let a new
+ * review, on Dollars from before the sale, sell again for what was already converted. With every sell proven, an attempt that can't go on ends as a partial conversion, unless its
  * record can't say what a sell was charged ([WithdrawalError.SellFeeUnknown]). Proven Dollars don't tell, so
  * that one stays pending under its ids too.
  *
@@ -271,7 +267,6 @@ sealed class WithdrawalError(message: String) : Exception(message) {
 class WithdrawalExecutor @Inject constructor(
     private val transport: WithdrawalTransport,
     private val store: WithdrawalStore,
-    private val trust: WithdrawalSettlementTrust = WithdrawalSettlementTrust.Attested,
     private val pause: WithdrawalPause = WithdrawalPause.Delay,
     private val clock: WithdrawalClock = WithdrawalClock.System,
 ) {
@@ -282,13 +277,6 @@ class WithdrawalExecutor @Inject constructor(
 
     /** Held while a consumer takes an outcome, so two callers with the same one don't both take it. */
     private val delivery = Mutex()
-
-    /**
-     * What a new withdrawal can draw on. A review with sells submitted while this is
-     * [WithdrawalAvailability.DollarsOnly] ends with [WithdrawalError.ConversionsPaused] and sells nothing.
-     */
-    fun availability(): WithdrawalAvailability =
-        if (trust.attested()) WithdrawalAvailability.All else WithdrawalAvailability.DollarsOnly
 
     /**
      * What is kept for [owner]. The attempt's start time drives the Still Processing clock. An unreadable
@@ -569,8 +557,6 @@ class WithdrawalExecutor @Inject constructor(
                 last?.state == WithdrawalSellState.Dispatched -> afterSell(resume(attempt, owner))
                 attempt.firstUnproven >= 0 -> prove(attempt, owner)
                 unknownFee != null -> Step.Wait(unknownFee)
-                attempt.isMixed && !trust.attested() ->
-                    Step.End(attempt, WithdrawalFailure.PreSend, WithdrawalError.ConversionsPaused())
                 attempt.sells.size < attempt.authorization.sells.size -> startSell(attempt, owner, proofRead)
                 else -> startSend(attempt, owner, proofRead)
             }
@@ -874,7 +860,7 @@ class WithdrawalExecutor @Inject constructor(
      * [WithdrawalSellState.Proven] says: it doesn't say those vaults show the sale's Dollars, which a read may
      * still lag behind.
      *
-     * On an [attested][WithdrawalSettlementTrust] server the credit is committed before the swap reads as
+     * On the server the credit is committed before the swap reads as
      * FINALIZED, so a balance asked for after that answer includes it. The vault read made here is the first
      * balance read of the check that follows ([Step.Next.vaults]), and [check] reads every completed sale's swap
      * again before each later one, so a withdrawal is only ever funded from a balance read that followed such
@@ -886,7 +872,6 @@ class WithdrawalExecutor @Inject constructor(
         keep: Boolean = true,
         readOnly: Boolean = false,
     ): Step {
-        if (!trust.attested()) return Step.Wait(WithdrawalError.ProceedsUnproven())
         val index = attempt.firstUnproven
         val sell = attempt.sells[index]
         val swap = transport.swap(owner, sell.swapId).getOrElse {
@@ -919,7 +904,6 @@ class WithdrawalExecutor @Inject constructor(
     private suspend fun unprovenSale(attempt: WithdrawalAttempt, owner: AccountCluster): Check.Hold? {
         attempt.sells.forEach { sell ->
             if (sell.state == WithdrawalSellState.Dispatched) return@forEach
-            if (!trust.attested()) return Check.Hold(WithdrawalError.ProceedsUnproven())
             val swap = transport.swap(owner, sell.swapId).getOrElse {
                 currentCoroutineContext().ensureActive()
                 return Check.Hold(it)
@@ -1025,11 +1009,10 @@ class WithdrawalExecutor @Inject constructor(
     /**
      * Funds a swap the server holds CREATED, whose record [lookup] matched to what was authorised, if the same
      * checks as before a new swap still pass. Anything else leaves it as it is, and so does a withdrawal with a
-     * sell while those are paused, or with one whose Dollars aren't proven.
+     * sell whose Dollars aren't proven.
      */
     private suspend fun fundRecorded(attempt: WithdrawalAttempt, owner: AccountCluster): Landing {
         fun unresolved(cause: Throwable) = Landing(attempt, null, cause)
-        if (attempt.isMixed && !trust.attested()) return unresolved(WithdrawalError.ConversionsPaused())
         if (attempt.firstUnproven >= 0) return unresolved(WithdrawalError.ProceedsUnproven())
         // Funding a swap that exists is the one place a swipe doesn't wait: its answer is Pending either way.
         val ready = when (val check = checkAfterSales(attempt, owner, wait = false)) {

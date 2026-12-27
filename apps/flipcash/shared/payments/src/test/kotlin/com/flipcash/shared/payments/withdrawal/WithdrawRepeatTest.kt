@@ -44,7 +44,7 @@ class WithdrawRepeatTest {
     }
 
     private fun TestScope.submission() = WithdrawSubmission(
-        WithdrawalExecutor(transport, store, trust = { true }),
+        WithdrawalExecutor(transport, store),
         analytics,
         userManager,
         CoroutineScope(StandardTestDispatcher(testScheduler) + SupervisorJob()),

@@ -41,7 +41,7 @@ class WithdrawalUpgradeRecordTest {
 
     private val transport = FakeWithdrawalTransport(account)
     private val store = InMemoryWithdrawalStore()
-    private var executor = WithdrawalExecutor(transport, store, trust = { true })
+    private var executor = WithdrawalExecutor(transport, store)
 
     private suspend fun review(amount: Long): WithdrawalAuthorization {
         val authorizer = WithdrawalAuthorizer(transport, store)
@@ -80,7 +80,7 @@ class WithdrawalUpgradeRecordTest {
         assertEquals(kept.withdrawal?.swapId, read.withdrawal?.swapId)
         assertNull(read.withdrawal?.sendUsdMicros)
         store.attempts[account] = read
-        executor = WithdrawalExecutor(transport, store, trust = { true })
+        executor = WithdrawalExecutor(transport, store)
     }
 
     private fun end(state: SwapState, swap: SwapId) {
