@@ -63,10 +63,6 @@ object WithdrawalSellSizing {
     /** The USD micros selling [quarks] delivers after the sell fee, floored. Null past the [market]'s supply. */
     fun netUsdMicros(quarks: Long, market: SellPricing): Long? = market.netUsdMicros(quarks)
 
-    /** The fewest quarks, up to [heldQuarks], that deliver at least [targetUsdMicros]. Null when all of them fall short. */
-    fun smallestQuantity(targetUsdMicros: Long, market: SellPricing, heldQuarks: Long): Long? =
-        smallest(targetUsdMicros, market, heldQuarks) { market.netUsdMicros(it) }
-
     /**
      * The fewest quarks, up to [heldQuarks], whose exact value before the sell fee is at least
      * [targetUsdMicros] (B3): the share a row takes. Compared on the rounded-down value, which reaches a whole

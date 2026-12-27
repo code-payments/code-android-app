@@ -25,7 +25,4 @@ object WithdrawalQuoteLanding {
         val drop = previousMicros - newMicros
         return if (drop * BPS_DENOMINATOR > previousMicros * DROP_BPS) QuoteLanding.Dropped else QuoteLanding.Updated
     }
-
-    fun requiresAccept(previousMicros: Long, newMicros: Long): Boolean =
-        landing(previousMicros, newMicros) == QuoteLanding.Dropped
 }

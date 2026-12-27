@@ -20,10 +20,6 @@ data class WithdrawalHolding(
     val balanceUsdMicros: Long =
         if (pricing == null) quarks else requireNotNull(pricing.soldUsdMicros(quarks)) { "$id sells past its supply" }
 
-    /** What selling the whole balance brings in: the most it can add to a withdrawal. */
-    val deliverableUsdMicros: Long =
-        if (pricing == null) quarks else requireNotNull(pricing.netUsdMicros(quarks)) { "$id sells past its supply" }
-
     companion object {
         fun dollars(usdMicros: Long): WithdrawalHolding = WithdrawalHolding(DOLLARS_ID, usdMicros, pricing = null)
 

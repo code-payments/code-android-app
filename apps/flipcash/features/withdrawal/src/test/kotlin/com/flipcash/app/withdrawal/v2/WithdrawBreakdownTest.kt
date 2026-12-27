@@ -75,7 +75,7 @@ class WithdrawBreakdownTest {
                 if (!leg.isNull("balance_micros")) assertEquals(leg.getLong("balance_micros"), row.balanceMicros, name)
             }
             // Each row rounds to a micro of its own, so away from USD the sum can be a micro a row out.
-            val apart = abs(plan.grossMicros!! - WithdrawBreakdown.totalMicros(rows))
+            val apart = abs(plan.grossMicros!! - rows.sumOf { it.usedMicros })
             assertTrue(apart <= rows.size, "$name $apart")
             // Dollars first, then ascending by balance, and only the last row can be partial.
             val others = rows.filter { it.source != WithdrawalFunding.DOLLARS_ID }.map { it.balanceMicros }
@@ -95,7 +95,7 @@ class WithdrawBreakdownTest {
         val plan = inputs.plan(amount)
         val rows = WithdrawBreakdown.rows(plan.legs) { it }
         assertEquals(55, rows.size)
-        assertEquals(plan.grossMicros, WithdrawBreakdown.totalMicros(rows))
+        assertEquals(plan.grossMicros, rows.sumOf { it.usedMicros })
         assertEquals(rows.map { it.source }.distinct().size, rows.size)
     }
 

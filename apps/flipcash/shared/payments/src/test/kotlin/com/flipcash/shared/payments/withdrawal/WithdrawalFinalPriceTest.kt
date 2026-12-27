@@ -887,14 +887,6 @@ class WithdrawalFinalPriceTest {
     }
 
     @Test
-    fun `a fee too big to show counts as showing more`() {
-        val rate = Rate(20_000.0, CurrencyCode.CAD)
-        assertTrue(rate.showsMore(0, Long.MAX_VALUE))
-        assertTrue(rate.showsMore(0, 1))
-        assertFalse(rate.showsMore(1, 1))
-    }
-
-    @Test
     fun `a finished only sale with its fee on record lets the send go`() = runTest {
         val authorization = reviewCad()
         val record = loseOnlySale(authorization)

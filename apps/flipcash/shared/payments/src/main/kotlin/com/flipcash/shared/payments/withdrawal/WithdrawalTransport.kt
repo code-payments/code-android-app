@@ -196,23 +196,6 @@ data class ApprovedSell(
 }
 
 /**
- * Whether [to] USD micros shows as more than [from] does at this rate. A rate that can't be read, or a figure too
- * big to show, can't show that it doesn't.
- */
-internal fun Rate.showsMore(from: Long, to: Long): Boolean {
-    val usdRate = Rational.fromRate(fx) ?: return true
-    val digits = currency.fractionDigits
-    return try {
-        WithdrawalPricing.minorUnits(to, usdRate, digits) > WithdrawalPricing.minorUnits(from, usdRate, digits)
-    } catch (_: ArithmeticException) {
-        true
-    }
-}
-
-/** A figure on the review that a sale may not push up. */
-enum class ReviewFigure { Sold, SellFee, ConversionFee }
-
-/**
  * A send of exactly [grossUsdMicros] of Dollars, with [feeUsdMicros] out of it. [amountMicros] is what that is
  * in [rate]'s currency, and is signed as given.
  */

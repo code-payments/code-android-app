@@ -165,10 +165,6 @@ sealed class WithdrawalError(message: String) : Exception(message) {
     class SellBelowMinimum(val from: Mint, val soldUsdMicros: Long, val minorDigits: Int) :
         WithdrawalError("sell is $soldUsdMicros USD micros, under one unit at $minorDigits digits")
 
-    /** Selling the reviewed quantity now would push [figure] above what the review showed. */
-    class SellExceedsReview(val from: Mint, val figure: ReviewFigure) :
-        WithdrawalError("$figure would be more than the review showed")
-
     /**
      * The signed amount of a sell has fewer decimals than its worth, and would show [signedUnits] minor units
      * for a sale that was checked at [checkedUnits].
@@ -1508,8 +1504,8 @@ class WithdrawalExecutor @Inject constructor(
         /** The class of a failure to price a debit at its approved terms, before anything for it was submitted. */
         internal fun classifyPricing(error: Throwable): WithdrawalFailure = when {
             error.isStaleRate -> WithdrawalFailure.StaleRate
-            error is WithdrawalError.SellChanged || error is WithdrawalError.SellExceedsReview ||
-                error is WithdrawalError.SellMisstated || error is WithdrawalError.FeeChanged -> WithdrawalFailure.StaleRate
+            error is WithdrawalError.SellChanged || error is WithdrawalError.SellMisstated ||
+                error is WithdrawalError.FeeChanged -> WithdrawalFailure.StaleRate
             error is ComputeVerifiedFiatError.AmountBelowMinimum || error is WithdrawalError.SellBelowMinimum ->
                 WithdrawalFailure.BalanceChanged
             else -> WithdrawalFailure.PreSend

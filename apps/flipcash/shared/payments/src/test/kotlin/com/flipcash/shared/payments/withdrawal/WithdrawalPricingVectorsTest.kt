@@ -266,6 +266,14 @@ class WithdrawalPricingVectorsTest {
     }
 
     @Test
+    fun `an amount that is both over the ceiling and under the minimum reads as over`() {
+        val inputs = WithdrawalFundingInputs(CurrencyCode.USD, 2, 250_000, listOf(WithdrawalHolding.dollars(50_000)), Rational.fromRate(1.0)!!)
+        val plan = inputs.plan(100_000)
+        assertEquals(ExecutableStatus.OverCeiling, plan.status)
+        assertNull(plan.receiveMicros)
+    }
+
+    @Test
     fun `every pricing quantity`() = with(PricingVectors) {
         val cases = fixture.getJSONArray("pricing_quantities").objects()
         assertEquals(14, cases.size, "pricing_quantities changed; refresh the count")
@@ -275,9 +283,7 @@ class WithdrawalPricingVectorsTest {
             val held = case.getLong("held_token_quarks")
             val need = case.getLong("need_usdf_quarks")
             assertEquals(case.getLong("held_delivers_usdf_quarks"), market.netUsdMicros(held), "$name held")
-            val quarks = WithdrawalSellSizing.smallestQuantity(need, market, held)
-            assertEquals(case.longOrNull("token_quarks"), quarks, "$name quarks")
-            if (quarks == null) continue
+            val quarks = case.longOrNull("token_quarks") ?: continue
             assertEquals(case.longOrNull("delivered_usdf_quarks"), market.netUsdMicros(quarks), "$name delivered")
             val less = market.netUsdMicros(quarks - 1)
             assertEquals(case.longOrNull("one_quark_less_delivers_usdf_quarks"), less, "$name one quark less")

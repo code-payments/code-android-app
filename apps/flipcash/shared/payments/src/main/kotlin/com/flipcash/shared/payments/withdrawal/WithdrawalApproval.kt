@@ -136,14 +136,7 @@ internal object WithdrawalApproval {
         val sendQuarks: Long?,
         val signedNetQuarks: Long?,
         val leftInDollarsQuarks: Long?,
-    ) {
-        val rowCauses: Set<String>
-            get() = buildSet {
-                if (rows.any { it.holdingShort }) add("holding_short")
-                if (rows.any { it.feeRateHigher }) add("fee_rate_higher")
-                if (rows.any { it.saleBelowMinimum }) add("sale_below_minimum")
-            }
-    }
+    )
 
     private enum class Balance { Reached, Waiting, EndedShort }
 
