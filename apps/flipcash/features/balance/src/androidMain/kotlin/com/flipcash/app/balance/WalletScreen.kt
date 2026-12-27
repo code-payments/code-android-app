@@ -15,11 +15,10 @@ import com.flipcash.app.balance.internal.WalletScreen
 import com.flipcash.app.core.AppRoute
 import com.flipcash.app.core.extensions.openAsSheet
 import com.flipcash.app.core.tokens.TokenPurpose
-import com.flipcash.core.R
 import com.flipcash.app.tokens.ui.SelectTokenViewModel
 import com.flipcash.app.tokens.ui.HiltSelectTokenViewModel
-import com.getcode.manager.BottomBarAction
-import com.getcode.manager.BottomBarManager
+import com.flipcash.app.tokens.ui.showWithdrawBelowFee
+import com.getcode.util.resources.AndroidResources
 import com.getcode.navigation.core.LocalCodeNavigator
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.filterIsInstance
@@ -52,6 +51,7 @@ fun WalletScreen(
             viewModel,
             tokenViewModel,
             money = money,
+            onProcessingVisible = viewModel::showingProcessing,
             topBar = {
                 MoneyTitleBar(
                     profileAvatar = profileAvatar,
@@ -103,24 +103,9 @@ internal fun WithdrawBelowFeeTray(
         events
             .filterIsInstance<WalletViewModel.Event.PresentWithdrawBelowFee>()
             .onEach { event ->
-                BottomBarManager.showInfo(
-                    title = context.getString(R.string.title_withdrawBelowFee),
-                    message = context.getString(R.string.subtitle_withdrawBelowFee, event.fee),
-                    actions = listOf(
-                        BottomBarAction(
-                            text = context.getString(R.string.action_addMoney),
-                            testTag = "withdraw-below-fee-add-money",
-                            onClick = {
-                                dispatchEvent(WalletViewModel.Event.PresentMoneyDeposit(event.rate))
-                            },
-                        ),
-                        BottomBarAction(
-                            text = context.getString(R.string.action_notNow),
-                            style = BottomBarManager.BottomBarButtonStyle.Text,
-                            testTag = "withdraw-below-fee-not-now",
-                        ),
-                    ),
-                )
+                showWithdrawBelowFee(AndroidResources(context), event.fee) {
+                    dispatchEvent(WalletViewModel.Event.PresentMoneyDeposit(event.rate))
+                }
             }.launchIn(this)
     }
 }

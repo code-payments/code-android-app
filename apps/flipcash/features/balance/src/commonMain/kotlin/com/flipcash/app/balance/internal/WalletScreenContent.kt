@@ -52,9 +52,11 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.flipcash.app.cardexpand.CardExpansionController
 import com.flipcash.app.cardexpand.LocalCardExpansion
+import com.flipcash.app.tokens.WithdrawEntry
 import com.flipcash.app.core.AppRoute
 import com.getcode.opencode.model.financial.LocalFiat
 import com.getcode.opencode.model.financial.Rate
@@ -96,6 +98,7 @@ fun WalletScreen(
     viewModel: WalletViewModel,
     tokenViewModel: SelectTokenViewModel,
     money: Boolean = false,
+    onProcessingVisible: ((Long) -> AutoCloseable)? = null,
     topBar: @Composable () -> Unit = {},
 ) {
     val balanceState by viewModel.stateFlow.collectAsStateWithLifecycle()
@@ -105,6 +108,7 @@ fun WalletScreen(
         tokenState = tokenState,
         dispatchEvent = viewModel::dispatchEvent,
         money = money,
+        onProcessingVisible = onProcessingVisible,
         topBar = topBar,
     )
 }
@@ -120,6 +124,7 @@ internal fun WalletScreenContent(
     tokenState: SelectTokenViewModel.State,
     dispatchEvent: (WalletViewModel.Event) -> Unit,
     money: Boolean = false,
+    onProcessingVisible: ((Long) -> AutoCloseable)? = null,
     topBar: @Composable () -> Unit = {},
 ) {
     // Time-to-full-display for a logged-in launch. This tab is where the app lands, and the gate
@@ -159,6 +164,7 @@ internal fun WalletScreenContent(
                 tokenState = tokenState,
                 dispatchEvent = dispatchEvent,
                 money = money,
+                onProcessingVisible = onProcessingVisible,
                 listState = listState,
                 // The title row starts in the bar's own row, so the list is padded by the bar less it.
                 listTop = (barHeight - TabTitleDefaults.RowHeight).coerceAtLeast(0.dp),
@@ -181,6 +187,7 @@ private fun WalletBody(
     tokenState: SelectTokenViewModel.State,
     dispatchEvent: (WalletViewModel.Event) -> Unit,
     money: Boolean,
+    onProcessingVisible: ((Long) -> AutoCloseable)?,
     listState: LazyListState,
     listTop: Dp,
     listModifier: Modifier = Modifier,
@@ -308,6 +315,13 @@ private fun WalletBody(
                     withdrawEntry = balanceState.withdrawEntry,
                     dispatchEvent = dispatchEvent,
                 )
+                val startedAt = activity.processing?.startedAt?.toEpochMilliseconds()
+                if (startedAt != null && onProcessingVisible != null) {
+                    LifecycleResumeEffect(startedAt, onProcessingVisible) {
+                        val row = onProcessingVisible(startedAt)
+                        onPauseOrDispose { row.close() }
+                    }
+                }
                 MoneyActivitySection(
                     transactions = listedTransactions,
                     processing = activity.processing,
@@ -508,7 +522,7 @@ private fun WalletBody(
                             // One withdrawal at a time: inert until the last one has an end.
                             enabled = balanceState.canWithdraw,
                         ) {
-                            dispatchEvent(withdrawEvent(balanceState.withdrawEntry, tokenState.rate))
+                            withdrawEvent(balanceState.withdrawEntry, tokenState.rate)?.let(dispatchEvent)
                         }
                     }
                 }
@@ -609,7 +623,7 @@ private fun MoneyHeader(
                 modifier = Modifier.weight(1f),
                 enabled = canWithdraw,
             ) {
-                dispatchEvent(withdrawEvent(withdrawEntry, rate))
+                withdrawEvent(withdrawEntry, rate)?.let(dispatchEvent)
             }
         }
     }
@@ -710,8 +724,8 @@ private val SEE_MORE_GAP = 16.dp
  * below-the-fee tray when the money that can be withdrawn does not clear the fee. The flow gets no preselected
  * mint: Withdraw is v2's, which reads the balances itself.
  */
-internal fun withdrawEvent(entry: WithdrawEntry, rate: Rate): WalletViewModel.Event = when (entry) {
-    is WithdrawEntry.BelowFee -> WalletViewModel.Event.PresentWithdrawBelowFee(entry.fee, rate)
-    WithdrawEntry.Open, WithdrawEntry.NothingToWithdraw ->
-        WalletViewModel.Event.OpenScreen(AppRoute.Transfers.Withdrawal(preselectedMint = null))
-}
+internal fun withdrawEvent(entry: WithdrawEntry, rate: Rate): WalletViewModel.Event? =
+    entry.onTap(
+        open = { WalletViewModel.Event.OpenScreen(it) },
+        belowFee = { WalletViewModel.Event.PresentWithdrawBelowFee(it, rate) },
+    )

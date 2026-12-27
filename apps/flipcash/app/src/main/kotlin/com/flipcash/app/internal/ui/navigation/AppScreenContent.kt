@@ -95,7 +95,6 @@ import com.flipcash.app.transactions.TransactionHistoryScreen
 import com.flipcash.app.userflags.UserFlagsScreen
 import com.flipcash.app.userprofile.UpdateUserProfileFlowScreen
 import com.flipcash.app.withdrawal.WithdrawalFlowScreen
-import com.flipcash.app.withdrawal.v2.WithdrawFlowHost
 import com.getcode.navigation.AppNavHost
 import com.getcode.navigation.NonDismissableRoute
 import com.getcode.navigation.NonDraggableRoute
@@ -304,13 +303,7 @@ internal fun appEntryProvider(
         UsdcDepositRoute(purpose = key.purpose)
     }
     annotatedEntry<AppRoute.Transfers.Withdrawal> { key ->
-        // Money opens Withdraw with no currency chosen and gets the v2 flow. A currency's own Withdraw
-        // (Currency Info) names its mint and stays on the flow it has always had.
-        if (key.preselectedMint == null) {
-            WithdrawFlowHost()
-        } else {
-            WithdrawalFlowScreen(route = key, resultStateRegistry = resultStateRegistry)
-        }
+        WithdrawalFlowScreen(route = key, resultStateRegistry = resultStateRegistry)
     }
 }
 

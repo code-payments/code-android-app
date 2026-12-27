@@ -110,6 +110,7 @@ fun CurrencyInfoExpansion(
     // below — its collectors are set up once and its flatMapLatest chains cancel the previous mint's work
     // — so nothing accumulates.
     val viewModel = hiltViewModel<TokenInfoViewModel>()
+    ObserveDollarsEntry(viewModel, mint)
     val state by viewModel.stateFlow.collectAsStateWithLifecycle()
     LaunchedEffect(mint) {
         viewModel.dispatchEvent(TokenInfoViewModel.Event.OnMintProvided(mint, resetChartPeriod = true))

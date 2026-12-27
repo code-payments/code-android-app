@@ -27,10 +27,10 @@ import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
 /**
- * A pending swap the client can't decode could be a withdrawal to the destination, so neither route may go on
+ * A pending swap the client can't decode could be a withdrawal to the destination, so the executor cannot go on
  * as if the owner were clear. The listing goes through the shipped decode (`SwapService`, `SwapMetadataMapper`,
- * [OpenCodeWithdrawalTransport]); the rest of the transport is [FakeWithdrawalTransport], so what each route
- * sent can be counted. [LegacyWithdrawalGuardTest] covers the legacy route's check on its own.
+ * [OpenCodeWithdrawalTransport]); the rest of the transport is [FakeWithdrawalTransport], so what the executor
+ * sent can be counted.
  */
 class WithdrawalUndecodablePendingRouteTest {
 

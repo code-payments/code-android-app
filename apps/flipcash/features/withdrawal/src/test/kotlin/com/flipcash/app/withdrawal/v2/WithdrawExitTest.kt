@@ -2,6 +2,7 @@ package com.flipcash.app.withdrawal.v2
 
 import androidx.navigation3.runtime.NavKey
 import com.flipcash.app.core.AppRoute
+import com.getcode.solana.keys.Mint
 import org.junit.Test
 import kotlin.test.assertEquals
 
@@ -33,5 +34,15 @@ class WithdrawExitTest {
         top = AppRoute.Tabs.Wallet
         exit.leave()
         assertEquals(0, pops)
+    }
+
+    @Test
+    fun `leaving a restored Dollars withdrawal keeps its opener`() {
+        val opener = AppRoute.Token.Info(Mint.usdf)
+        val stack = mutableListOf<NavKey>(AppRoute.Tabs.Wallet, opener, AppRoute.Transfers.Withdrawal(Mint.usdf))
+        val exit = WithdrawExit(top = { stack.last() }, pop = { stack.removeAt(stack.lastIndex) })
+        exit.leave()
+        exit.leave()
+        assertEquals(opener, stack.last())
     }
 }

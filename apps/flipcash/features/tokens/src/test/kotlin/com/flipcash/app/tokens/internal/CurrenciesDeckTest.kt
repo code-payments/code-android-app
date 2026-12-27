@@ -3,6 +3,7 @@ package com.flipcash.app.tokens.internal
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -16,12 +17,18 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.navigation3.runtime.NavBackStack
+import androidx.navigation3.runtime.NavKey
 import com.flipcash.app.cardexpand.CardExpansionController
 import com.flipcash.app.core.AppRoute
 import com.flipcash.app.core.CurrencyShortcut
 import com.flipcash.app.core.tokens.TokenPurpose
 import com.flipcash.app.theme.FlipcashPreview
 import com.flipcash.app.tokens.CardExpandHostLayout
+import com.flipcash.app.tokens.TokenSelectScreen
+import com.getcode.navigation.core.CodeNavigator
+import com.getcode.navigation.core.EmptyCodeNavigator
+import com.getcode.navigation.core.LocalCodeNavigator
 import com.getcode.opencode.model.financial.CurrencyCode
 import com.getcode.opencode.model.financial.Fiat
 import com.getcode.opencode.model.financial.LocalFiat
@@ -73,8 +80,20 @@ class CurrenciesDeckTest {
     @Test
     fun `the other pickers keep the list`() {
         assertFalse(showsCurrencyDeck(TokenPurpose.Select))
-        assertFalse(showsCurrencyDeck(TokenPurpose.Withdraw))
         assertFalse(showsCurrencyDeck(TokenPurpose.Deposit))
+    }
+
+    @Test
+    fun `a restored withdrawal picker returns to the opener without starting a withdrawal`() {
+        val restored = AppRoute.Sheets.TokenSelection(TokenPurpose.Withdraw)
+        val stack = NavBackStack<NavKey>(AppRoute.Tabs.Wallet, restored)
+        val navigator = CodeNavigator(stack, EmptyCodeNavigator.resultStore, onRootReached = {})
+        composeRule.setContent {
+            CompositionLocalProvider(LocalCodeNavigator provides navigator) {
+                TokenSelectScreen(restored.purpose)
+            }
+        }
+        composeRule.runOnIdle { assertEquals(listOf<NavKey>(AppRoute.Tabs.Wallet), stack.toList()) }
     }
 
     @Test

@@ -1,6 +1,5 @@
 package com.flipcash.app.withdrawal
 
-import com.getcode.view.PaymentSuccessHoldDuration
 import com.getcode.view.holdPaymentSuccess
 import android.content.ClipboardManager
 import androidx.compose.foundation.text.input.TextFieldState
@@ -13,13 +12,12 @@ import com.flipcash.shared.transactionhistory.ActivityFeedCoordinator
 import com.flipcash.app.analytics.FlipcashAnalytics
 import com.flipcash.app.analytics.analytics
 import com.flipcash.app.core.extensions.onResult
+import com.flipcash.app.core.withdrawal.isDollarWithdrawal
 import com.flipcash.app.tokens.TokenCoordinator
 import com.flipcash.app.userflags.UserFlagsCoordinator
 import com.flipcash.features.withdrawal.R
 import com.flipcash.libs.coroutines.DispatcherProvider
 import com.flipcash.services.user.UserManager
-import com.flipcash.shared.payments.withdrawal.LegacyWithdrawalGuard
-import com.flipcash.shared.payments.withdrawal.blockedByPendingTransaction
 import com.flipcash.shared.amountentry.AmountEntryDelegate
 import com.flipcash.shared.amountentry.AmountEntryLabel
 import com.flipcash.shared.amountentry.AmountEntryStyle
@@ -27,7 +25,6 @@ import com.getcode.manager.BottomBarAction
 import com.getcode.manager.BottomBarManager
 import com.getcode.opencode.controllers.TransactionOperations
 import com.getcode.opencode.exchange.Exchange
-import com.getcode.opencode.internal.solana.model.SwapId
 import com.getcode.opencode.exchange.VerifiedFiat
 import com.getcode.opencode.exchange.VerifiedFiatCalculator
 import com.getcode.opencode.model.financial.Fiat
@@ -46,7 +43,6 @@ import com.getcode.view.BaseViewModel
 import com.getcode.view.LoadingSuccessState
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
@@ -82,7 +78,6 @@ internal class WithdrawalViewModel @Inject constructor(
     activityFeedCoordinator: ActivityFeedCoordinator,
     analytics: FlipcashAnalytics,
     private val tokenCoordinator: TokenCoordinator,
-    private val withdrawalGuard: LegacyWithdrawalGuard,
     dispatchers: DispatcherProvider,
 ) : BaseViewModel<WithdrawalViewModel.State, WithdrawalViewModel.Event>(
     initialState = State(),
@@ -187,8 +182,6 @@ internal class WithdrawalViewModel @Inject constructor(
         data object OnWithdraw : Event
         data object ConfirmWithdrawal : Event
         data object OnWithdrawalConfirmed : Event
-        data object ProceedWithWithdrawalViaSwapper : Event
-        data object ProceedWithWithdrawal : Event
         data object OnWithdrawSuccessful : Event
     }
 
@@ -243,19 +236,10 @@ internal class WithdrawalViewModel @Inject constructor(
                     exchange.observePreferredRate(),
                 ) { tokens, balance, rate ->
                     val token = tokens.find { it.address == tokenAddress } ?: return@combine null
-                    val tokenName = when (token.address) {
-                        Mint.usdc -> {
-                            resources.getString(R.string.displayName_usdc)
-                        }
-                        Mint.usdf -> {
-                            resources.getString(R.string.displayName_usdf)
-                        }
-                        else -> token.name
-                    }
                     TokenWithBalance(
                         token = token,
                         balance = balance.convertingTo(rate),
-                        displayName = tokenName,
+                        displayName = token.name,
                     )
                 }
             }.filterNotNull()
@@ -398,18 +382,6 @@ internal class WithdrawalViewModel @Inject constructor(
         eventFlow
             .filterIsInstance<Event.OnWithdrawalConfirmed>()
             .onEach { dispatchEvent(Event.UpdateWithdrawalState(loading = true)) }
-            .onEach {
-                // determine withdrawal method
-                if (stateFlow.value.token?.token?.address == Mint.usdf) {
-                    dispatchEvent(Event.ProceedWithWithdrawalViaSwapper)
-                } else {
-                    dispatchEvent(Event.ProceedWithWithdrawal)
-                }
-            }
-            .launchIn(viewModelScope)
-
-        eventFlow
-            .filterIsInstance<Event.ProceedWithWithdrawal>()
             .mapNotNull {
                 val token = stateFlow.value.token?.token
                 val amount = stateFlow.value.selectedAmount
@@ -419,7 +391,9 @@ internal class WithdrawalViewModel @Inject constructor(
                 val feeInUsd = stateFlow.value.feeAmount
 
                 val owner = userManager.accountCluster
-                if (token == null || resolvedDestination == null || owner == null || rawDestination == null) {
+                if (token == null || token.address.isDollarWithdrawal ||
+                    resolvedDestination == null || owner == null || rawDestination == null
+                ) {
                     dispatchEvent(Event.UpdateWithdrawalState(loading = false))
                     BottomBarManager.showError(
                         title = resources.getString(R.string.error_title_failedWithdrawal),
@@ -500,123 +474,6 @@ internal class WithdrawalViewModel @Inject constructor(
                 }
             )
             .launchIn(viewModelScope)
-
-        eventFlow
-            .filterIsInstance<Event.ProceedWithWithdrawalViaSwapper>()
-            .mapNotNull {
-                val token = stateFlow.value.token?.token
-                val amount = stateFlow.value.selectedAmount
-                val withdrawalChecks = stateFlow.value.destinationState.availability
-                val rawDestination = withdrawalChecks?.destination
-                val resolvedDestination = withdrawalChecks?.resolvedDestination
-                val feeInUsd = stateFlow.value.feeAmount
-
-                val owner = userManager.accountCluster
-                if (token == null || resolvedDestination == null || owner == null || rawDestination == null) {
-                    dispatchEvent(Event.UpdateWithdrawalState(loading = false))
-                    BottomBarManager.showError(
-                        title = resources.getString(R.string.error_title_failedWithdrawal),
-                        message = resources.getString(R.string.error_description_failedWithdrawal)
-                    )
-                    return@mapNotNull null
-                }
-
-                // Refresh balance from network before submitting to ensure
-                // the on-chain balance matches what we're about to withdraw.
-                tokenCoordinator.updateTokenAccount(token.address)
-
-                // underlyingTokenAmount.quarks are token quarks, not USD —
-                // convert back through the bonding curve for an apples-to-apples comparison.
-                val amountInUsd =
-                    Fiat.tokenBalance(amount.localFiat.underlyingTokenAmount.quarks, token)
-                val refreshedBalance = tokenCoordinator.balanceForToken(token)
-                if (amountInUsd > refreshedBalance) {
-                    dispatchEvent(Event.UpdateWithdrawalState(loading = false))
-                    BottomBarManager.showAlert(
-                        title = resources.getString(R.string.error_title_insufficientFunds),
-                        message = resources.getString(R.string.error_description_insufficientFunds)
-                    )
-                    return@mapNotNull null
-                }
-
-                val feeInMint = feeInUsd?.let { fee ->
-                    verifiedFiatCalculator.compute(
-                        amount = fee,
-                        token = token,
-                        balance = stateFlow.value.token!!.balance,
-                        rate = Rate.oneToOne,
-                    ).getOrElse {
-                        dispatchEvent(Event.UpdateWithdrawalState(loading = false))
-                        BottomBarManager.showAlert(
-                            title = resources.getString(R.string.error_title_staleRates),
-                            message = resources.getString(R.string.error_description_staleRates),
-                        )
-                        return@mapNotNull null
-                    }.localFiat.underlyingTokenAmount
-                }
-
-                val fee = feeInMint?.let {
-                    LocalFiat.fromUsd(
-                        usdf = it,
-                        rate = amount.localFiat.rate
-                    )
-                } ?: LocalFiat.fromUsd(0.00.toFiat(), rate = amount.localFiat.rate)
-
-                // A withdrawal already listed for this destination owner, from here or from the Money flow, blocks
-                // this one whatever its amount. Nothing is created, retried or adopted: once the listing clears
-                // the person confirms again. The list is only what awaits a client action, so this narrows the
-                // window between two withdrawals without closing it.
-                withdrawalGuard.check(owner, rawDestination).onFailure { error ->
-                    return@mapNotNull Result.failure<SwapId>(error)
-                }
-
-                transactionController.withdrawUsdf(
-                    amount = amount,
-                    owner = owner,
-                    destination = resolvedDestination,
-                    destinationOwner = rawDestination,
-                    fee = fee,
-                    // The session this confirmation started under, by instance: funding stops if it ends,
-                    // even when the same account signs in again.
-                    mayFund = { userManager.accountCluster === owner },
-                )
-            }.onResult(
-                onSuccess = {
-                    analytics.track(
-                        TransferEvents.withdrawal(AnalyticsState.SUCCESS, stateFlow.value.selectedAmount.localFiat.analytics, null)
-                    )
-                    viewModelScope.launch {
-                        coroutineScope {
-                            activityFeedCoordinator.fetchSinceLatest()
-                        }
-                        holdPaymentSuccess(
-                            show = { dispatchEvent(Event.UpdateWithdrawalState(success = true)) },
-                            release = { dispatchEvent(Event.OnWithdrawSuccessful) },
-                        )
-                    }
-                },
-                onError = {
-                    analytics.track(
-                        TransferEvents.withdrawal(AnalyticsState.FAILURE, stateFlow.value.selectedAmount.localFiat.analytics, it.analytics)
-                    )
-                    dispatchEvent(Event.UpdateWithdrawalState(loading = false))
-                    // A listed withdrawal to this owner, or a pending entry the list can't read, is a wait, not a
-                    // failure; a list that couldn't be fetched keeps the failed-withdrawal copy. Dismissing
-                    // returns to the amount screen: the person confirms again once it has cleared.
-                    if (it.blockedByPendingTransaction()) {
-                        BottomBarManager.showError(
-                            title = resources.getString(R.string.withdrawV2_pending_title),
-                            message = resources.getString(R.string.withdrawV2_pending_body),
-                        )
-                    } else {
-                        BottomBarManager.showError(
-                            title = resources.getString(R.string.error_title_failedWithdrawal),
-                            message = resources.getString(R.string.error_description_failedWithdrawal)
-                        )
-                    }
-                }
-            )
-            .launchIn(viewModelScope)
     }
 
 
@@ -624,13 +481,7 @@ internal class WithdrawalViewModel @Inject constructor(
         val updateStateForEvent: (Event) -> ((State) -> State) = { event ->
             when (event) {
                 is Event.OnMintSelected -> { state ->
-                    // if mint is USDC, store it as USDF
-                    val mint = if (event.mint == Mint.usdc) {
-                        Mint.usdf
-                    } else {
-                        event.mint
-                    }
-                    state.copy(selectedTokenAddress = mint)
+                    state.copy(selectedTokenAddress = event.mint)
                 }
                 is Event.OnTokenUpdated -> { state -> state.copy(token = event.token) }
 
@@ -638,8 +489,6 @@ internal class WithdrawalViewModel @Inject constructor(
                     state.copy(feeAmount = event.fee)
                 }
 
-                Event.ProceedWithWithdrawal,
-                Event.ProceedWithWithdrawalViaSwapper,
                 Event.OnLearnAboutFee,
                 Event.OnWithdrawalTooSmall,
                 Event.ConfirmWithdrawal,

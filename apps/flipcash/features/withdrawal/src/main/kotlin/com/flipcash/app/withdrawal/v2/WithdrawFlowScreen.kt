@@ -72,8 +72,8 @@ private sealed interface FlowStep {
 }
 
 /**
- * Amount, address, review and receipt as one flow (D2/D3). Money's Withdraw opens it through [WithdrawFlowHost]
- * (D4). [onExit] leaves Withdraw for Money.
+ * Amount, address, review and receipt as one flow (D2/D3). [WithdrawFlowHost] supplies [onExit]
+ * to return to the page that opened Withdraw.
  */
 @Composable
 internal fun WithdrawFlowScreen(

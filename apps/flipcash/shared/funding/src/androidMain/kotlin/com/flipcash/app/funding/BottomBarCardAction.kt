@@ -17,6 +17,8 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import com.getcode.manager.BottomBarAction
 import com.getcode.theme.CodeTheme
+import com.getcode.ui.components.button.FlipcashButtonDefaults
+import com.getcode.ui.components.button.FlipcashButtonStyle
 
 /**
  * A card row for a [com.getcode.manager.BottomBarManager] sheet: title, subtitle and a trailing
@@ -33,13 +35,16 @@ fun bottomBarCardAction(
     @DrawableRes darkIconRes: Int? = null,
     tintIcon: Boolean = true,
     testTag: String? = null,
+    enabled: Boolean = true,
     onClick: () -> Unit,
 ): BottomBarAction = BottomBarAction(
     text = AnnotatedString(title),
     inlineContentMap = emptyMap(),
     testTag = testTag,
+    enabled = enabled,
     onClick = onClick,
     content = {
+        val disabled = if (enabled) null else FlipcashButtonDefaults.colors(FlipcashButtonStyle.Subtle).disabledContentColor
         Column(
             modifier = Modifier.weight(1f),
             verticalArrangement = Arrangement.spacedBy(2.dp),
@@ -47,12 +52,12 @@ fun bottomBarCardAction(
             Text(
                 text = title,
                 style = CodeTheme.typography.textMedium,
-                color = CodeTheme.colors.textMain,
+                color = disabled ?: CodeTheme.colors.textMain,
             )
             Text(
                 text = subtitle,
                 style = CodeTheme.typography.textSmall,
-                color = CodeTheme.colors.textSecondary,
+                color = disabled ?: CodeTheme.colors.textSecondary,
             )
         }
         if (tintIcon) {
@@ -60,7 +65,7 @@ fun bottomBarCardAction(
             Icon(
                 modifier = Modifier.size(32.dp),
                 painter = painterResource(iconRes),
-                tint = CodeTheme.colors.textMain,
+                tint = disabled ?: CodeTheme.colors.textMain,
                 contentDescription = null,
             )
         } else {

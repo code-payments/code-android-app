@@ -12,7 +12,8 @@ import com.flipcash.shared.transactionhistory.TransactionListItem
 import com.flipcash.shared.transactionhistory.TransactionRouter
 import com.flipcash.app.funding.PurchaseMethodController
 import com.flipcash.app.tokens.TokenCoordinator
-import com.flipcash.app.tokens.toMoneyPurpose
+import com.flipcash.app.tokens.WithdrawEntry
+import com.flipcash.app.tokens.moneyDepositRoutes
 import com.flipcash.app.tokens.WalletReveal
 import com.flipcash.app.tokens.WalletRevealCoordinator
 import com.flipcash.app.userflags.UserFlagsCoordinator
@@ -21,23 +22,17 @@ import com.flipcash.services.user.AuthState
 import com.flipcash.services.user.UserManager
 import com.flipcash.libs.coroutines.DispatcherProvider
 import com.getcode.opencode.model.financial.Rate
-import com.getcode.utils.TraceType
-import com.getcode.utils.trace
 import com.getcode.view.BaseViewModel
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.onEach
-import kotlinx.coroutines.withTimeoutOrNull
 import javax.inject.Inject
-import kotlin.time.Duration.Companion.seconds
 
 /**
  * Shared wallet-tab view model. Android injects it through [HiltWalletViewModel]; desktop builds it
@@ -101,7 +96,7 @@ open class WalletViewModel @Inject constructor(
 
         /** One withdrawal at a time, and not with nothing to withdraw. */
         val canWithdraw: Boolean
-            get() = processingWithdrawal == null && withdrawEntry != WithdrawEntry.NothingToWithdraw
+            get() = processingWithdrawal == null && withdrawEntry.enabled
 
         /**
          * Whether the Add Money row is drawn: money has not been added, and that is known.
@@ -218,20 +213,9 @@ open class WalletViewModel @Inject constructor(
 
         eventFlow
             .filterIsInstance<Event.PresentMoneyDeposit>()
-            // Only the wait on the flags is replaceable: a second tap while it runs takes over, so
-            // one route opens. Everything after it runs to completion, so a tap while the deposit
-            // options are open doesn't cancel them.
-            .mapLatest { event -> event.rate to purchaseMethodController.awaitCoinbaseOnRampOn() }
-            .mapNotNull { (rate, onRampOn) ->
+            .map { it.rate }
+            .moneyDepositRoutes(purchaseMethodController, popToRoot = true) {
                 analytics.track(AddMoneyEvents.opened(AddMoneySource.BALANCE))
-                if (onRampOn) {
-                    // Where the Coinbase onramp is offered, Add Money keeps the deposit options.
-                    purchaseMethodController.presentDepositOptions(popToRoot = true)
-                } else {
-                    // No onramp: Deposit USDC directly. A rate that can't be written as a fraction
-                    // opens it in USD at 1:1 rather than the picker.
-                    AppRoute.Transfers.DepositUsdc(rate.toMoneyPurpose())
-                }
             }
             .onEach { route -> dispatchEvent(Event.OpenScreen(route)) }
             .launchIn(viewModelScope)
@@ -307,45 +291,4 @@ open class WalletViewModel @Inject constructor(
             }
         }
     }
-}
-
-/**
- * How long Add Money waits for the onramp eligibility to settle before routing as if it were off.
- * Same bound as the messenger's `StartChattingPayer`, which sits in a module this one can't depend on.
- */
-private val ONRAMP_SETTLE_TIMEOUT = 5.seconds
-
-/**
- * Whether the Coinbase onramp is on, once the user flags have loaded. [PurchaseMethodState.coinbaseOnRampAvailable]
- * is false until then, so reading it straight away would send a user whose onramp is on to Deposit USDC.
- * An answer that never arrives routes as off, and is traced.
- */
-private suspend fun PurchaseMethodController.awaitCoinbaseOnRampOn(): Boolean {
-    val settled = withTimeoutOrNull(ONRAMP_SETTLE_TIMEOUT) {
-        state.first { it.coinbaseOnRampSettled }
-    }
-    if (settled == null) {
-        trace(
-            tag = "OnRamp",
-            message = "Onramp eligibility did not settle within $ONRAMP_SETTLE_TIMEOUT; routing as off",
-            type = TraceType.Error,
-        )
-        return false
-    }
-    return !settled.coinbaseOnRampOff && settled.coinbaseOnRampAvailable
-}
-
-/**
- * What Withdraw does on Money, from the money that can be withdrawn now (not what is held in currencies a
- * new withdrawal may not draw on while mixed withdrawals are paused).
- */
-sealed interface WithdrawEntry {
-    /** There is money past the fee, or it cannot be read: Withdraw opens the flow, which says what is wrong. */
-    data object Open : WithdrawEntry
-
-    /** Nothing can be withdrawn in any currency (1.1a): Withdraw is a disabled secondary and Add Money stays primary. */
-    data object NothingToWithdraw : WithdrawEntry
-
-    /** Something, but no more than [fee], the flat fee as the review writes it: Withdraw opens a tray instead (1.1b). */
-    data class BelowFee(val fee: String) : WithdrawEntry
 }

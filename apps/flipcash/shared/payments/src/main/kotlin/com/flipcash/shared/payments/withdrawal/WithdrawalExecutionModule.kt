@@ -1,10 +1,13 @@
 package com.flipcash.shared.payments.withdrawal
 
+import com.flipcash.app.tokens.WithdrawEntry
 import dagger.Binds
 import dagger.Module
+import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.components.SingletonComponent
 import javax.inject.Singleton
+import kotlinx.coroutines.flow.Flow
 
 @Module
 @InstallIn(SingletonComponent::class)
@@ -22,4 +25,10 @@ internal abstract class WithdrawalExecutionModule {
 
     @Binds
     abstract fun bindWithdrawalClock(impl: SystemWithdrawalClock): WithdrawalClock
+
+    companion object {
+        @Provides
+        fun withdrawEntry(funding: WithdrawalFunding, withdrawals: WithdrawSubmission): Flow<WithdrawEntry> =
+            observeWithdrawEntry(funding, withdrawals)
+    }
 }

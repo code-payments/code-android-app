@@ -16,7 +16,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.flipcash.app.cardexpand.CardExpansionController
 import com.flipcash.app.core.AppRoute
 import com.flipcash.app.core.AppRoute.Transfers.Deposit
-import com.flipcash.app.core.AppRoute.Transfers.Withdrawal
 import com.flipcash.app.core.tokens.TokenInfoEntry
 import com.flipcash.app.core.tokens.TokenPurpose
 import com.flipcash.app.tokens.internal.CurrenciesContent
@@ -44,6 +43,13 @@ fun TokenSelectScreen(
     loadingMint: Mint? = null,
 ) {
     val navigator = LocalCodeNavigator.current
+    // A saved withdrawal picker predates the shared Money and Dollars entry checks.
+    if (purpose == TokenPurpose.Withdraw) {
+        LaunchedEffect(navigator.lastItem) {
+            if (navigator.lastItem == AppRoute.Sheets.TokenSelection(purpose)) navigator.pop()
+        }
+        return
+    }
     val viewModel = hiltViewModel<HiltSelectTokenViewModel>()
 
     val topBar: @Composable (Modifier) -> Unit = { modifier ->
@@ -121,19 +127,8 @@ fun TokenSelectScreen(
                     // screen is the card deck, which opens a currency in place and never lands here;
                     // this push is the plain list's way into a currency.
                     TokenPurpose.Balance -> navigator.push(AppRoute.Token.Info(it, TokenInfoEntry.Currencies))
-                    is TokenPurpose.Select -> Unit
-                    TokenPurpose.Withdraw -> {
-                        navigator.push(Withdrawal())
-                    }
-
-                    TokenPurpose.Deposit -> {
-                        navigator.push(Deposit())
-                    }
-
-                    is TokenPurpose.LaunchFunding -> Unit
-                    is TokenPurpose.Swap -> Unit
-                    is TokenPurpose.ConvertDestination -> Unit
-                    is TokenPurpose.BuyFunding -> Unit
+                    TokenPurpose.Deposit -> navigator.push(Deposit())
+                    else -> Unit
                 }
             }.launchIn(this)
     }

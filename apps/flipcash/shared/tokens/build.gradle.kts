@@ -18,6 +18,7 @@ kotlin {
 
     sourceSets {
         commonMain.dependencies {
+            implementation(project(":apps:flipcash:shared:funding"))
             implementation(libs.jetbrains.compose.foundation)
             implementation(libs.jetbrains.compose.ui)
             implementation(libs.jetbrains.compose.animation)
@@ -55,7 +56,6 @@ kotlin {
             implementation(libs.bundles.haze)
 
             implementation(project(":apps:flipcash:shared:amount-entry"))
-            implementation(project(":apps:flipcash:shared:funding"))
             implementation(project(":apps:flipcash:shared:transaction-history"))
             implementation(project(":apps:flipcash:shared:analytics"))
             implementation(project(":apps:flipcash:shared:featureflags"))

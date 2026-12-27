@@ -33,7 +33,6 @@ class TokenSelectTitleTest {
     @Test
     fun `pickers keep Select Currency`() {
         assertEquals("Select Currency", title(TokenPurpose.Select))
-        assertEquals("Select Currency", title(TokenPurpose.Withdraw))
         assertEquals("Select Currency", title(TokenPurpose.Deposit))
     }
 

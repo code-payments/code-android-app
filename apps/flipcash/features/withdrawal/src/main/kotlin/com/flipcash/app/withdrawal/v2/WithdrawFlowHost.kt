@@ -8,8 +8,7 @@ import com.getcode.navigation.core.LocalCodeNavigator
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Withdraw v2 as a destination of the app's own navigation, opened by the Money actions
- * ([AppRoute.Transfers.Withdrawal] with no preselected currency). MainActivity already provides the theme,
+ * Withdraw v2 for Money and Dollars, including restored reserve routes. MainActivity provides the theme,
  * the system settings and the tray host, so this adds nothing around [WithdrawFlowScreen].
  *
  * Leaving pops this one entry, so Done, back, close and a blocked entry all land on whatever opened it.
@@ -26,7 +25,7 @@ fun WithdrawFlowHost() {
 /**
  * The flow asks to leave from several places (Done, back, a refused first read, an earlier withdrawal). Each
  * ask after the first, or after Withdraw is no longer the top entry, changes nothing: a second pop would
- * take Money with it.
+ * take the opener with it.
  */
 internal class WithdrawExit(
     private val top: () -> NavKey?,

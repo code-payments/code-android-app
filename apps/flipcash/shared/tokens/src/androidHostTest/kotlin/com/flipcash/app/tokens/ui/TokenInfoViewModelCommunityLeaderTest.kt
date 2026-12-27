@@ -109,6 +109,7 @@ class TokenInfoViewModelCommunityLeaderTest {
     }
 
     private fun TestScope.viewModel() = TokenInfoViewModel(
+        withdrawEntry = kotlinx.coroutines.flow.flowOf(com.flipcash.app.tokens.WithdrawEntry.Open),
         accountController = accountController,
         tokenCoordinator = tokenCoordinator,
         exchange = exchange,
