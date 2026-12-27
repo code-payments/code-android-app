@@ -152,19 +152,17 @@ class TokenInfoViewModel @Inject constructor(
         data object Exit : Event
     }
 
-    // Only Dollars needs the withdrawal balance and the signed-in account's pending attempt.
-    private val dollarsEntry = stateFlow
-        .map { it.mint?.isDollarWithdrawal == true }
-        .distinctUntilChanged()
-        .flatMapLatest { dollars -> if (dollars) withdrawEntry else flowOf(null) }
+    // Both currency presentations collect while resumed. The wallet overlay reuses its view model
+    // after closing, so the view model lifetime alone would keep the account lookup running.
+    val dollarsEntry = withdrawEntry
         .flowOn(dispatchers.Default)
-        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(replayExpirationMillis = 0), WithdrawEntry.Open)
 
     init {
         eventFlow
             .filterIsInstance<Event.PresentMoneyDeposit>()
             .map { it.rate }
-            .moneyDepositRoutes(purchaseMethodController) {
+            .moneyDepositRoutes(purchaseMethodController, popToRoot = false) {
                 analytics.track(AddMoneyEvents.opened(AddMoneySource.BALANCE))
             }
             .onEach { dispatchEvent(Event.OpenScreen(it)) }
@@ -500,11 +498,12 @@ class TokenInfoViewModel @Inject constructor(
                         subtitle = resources.getString(R.string.subtitle_moreWithdraw, name),
                         iconRes = R.drawable.ic_menu_withdraw,
                         testTag = "more_action_withdraw",
+                        enabled = !mint.isDollarWithdrawal || dollarsEntry.value.enabled,
                         onClick = {
                             analytics.trackMoreOptionPicked(MoreRow.Withdraw, mint)
                             withdraw(mint)
                         },
-                    ).copy(enabled = !mint.isDollarWithdrawal || dollarsEntry.value?.enabled == true)
+                    )
                     MoreRow.Deposit -> bottomBarCardAction(
                         title = resources.getString(R.string.action_deposit),
                         subtitle = resources.getString(R.string.subtitle_moreDeposit, name),
@@ -533,10 +532,10 @@ class TokenInfoViewModel @Inject constructor(
         }
 
         // The account may have started a withdrawal since More opened.
-        dollarsEntry.value?.onTap(
+        dollarsEntry.value.onTap(
             open = { dispatchEvent(Event.OpenScreen(it)) },
             belowFee = { fee ->
-                val rate = stateFlow.value.balance.rate
+                val rate = exchange.preferredRate
                 showWithdrawBelowFee(resources, fee) { dispatchEvent(Event.PresentMoneyDeposit(rate)) }
             },
         )

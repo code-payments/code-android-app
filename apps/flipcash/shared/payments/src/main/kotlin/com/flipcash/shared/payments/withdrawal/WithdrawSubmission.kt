@@ -19,8 +19,10 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.flow.first
@@ -28,6 +30,8 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.shareIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -144,24 +148,38 @@ class WithdrawSubmission @Inject constructor(
         swipedAtMillis: Long,
     ): WithdrawalOutcome = executor.submit(authorization, owner, swipedAtMillis).also { report(owner, it) }
 
-    /**
-     * The signed-in account's withdrawal that has no end yet, for Money, and null when there is none. While it
-     * is collected and no swipe is running, the withdrawal is looked up until it ends. Never submits: what a
-     * killed process left is only read.
-     */
+    // A flow may outlive its session or overlap the next flow during a navigation transition.
+    private val openFlows = MutableStateFlow(0)
+
+    /** The withdrawal flow owns status checks until the entire v2 route closes or the account changes. */
+    fun pauseEntryPolling(owner: AccountCluster, flowScope: CoroutineScope) {
+        flowScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            openFlows.update { it + 1 }
+            try {
+                userManager.state.first { it.cluster !== owner }
+            } finally {
+                openFlows.update { it - 1 }
+            }
+        }
+    }
+
+    /** Money's processing row and both entry checks share one lookup loop for the signed-in account. */
     @OptIn(ExperimentalCoroutinesApi::class)
     val unresolved: Flow<UnresolvedWithdrawal?> = userManager.state
         .map { it.cluster }
         .distinctUntilChangedBy { it?.withdrawalAccount }
         .flatMapLatest { owner -> if (owner == null) flowOf(null) else unresolved(owner) }
         .distinctUntilChanged()
+        .shareIn(scope, SharingStarted.WhileSubscribed(replayExpirationMillis = 0), replay = 1)
 
     private fun unresolved(owner: AccountCluster): Flow<UnresolvedWithdrawal?> = channelFlow {
         val own = held.map { it.of(owner.withdrawalAccount) }
         launch { own.collect { send(it?.item) } }
-        own.map { it?.running == true }.distinctUntilChanged().collectLatest { running ->
-            if (!running) while (lookUp(owner)) delay(LOOK_UP_EVERY_MILLIS)
-        }
+        combine(own, openFlows) { attempt, flows -> attempt?.running != true && flows == 0 }
+            .distinctUntilChanged()
+            .collectLatest { poll ->
+                if (poll) while (openFlows.value == 0 && lookUp(owner)) delay(LOOK_UP_EVERY_MILLIS)
+            }
     }
 
     /** One look at [owner]'s withdrawal for Money. True while it has no end. */
@@ -169,7 +187,7 @@ class WithdrawSubmission @Inject constructor(
         val shown = held.value.of(owner.withdrawalAccount) != null
         val outcome = attempting({ reconcile(owner) }) { return true }
         // Its Processing row goes with this. Without one, nobody has been shown anything about it.
-        if (shown) seen(owner, outcome)
+        if (shown && openFlows.value == 0) seen(owner, outcome)
         return outcome.isUnresolved
     }
 

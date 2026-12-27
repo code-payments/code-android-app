@@ -93,6 +93,89 @@ class WithdrawLifetimeTest {
     }
 
     @Test
+    fun `while v2 is open only Check Status can read the failure and its cause`() = runTest {
+        holdDollars()
+        transport.withdrawScripts += Submit.Accept(Await.Hang)
+        val process = Process(this)
+        val shown = money(process)
+        money(process)
+        val flow = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+        process.submission.pauseEntryPolling(owner, flow)
+        var id = ""
+        assertIs<WithdrawalOutcome.Pending>(process.submission.swipe { id = it }.getOrThrow())
+        runCurrent()
+        transport.events.clear()
+        transport.fail(transport.withdrawals.single().swapId)
+        advanceTimeBy(30_001)
+        assertNotNull(shown.last())
+        assertFalse("swap" in transport.events)
+        assertTrue(events.isEmpty())
+        val failed = assertIs<WithdrawalOutcome.Failed>(process.submission.checkStatus(owner, id))
+        assertNotNull(failed.cause)
+        flow.cancel()
+        process.kill()
+    }
+
+    @Test
+    fun `a closing flow resumes entry polling only after the last overlapping flow leaves`() = runTest {
+        holdDollars()
+        transport.withdrawScripts += Submit.Accept(Await.Hang)
+        val process = Process(this)
+        val shown = money(process)
+        val flows = List(2) { CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler)) }
+        flows.forEach { process.submission.pauseEntryPolling(owner, it) }
+        assertIs<WithdrawalOutcome.Pending>(process.submission.swipe().getOrThrow())
+        transport.finalize(transport.withdrawals.single().swapId)
+        flows.first().cancel()
+        advanceTimeBy(30_001)
+        assertNotNull(shown.last())
+        flows.last().cancel()
+        runCurrent()
+        assertNull(shown.last())
+        assertEquals(1, events.size)
+        process.kill()
+    }
+
+    @Test
+    fun `signing out drops the old flow pause even before its view model clears`() = runTest {
+        holdDollars()
+        transport.withdrawScripts += Submit.Accept(Await.Hang)
+        val process = Process(this)
+        val shown = money(process)
+        process.submission.pauseEntryPolling(owner, backgroundScope)
+        assertIs<WithdrawalOutcome.Pending>(process.submission.swipe().getOrThrow())
+        runCurrent()
+        assertNotNull(shown.last())
+        signIn(null)
+        runCurrent()
+        assertNull(shown.last())
+        transport.finalize(transport.withdrawals.single().swapId)
+        signIn(owner)
+        runCurrent()
+        assertNull(shown.last())
+        assertEquals(1, events.size)
+        process.kill()
+    }
+
+    @Test
+    fun `Money and Dollars share one lookup per interval for the same pending withdrawal`() = runTest {
+        holdDollars()
+        transport.withdrawScripts += Submit.Accept(Await.Hang)
+        val process = Process(this)
+        assertIs<WithdrawalOutcome.Pending>(process.submission.swipe().getOrThrow())
+        val first = money(process)
+        runCurrent()
+        val second = money(process)
+        runCurrent()
+        assertNotNull(first.last())
+        assertEquals(first.last(), second.last())
+        transport.events.clear()
+        advanceTimeBy(10_001)
+        assertEquals(1, transport.events.count { it == "swap" })
+        process.kill()
+    }
+
+    @Test
     fun `leaving during the sale lets the approved send go out once, and Money follows it to its end`() = runTest {
         holdMixed()
         val sale = CompletableDeferred<Unit>()

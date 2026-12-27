@@ -87,6 +87,7 @@ class WithdrawFlowLiveFundingTest {
         }
     }
     private val submission = mockk<WithdrawSubmission> {
+        every { pauseEntryPolling(any(), any()) } returns Unit
         every { availability() } returns WithdrawalAvailability.DollarsOnly
         coEvery { blocks(any()) } returns false
         coEvery { withdraw(any(), any(), any(), any(), any()) } coAnswers {

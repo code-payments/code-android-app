@@ -30,7 +30,10 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.res.stringResource
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import com.flipcash.analytics.Button
 import com.flipcash.analytics.TokenInfoSource
 import com.flipcash.analytics.events.ButtonEvents
@@ -43,6 +46,7 @@ import com.flipcash.app.core.tokens.TokenInfoEntry
 import com.flipcash.app.core.tokens.TokenInfoPresentation
 import com.flipcash.app.core.tokens.TokenInfoSwapOutcome
 import com.flipcash.app.core.tokens.afterSwap
+import com.flipcash.app.core.withdrawal.isDollarWithdrawal
 import com.flipcash.app.tokens.internal.TokenInfoScreen
 import com.flipcash.app.tokens.internal.components.info.CurrencyInfoTitlePill
 import com.flipcash.app.tokens.ui.TokenInfoViewModel
@@ -62,10 +66,21 @@ import com.getcode.ui.core.scaled
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.rememberHazeState
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
+
+/** Keep the More action current only while the Dollars screen or card is in front. */
+@Composable
+internal fun ObserveDollarsEntry(viewModel: TokenInfoViewModel, mint: Mint) {
+    if (!mint.isDollarWithdrawal) return
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(viewModel, lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) { viewModel.dollarsEntry.collect() }
+    }
+}
 
 @Composable
 fun TokenInfoScreen(
@@ -75,6 +90,7 @@ fun TokenInfoScreen(
     val navigator = LocalCodeNavigator.current
     val analytics = rememberAnalytics()
     val viewModel = hiltViewModel<TokenInfoViewModel>()
+    ObserveDollarsEntry(viewModel, mint)
     val state by viewModel.stateFlow.collectAsStateWithLifecycle()
 
     val listState = rememberLazyListState()

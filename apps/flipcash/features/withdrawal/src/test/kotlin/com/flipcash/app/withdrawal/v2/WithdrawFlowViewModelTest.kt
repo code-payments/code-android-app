@@ -1,5 +1,6 @@
 package com.flipcash.app.withdrawal.v2
 
+import androidx.lifecycle.viewModelScope
 import com.flipcash.services.user.UserManager
 import com.flipcash.shared.payments.withdrawal.WithdrawSubmission
 import com.flipcash.shared.payments.withdrawal.WithdrawalAuthorization
@@ -14,6 +15,7 @@ import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.verify
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -53,6 +55,7 @@ class WithdrawFlowViewModelTest {
         coEvery { authorize(any(), any(), any(), any(), any()) } answers { authorized }
     }
     private val submission = mockk<WithdrawSubmission> {
+        every { pauseEntryPolling(any(), any()) } returns Unit
         every { availability() } returns WithdrawalAvailability.DollarsOnly
         coEvery { blocks(any()) } returns false
         coEvery { withdraw(any(), any(), any(), any(), any()) } coAnswers {
@@ -125,6 +128,7 @@ class WithdrawFlowViewModelTest {
         val vm = viewModel()
         runCurrent()
         assertFalse(vm.blocked.value)
+        verify(exactly = 1) { submission.pauseEntryPolling(owner, vm.viewModelScope) }
         coVerify(exactly = 1) { submission.blocks(owner) }
     }
 

@@ -15,6 +15,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 /** Add Money from Money itself or from the withdrawal fee tray. */
 fun Flow<Rate>.moneyDepositRoutes(
     purchaseMethodController: PurchaseMethodController,
+    popToRoot: Boolean,
     onOpen: () -> Unit,
 ): Flow<AppRoute> = this
     // Only the wait on the flags is replaceable: a second tap while it runs takes over, so
@@ -25,7 +26,7 @@ fun Flow<Rate>.moneyDepositRoutes(
         onOpen()
         if (onRampOn) {
             // Where the Coinbase onramp is offered, Add Money keeps the deposit options.
-            purchaseMethodController.presentDepositOptions(popToRoot = true)
+            purchaseMethodController.presentDepositOptions(popToRoot = popToRoot)
         } else {
             // No onramp: Deposit USDC directly. A rate that can't be written as a fraction
             // opens it in USD at 1:1 rather than the picker.

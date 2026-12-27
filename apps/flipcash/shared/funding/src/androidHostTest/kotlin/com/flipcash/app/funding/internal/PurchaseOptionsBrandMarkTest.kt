@@ -1,6 +1,14 @@
 package com.flipcash.app.funding.internal
 
 import androidx.compose.foundation.layout.Row
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.text.TextLayoutResult
+import com.flipcash.app.funding.bottomBarCardAction
+import com.getcode.ui.components.button.FlipcashButtonDefaults
+import com.getcode.ui.components.button.FlipcashButtonStyle
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.junit4.createComposeRule
 import com.flipcash.app.funding.DrawableResKey
@@ -39,6 +47,24 @@ class PurchaseOptionsBrandMarkTest {
     fun `dark appearance draws the white-lettered Google Pay mark`() {
         setDebitCardRow(FlipcashDarkColors)
         assertBrandMark(R.drawable.ic_google_pay_brand_mark)
+    }
+
+    @Test
+    fun `disabled withdrawal card uses the same label color as Money for both lines`() {
+        val card = bottomBarCardAction("Withdraw", "Details", R.drawable.ic_google_pay, enabled = false) {}
+        var expected = Color.Unspecified
+        composeTestRule.setContent {
+            DesignSystem(colorScheme = FlipcashDarkColors) {
+                expected = FlipcashButtonDefaults.colors(FlipcashButtonStyle.Subtle).disabledContentColor
+                Row { card.content!!.invoke(this) }
+            }
+        }
+        for (label in listOf("Withdraw", "Details")) {
+            val layouts = mutableListOf<TextLayoutResult>()
+            composeTestRule.onNodeWithText(label).fetchSemanticsNode().config
+                .getOrNull(SemanticsActions.GetTextLayoutResult)?.action?.invoke(layouts)
+            kotlin.test.assertEquals(expected, layouts.single().layoutInput.style.color, label)
+        }
     }
 
     private fun setDebitCardRow(colors: ColorScheme) {

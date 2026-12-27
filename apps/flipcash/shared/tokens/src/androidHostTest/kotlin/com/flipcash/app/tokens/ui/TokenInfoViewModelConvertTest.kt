@@ -6,11 +6,14 @@ import com.flipcash.app.analytics.analytics
 import com.flipcash.analytics.CurrencyInfoMoreOption
 import com.flipcash.app.core.MainCoroutineRule
 import com.flipcash.app.core.dispatchers.TestDispatchers
+import com.flipcash.app.funding.PurchaseMethodState
+import com.flipcash.app.tokens.toMoneyPurpose
 import com.flipcash.app.funding.PurchaseMethodController
 import com.flipcash.app.shareable.ShareSheetController
 import com.flipcash.app.tokens.TokenCoordinator
 import com.flipcash.app.tokens.WithdrawEntry
 import com.flipcash.app.core.AppRoute
+import com.flipcash.app.core.withdrawal.isDollarWithdrawal
 import com.flipcash.app.core.tokens.SwapPurpose
 import com.flipcash.shared.transactionhistory.ActivityFeedCoordinator
 import com.getcode.manager.BottomBarManager
@@ -25,11 +28,14 @@ import com.getcode.opencode.model.financial.TokenResult
 import com.getcode.opencode.model.financial.TokenWithBalance
 import com.getcode.solana.keys.Mint
 import com.getcode.util.resources.FakeResourceHelper
+import io.mockk.coVerify
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
@@ -63,6 +69,7 @@ class TokenInfoViewModelConvertTest {
     private val analytics = RecordingAnalytics()
     private val balances = MutableStateFlow<List<TokenWithBalance>>(emptyList())
 
+    private val purchases = mockk<PurchaseMethodController>(relaxed = true)
     private val withdrawal = MutableStateFlow<WithdrawEntry>(WithdrawEntry.Open)
     private val other = Mint(ByteArray(32) { 2 }.toList())
 
@@ -98,15 +105,19 @@ class TokenInfoViewModelConvertTest {
         BottomBarManager.clear()
     }
 
-    private fun TestScope.openToken(mint: Mint): TokenInfoViewModel {
+    private fun TestScope.openToken(
+        mint: Mint,
+        entries: Flow<WithdrawEntry> = withdrawal,
+        resumed: Boolean = true,
+    ): TokenInfoViewModel {
         val vm = TokenInfoViewModel(
-            withdrawEntry = withdrawal,
+            withdrawEntry = entries,
             accountController = accountController,
             tokenCoordinator = tokenCoordinator,
             exchange = exchange,
             shareController = mockk<ShareSheetController>(relaxed = true),
             resources = FakeResourceHelper(),
-            purchaseMethodController = mockk<PurchaseMethodController>(relaxed = true),
+            purchaseMethodController = purchases,
             feedCoordinator = mockk<ActivityFeedCoordinator>(relaxed = true),
             communityController = mockk<com.flipcash.services.controllers.CommunityController> {
                 io.mockk.coEvery { getCommunity(any()) } returns Result.failure(Throwable("none"))
@@ -114,6 +125,7 @@ class TokenInfoViewModelConvertTest {
             analytics = analytics,
             dispatchers = TestDispatchers(testScheduler),
         )
+        if (resumed && mint.isDollarWithdrawal) vm.dollarsEntry.launchIn(backgroundScope)
         vm.dispatchEvent(TokenInfoViewModel.Event.OnMintProvided(mint))
         advanceUntilIdle()
         return vm
@@ -230,6 +242,29 @@ class TokenInfoViewModelConvertTest {
     }
 
     @Test
+    fun `Dollars opens v2 before the first entry update just like Money`() = runTest(mainCoroutineRule.dispatcher) {
+        val vm = openToken(Mint.usdf, entries = emptyFlow())
+        val routes = openedRoutes(vm)
+        tapWithdraw(vm)
+        assertEquals(AppRoute.Transfers.Withdrawal(null), routes.single())
+    }
+
+    @Test
+    fun `leaving Dollars releases the entry subscription even when the wallet retains its model`() =
+        runTest(mainCoroutineRule.dispatcher) {
+            val vm = openToken(Mint.usdf, resumed = false)
+            val screen = vm.dollarsEntry.launchIn(backgroundScope)
+            withdrawal.value = WithdrawEntry.Processing
+            advanceUntilIdle()
+            assertEquals(1, withdrawal.subscriptionCount.value)
+            assertEquals(WithdrawEntry.Processing, vm.dollarsEntry.value)
+            screen.cancel()
+            advanceUntilIdle()
+            assertEquals(0, withdrawal.subscriptionCount.value)
+            assertEquals(WithdrawEntry.Open, vm.dollarsEntry.value)
+        }
+
+    @Test
     fun `Dollars More opens Money's withdrawal route`() = runTest(mainCoroutineRule.dispatcher) {
         val vm = openToken(Mint.usdf)
         val routes = openedRoutes(vm)
@@ -292,4 +327,42 @@ class TokenInfoViewModelConvertTest {
             tapWithdraw(vm)
             assertEquals(AppRoute.Transfers.Withdrawal(null), routes.single())
         }
+
+    private fun TestScope.addMoneyFromFeeTray(balance: Fiat, onRamp: Boolean): List<AppRoute> {
+        withdrawal.value = WithdrawEntry.BelowFee("$0.25")
+        every { purchases.state } returns MutableStateFlow(
+            PurchaseMethodState(coinbaseOnRampAvailable = onRamp, coinbaseOnRampSettled = true),
+        )
+        every { tokenCoordinator.balanceForToken(Mint.usdf) } returns MutableStateFlow(balance)
+        every { exchange.preferredRate } returns preferred
+        every { exchange.observePreferredRate() } returns MutableStateFlow(preferred)
+        every { exchange.rates() } returns mapOf(preferred.currency to preferred)
+        val vm = openToken(Mint.usdf)
+        val routes = openedRoutes(vm)
+        tapWithdraw(vm)
+        BottomBarManager.messages.value.last().actions.single { it.testTag == "withdraw-below-fee-add-money" }.onClick()
+        advanceUntilIdle()
+        return routes
+    }
+
+    private val preferred = Rate(fx = 1.3712, currency = CurrencyCode.CAD)
+
+    @Test
+    fun `Add Money uses the preferred rate when Dollars is empty`() = runTest(mainCoroutineRule.dispatcher) {
+        val routes = addMoneyFromFeeTray(Fiat.Zero, onRamp = false)
+        assertEquals(AppRoute.Transfers.DepositUsdc(preferred.toMoneyPurpose()), routes.single())
+    }
+
+    @Test
+    fun `Add Money uses the preferred rate when the converted balance rounds`() = runTest(mainCoroutineRule.dispatcher) {
+        val routes = addMoneyFromFeeTray(Fiat(1L, CurrencyCode.USD), onRamp = false)
+        assertEquals(AppRoute.Transfers.DepositUsdc(preferred.toMoneyPurpose()), routes.single())
+    }
+
+    @Test
+    fun `Add Money from the fee tray keeps Dollars under the deposit options`() = runTest(mainCoroutineRule.dispatcher) {
+        coEvery { purchases.presentDepositOptions(any()) } returns null
+        addMoneyFromFeeTray(Fiat.Zero, onRamp = true)
+        coVerify(exactly = 1) { purchases.presentDepositOptions(popToRoot = false) }
+    }
 }

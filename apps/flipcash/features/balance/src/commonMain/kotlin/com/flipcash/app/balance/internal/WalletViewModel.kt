@@ -214,7 +214,7 @@ open class WalletViewModel @Inject constructor(
         eventFlow
             .filterIsInstance<Event.PresentMoneyDeposit>()
             .map { it.rate }
-            .moneyDepositRoutes(purchaseMethodController) {
+            .moneyDepositRoutes(purchaseMethodController, popToRoot = true) {
                 analytics.track(AddMoneyEvents.opened(AddMoneySource.BALANCE))
             }
             .onEach { route -> dispatchEvent(Event.OpenScreen(route)) }

@@ -57,14 +57,15 @@ internal class WithdrawFlowViewModel @Inject constructor(
 
     private val _blocked = MutableStateFlow(false)
 
-    /** An earlier withdrawal has no end yet. The flow closes back to Money, which shows it Processing. */
+    /** An earlier withdrawal has no end yet. The flow closes back to its opener. */
     val blocked: StateFlow<Boolean> = _blocked.asStateFlow()
 
     private var job: Job? = null
 
     init {
-        viewModelScope.launch {
-            userManager.accountCluster?.let { _blocked.value = submission.blocks(it) }
+        userManager.accountCluster?.let { owner ->
+            submission.pauseEntryPolling(owner, viewModelScope)
+            viewModelScope.launch { _blocked.value = submission.blocks(owner) }
         }
     }
 
