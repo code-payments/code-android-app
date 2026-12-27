@@ -130,6 +130,36 @@ class DataStoreWithdrawalStoreTest {
         assertEquals(fresh, read().attempt)
     }
 
+    /** The text a released record may hold. It must not change without a migration, so it is written out here. */
+    @Test
+    fun `the stored text of an attempt, a result and a credit-lag record is exactly this, and reads back`() = runTest {
+        val now = attempt.authorization.copy(amountUsdMicros = 5_934_159, plannedDollarsUsdMicros = 1_000_002)
+        val kept = attempt.copy(
+            authorization = now,
+            sells = attempt.sells.mapIndexed { i, it ->
+                it.copy(state = if (i == 0) WithdrawalSellState.Finalized else WithdrawalSellState.Dispatched, funding = WithdrawalSwapFunding(maySign = i == 0))
+            },
+            withdrawal = attempt.withdrawal!!.copy(sendUsdMicros = 5_834_100, funding = WithdrawalSwapFunding(maySign = false, released = true)),
+        )
+        val result = WithdrawalResult(now, 1_700_000_000_000, completedSells = 2, reported = true, sentUsdMicros = 5_834_100)
+        val terms = "authorization=review-1|aa01|CAD|8000000|4608854310355884480|5834159|500000|1000002|$DESTINATION|$OWNER|" +
+            "5934159|amount_includes_fees|1000002\nleg=$MOONY|24903966599|2000002|100|2020204\nleg=$BITS|35289000000|2834155|0|2834155\n"
+        val keys = listOf(DataStoreWithdrawalStore.attemptKey(ACCOUNT), DataStoreWithdrawalStore.resultsKey(ACCOUNT), DataStoreWithdrawalStore.lagKey(ACCOUNT))
+        val texts = listOf(
+            "v2\nstarted=1700000000000\n$terms" +
+                "sell=$MOONY|${"03".repeat(32)}|${"06".repeat(32)}|24903966599|2000002|24903966599|1000002|Finalized|2020210|true|false\n" +
+                "sell=$BITS|${"04".repeat(32)}|${"05".repeat(32)}|35289000000|2834155|99000000000|3000004|Dispatched|2834155|false|false\n" +
+                "send=${"08".repeat(32)}|${"09".repeat(32)}|5834100|false|true\nend",
+            "v2\nresult=1700000000000|Sent|2|false|true|false|5834100\n${terms}end",
+            "v2\nlag=sale-1|1700000000000|1000000|4000000|false|false\nlag=sale-2|none|none|none|true|false\nend",
+        )
+        val lag = listOf(sale, WithdrawalLagSale("sale-2", null, null, null, proven = true))
+
+        assertEquals(texts, listOf(WithdrawalCodec.encode(kept), WithdrawalCodec.encode(listOf(result)), WithdrawalCodec.encodeLag(lag)))
+        dataStore.edit { prefs -> keys.zip(texts).forEach { (key, text) -> prefs[key] = text } }
+        assertEquals(StoredWithdrawal.Available(kept, listOf(result), lag), read())
+    }
+
     @Test
     fun `nothing stored reads as empty, not unreadable`() = runTest {
         assertEquals(StoredWithdrawal.Available(null, emptyList()), store.read(ACCOUNT))
@@ -773,5 +803,9 @@ class DataStoreWithdrawalStoreTest {
     private companion object {
         const val ACCOUNT = "aa01"
         const val OTHER = "bb02"
+        const val MOONY = "US517G5965aydkZ46HS38QLi7UQiSojurfbQfKCELFx"
+        const val BITS = "cGfHiC6Kgg3FpFZvgwGcswsCRtp4aBP2fzuXRQPizuN"
+        const val DESTINATION = "2VDW9dFE1ZXz4zWAbaBDQFynNVdRpQ73HyfSHMzBSL6Z"
+        const val OWNER = "2RJD1KnDRGEkvuFfAGrJ7PD28LRE9LRDjZznDywagzmr"
     }
 }
