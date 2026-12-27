@@ -293,7 +293,9 @@ private fun SelectRecipientContent(
                         .bottomEdgePadding()
                         .padding(horizontal = CodeTheme.dimens.inset)
                         .padding(top = CodeTheme.dimens.grid.x2)
-                        .floatingGlass(hazeState, CodeTheme.shapes.small),
+                        // The fill is translucent, so the glass clips it to the capsule even while
+                        // pressed: squared corners would show past the glass.
+                        .floatingGlass(hazeState),
                     text = stringResource(R.string.action_orGiveAsCash),
                     style = FlipcashButtonStyle.Subtle,
                     onClick = onGiveAsCash,

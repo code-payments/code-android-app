@@ -34,6 +34,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
@@ -156,11 +158,16 @@ internal fun ManageInvitesContent(
             } else if (state.isEmpty) {
                 EmptyInvites(modifier = Modifier.align(Alignment.Center), creating = creating, onNewLink = onNewLink)
             } else {
+                // The pinned button and the gap under it, which the navigation mode changes.
+                val density = LocalDensity.current
+                var pinnedHeight by remember { mutableStateOf(0.dp) }
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(
-                        horizontal = CodeTheme.dimens.inset,
-                        vertical = CodeTheme.dimens.grid.x3,
+                        start = CodeTheme.dimens.inset,
+                        end = CodeTheme.dimens.inset,
+                        top = CodeTheme.dimens.grid.x3,
+                        bottom = pinnedHeight + CodeTheme.dimens.grid.x3,
                     ),
                 ) {
                     if (state.active.isNotEmpty()) {
@@ -184,13 +191,12 @@ internal fun ManageInvitesContent(
                             )
                         }
                     }
-                    // Room for the pinned button.
-                    item(key = "clearance") { Box(Modifier.padding(bottom = 80.dp)) }
                 }
                 FlipcashButton(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
+                        .onSizeChanged { pinnedHeight = with(density) { it.height.toDp() } }
                         .bottomEdgePadding()
                         .padding(horizontal = CodeTheme.dimens.inset),
                     text = stringResource(R.string.action_newInviteLink),
@@ -245,6 +251,7 @@ private fun InviteRow(invite: HostInvite, isCurrent: Boolean, onClick: (() -> Un
     val clickable = if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier
     Row(
         modifier = Modifier
+            .testTag("manage_invites_row")
             .fillMaxWidth()
             .then(clickable)
             .alpha(if (invite.isActive) 1f else InactiveAlpha)

@@ -41,9 +41,9 @@ class BottomEdgePaddingTest {
     val composeRule = createAndroidComposeRule<ComponentActivity>()
 
     @Test
-    fun `gesture navigation puts the button 20dp from the glass`() {
+    fun `gesture navigation puts the button 32dp from the glass`() {
         show(Bars(navigation = 24.dp, tappable = 0.dp))
-        assertGapUnderButton(20.dp)
+        assertGapUnderButton(32.dp)
     }
 
     @Test

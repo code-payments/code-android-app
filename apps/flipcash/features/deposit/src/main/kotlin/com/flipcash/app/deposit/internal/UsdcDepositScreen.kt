@@ -21,7 +21,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -57,6 +56,7 @@ import com.flipcash.core.R
 import com.getcode.navigation.core.LocalCodeNavigator
 import com.getcode.theme.CodeTheme
 import com.getcode.ui.components.AppBarWithTitle
+import com.getcode.ui.core.bottomEdgePaddingUnderTextLink
 import com.getcode.ui.core.rememberAnimationScale
 import com.getcode.ui.theme.ButtonState
 import com.getcode.ui.theme.CodeButton
@@ -124,8 +124,8 @@ internal fun UsdcDepositContent(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = CodeTheme.dimens.inset)
-                    .padding(bottom = CodeTheme.dimens.grid.x2)
-                    .navigationBarsPadding(),
+                    // iOS: `bottomEdgePaddingUnderTextLink()`, 32 under the Subtle button's box.
+                    .bottomEdgePaddingUnderTextLink(),
                 verticalArrangement = Arrangement.spacedBy(BUTTON_GAP),
             ) {
                 CodeButton(

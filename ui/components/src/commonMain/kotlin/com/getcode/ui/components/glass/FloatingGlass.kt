@@ -3,6 +3,12 @@ package com.getcode.ui.components.glass
 import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
@@ -11,9 +17,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.getcode.theme.CodeTheme
+import com.getcode.theme.DesignSystem
+import com.getcode.ui.components.button.FlipcashButton
 import dev.chrisbanes.haze.HazeInput
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.blur.HazeBlurStyle
@@ -86,4 +95,43 @@ fun Modifier.floatingGlass(
         .clip(shape)
         .then(fill)
         .border(CodeTheme.dimens.border, CodeTheme.colors.glassRim, shape)
+}
+
+/**
+ * Lays a capsule of [floatingGlass] behind a pinned button, [content], whose fill is opaque when
+ * enabled and translucent when disabled, so the rows under it don't show through; iOS's
+ * `.backed(by:)`.
+ *
+ * The glass is a sibling, not a modifier on the button: [floatingGlass] clips what it is applied to,
+ * which would cut the button's pressed corners back to the capsule. A button that is translucent
+ * while enabled takes [floatingGlass] itself, since its pressed corners would show past this glass.
+ */
+@Composable
+fun FloatingGlassBacking(
+    hazeState: HazeState?,
+    modifier: Modifier = Modifier,
+    content: @Composable BoxScope.() -> Unit,
+) {
+    Box(modifier) {
+        Box(Modifier.matchParentSize().floatingGlass(hazeState))
+        content()
+    }
+}
+
+@Preview
+@Composable
+private fun FloatingGlassBackingPreview() {
+    DesignSystem {
+        Column(
+            modifier = Modifier.background(CodeTheme.colors.backgroundMain).padding(CodeTheme.dimens.inset),
+            verticalArrangement = Arrangement.spacedBy(CodeTheme.dimens.grid.x2),
+        ) {
+            FloatingGlassBacking(hazeState = null) {
+                FlipcashButton("Save", Modifier.fillMaxWidth()) {}
+            }
+            FloatingGlassBacking(hazeState = null) {
+                FlipcashButton("Save", Modifier.fillMaxWidth(), enabled = false) {}
+            }
+        }
+    }
 }

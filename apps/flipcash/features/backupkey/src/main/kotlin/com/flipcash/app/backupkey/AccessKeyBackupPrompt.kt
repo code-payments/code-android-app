@@ -7,18 +7,26 @@ import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.annotation.RequiresApi
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.fadeIn
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.Text
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -28,10 +36,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.LifecycleResumeEffect
@@ -43,9 +49,12 @@ import com.flipcash.app.core.backup.AccessKeyBackupPromptModel.ButtonState
 import com.flipcash.core.R
 import com.getcode.manager.BottomBarAction
 import com.getcode.manager.BottomBarManager
+import com.getcode.theme.ButtonMetrics
 import com.getcode.theme.CodeTheme
 import com.getcode.ui.components.button.FlipcashButton
 import com.getcode.ui.components.button.FlipcashButtonStyle
+import com.getcode.ui.core.bottomEdgePadding
+import com.getcode.ui.core.bottomEdgePaddingUnderTextLink
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -158,7 +167,6 @@ fun AccessKeyBackupPrompt(
     // continue (spec A5).
     val supportsDetection = Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE
     val affordance = screenshotAffordance(supportsDetection, state.showsScreenshotLink)
-    val showsLink = affordance.link
 
     Box(
         modifier = modifier
@@ -167,9 +175,11 @@ fun AccessKeyBackupPrompt(
             // The prompt covers the Groups list, which stays composed beneath it: take the touches
             // so a drag or tap doesn't reach the hidden rows.
             .pointerInput(Unit) {}
-            .windowInsetsPadding(WindowInsets.safeDrawing)
+            .windowInsetsPadding(
+                WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top)
+            )
             .padding(horizontal = CodeTheme.dimens.inset)
-            .padding(vertical = CodeTheme.dimens.grid.x4),
+            .padding(top = CodeTheme.dimens.grid.x4),
     ) {
         Column(
             modifier = Modifier.fillMaxSize(),
@@ -205,26 +215,57 @@ fun AccessKeyBackupPrompt(
 
             Spacer(Modifier.height(CodeTheme.dimens.grid.x4))
 
+            AccessKeyBackupActions(
+                showsLink = affordance.link,
+                buttonState = state.buttonState,
+                onSave = { scope.launch { model.saveTapped() } },
+                onTookScreenshot = { model.screenshotLinkTapped() },
+            )
+        }
+    }
+}
+
+/**
+ * "Save Access Key to Photos", and the "Took a Screenshot Instead?" link under it when [showsLink].
+ *
+ * Without the link the button is the screen's last action and sits at the house bottom gap. After a
+ * failed save the link takes its place there and the button moves up on the theme's spring: the save
+ * error's scrim only dims the prompt, so a jump would show through it.
+ */
+@Composable
+internal fun AccessKeyBackupActions(
+    showsLink: Boolean,
+    buttonState: ButtonState,
+    onSave: () -> Unit,
+    onTookScreenshot: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .animateContentSize(MaterialTheme.motionScheme.defaultSpatialSpec())
+            .then(if (showsLink) Modifier.bottomEdgePaddingUnderTextLink() else Modifier.bottomEdgePadding()),
+        verticalArrangement = Arrangement.spacedBy(ButtonMetrics.Gap),
+    ) {
+        FlipcashButton(
+            modifier = Modifier.fillMaxWidth(),
+            onClick = onSave,
+            text = stringResource(R.string.action_saveAccessKeyToPhotos),
+            isLoading = buttonState == ButtonState.Loading,
+            isSuccess = buttonState == ButtonState.Success,
+            enabled = buttonState == ButtonState.Normal,
+        )
+        AnimatedVisibility(
+            visible = showsLink,
+            enter = fadeIn(MaterialTheme.motionScheme.defaultEffectsSpec()),
+            exit = ExitTransition.None,
+        ) {
             FlipcashButton(
                 modifier = Modifier.fillMaxWidth(),
-                onClick = { scope.launch { model.saveTapped() } },
-                text = stringResource(R.string.action_saveAccessKeyToPhotos),
-                isLoading = state.buttonState == ButtonState.Loading,
-                isSuccess = state.buttonState == ButtonState.Success,
-                enabled = state.buttonState == ButtonState.Normal,
-            )
-
-            // Always laid out and only drawn once it applies, so the primary button never moves
-            // when the link appears, at any font scale.
-            FlipcashButton(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .alpha(if (showsLink) 1f else 0f)
-                    .then(if (showsLink) Modifier else Modifier.clearAndSetSemantics { }),
-                onClick = { model.screenshotLinkTapped() },
+                onClick = onTookScreenshot,
                 text = stringResource(R.string.action_accessKeyBackupTookScreenshot),
                 style = FlipcashButtonStyle.TextLink,
-                enabled = showsLink && state.buttonState == ButtonState.Normal,
+                enabled = buttonState == ButtonState.Normal,
             )
         }
     }
