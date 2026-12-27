@@ -631,6 +631,19 @@ class WithdrawalExecutorTest {
     }
 
     @Test
+    fun `Dollars well short of a mixed plan start no conversion`() = runTest {
+        transport.fee = 250_000
+        transport.serverDollars = 4_000_000
+        transport.hold(moony, 20_000_000)
+        val authorization = review(10_000_000)
+        transport.serverDollars = 2_000_000
+
+        assertFailed(submit(authorization), WithdrawalFailure.StaleRate, WithdrawalScreen.StaleRate)
+
+        assertNothingStarted()
+    }
+
+    @Test
     fun `a second swipe while one runs is pending and starts no swap`() = runTest {
         val authorization = reviewDollarsOnly()
         val waiting = CompletableDeferred<Unit>()
