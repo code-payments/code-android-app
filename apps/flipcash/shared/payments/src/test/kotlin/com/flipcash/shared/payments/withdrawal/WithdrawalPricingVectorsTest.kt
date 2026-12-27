@@ -218,10 +218,11 @@ class WithdrawalPricingVectorsTest {
     }
 
     @Test
-    fun `a balance whose sale brings in the flat fee is at or below it`() {
+    fun `a balance whose sale does not clear the flat fee is at or below it`() {
         val (amount, inputs) = heldOnTheCurve("money-state-tokens-send-equals-fee")
         val plan = inputs.plan(amount)
         assertEquals(252_525L, plan.ceilingMicros)
+        assertEquals(249_999L, inputs.balances.single().let { it.pricing!!.netUsdMicros(it.quarks) })
         assertEquals(WithdrawalMoneyState.AtOrBelowFee, plan.moneyState)
         assertEquals(ExecutableStatus.BelowMinimum, plan.status)
         assertEquals(260_000L, plan.minMicros)
