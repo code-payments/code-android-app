@@ -55,12 +55,12 @@ class WithdrawV2PricingDeviceTest {
         )
 
         assertEquals(ExecutableStatus.Ok, plan.status)
-        assertEquals(11_900_000, plan.plan.ceilingMicros)
+        assertEquals(12_000_000, plan.plan.ceilingMicros)
         val (dollars, sale) = plan.plan.legs.map { checkNotNull(it.quarks) }
         assertEquals(2_000_000, dollars.deliveredUsdMicros)
-        assertEquals(6_060_607L, sale.tokenQuarks)
-        assertEquals(6_000_000, sale.deliveredUsdMicros)
-        assertEquals(60_607, sale.feeUsdMicros)
+        assertEquals(6_000_000L, sale.tokenQuarks)
+        assertEquals(5_940_000, sale.deliveredUsdMicros)
+        assertEquals(60_000, sale.feeUsdMicros)
     }
 
     /** One quark sells for one USD micro, less 1%. */

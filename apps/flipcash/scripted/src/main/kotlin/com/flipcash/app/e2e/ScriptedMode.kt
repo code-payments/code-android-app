@@ -113,8 +113,7 @@ object ScriptedMode {
     /**
      * True only for an armed, strict, non-manual, non-recording withdrawal run whose in-process server is
      * running and whose channel is open. Read live, never cached: the strict withdrawal entry and the
-     * network observer depend on this. It no longer decides settlement trust, which the app now
-     * attests in every build.
+     * network observer depend on this.
      */
     val isServingWithdrawal: Boolean get() = process.isServingWithdrawal
 

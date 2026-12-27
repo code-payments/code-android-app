@@ -147,6 +147,7 @@ class WithdrawalDetailsContentTest {
     fun `an unknown swap is never Completed and shows no amount sent`() {
         show(details(MessageMetadata.WithdrewCrypto(swap(SwapState.UNKNOWN))))
 
+        composeRule.onNodeWithText("Withdrawal Details").assertExists()
         composeRule.onNodeWithText("Unknown").assertExists()
         composeRule.onNodeWithText("Completed").assertDoesNotExist()
         composeRule.onNodeWithText("Amount sent").assertDoesNotExist()
@@ -182,6 +183,7 @@ class WithdrawalDetailsContentTest {
         composeRule.onNodeWithText("Completed").assertExists()
         composeRule.onNodeWithText("Amount sent").assertExists()
         composeRule.onNodeWithText("Processing").assertDoesNotExist()
+        assertNeverShown()
     }
 
     @Test

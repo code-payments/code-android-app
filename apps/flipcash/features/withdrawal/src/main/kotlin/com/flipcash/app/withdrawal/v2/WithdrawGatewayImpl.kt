@@ -12,8 +12,7 @@ import com.getcode.solana.keys.PublicKey
 /**
  * The real [WithdrawGateway]: one owner, one destination, fixed when the review opened. Reads go to
  * [WithdrawalAuthorizer]; the swipe and its follow-ups go to [WithdrawSubmission]. Nothing here sizes,
- * signs or prices anything. A read for the card has only what may be spent now; the authorizer reads every
- * balance again for itself.
+ * signs or prices anything. The authorizer reads every balance again for itself.
  */
 internal class WithdrawGatewayImpl(
     private val authorizer: WithdrawalAuthorizer,
@@ -33,7 +32,7 @@ internal class WithdrawGatewayImpl(
         }
 
     override suspend fun refresh(currency: CurrencyCode): Result<WithdrawalFundingInputs> =
-        authorizer.review(owner, currency).map { it.spendable(submission.availability()) }
+        authorizer.review(owner, currency)
 
     override suspend fun checkStatus(authorizationId: String): WithdrawalOutcome =
         submission.checkStatus(owner, authorizationId)

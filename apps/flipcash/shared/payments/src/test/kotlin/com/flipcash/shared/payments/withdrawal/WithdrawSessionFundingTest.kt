@@ -101,7 +101,7 @@ class WithdrawSessionFundingTest {
         )
         private val authorizer = WithdrawalAuthorizer(transport, store)
         val submission = WithdrawSubmission(
-            WithdrawalExecutor(transport, store, trust = { true }),
+            WithdrawalExecutor(transport, store),
             analytics,
             userManager,
             CoroutineScope(StandardTestDispatcher(test.testScheduler) + SupervisorJob()),

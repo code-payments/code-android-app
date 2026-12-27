@@ -38,6 +38,4 @@ internal object WithdrawBreakdown {
                 image = tokenImageOf(leg.source)?.takeUnless { it is String && it.isBlank() },
             )
         }
-
-    fun totalMicros(rows: List<BreakdownRow>): Long = rows.sumOf { it.usedMicros }
 }

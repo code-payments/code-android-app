@@ -111,7 +111,7 @@ class WithdrawalLostStartTest {
         syncFolder = { syncFolder(it) },
     )
 
-    private fun newExecutor() = WithdrawalExecutor(transport, store, trust = { true }, pause = {}, clock = clock)
+    private fun newExecutor() = WithdrawalExecutor(transport, store, pause = {}, clock = clock)
 
     /** Ends the process and starts another on the same file, once [whileDead] has run. */
     private suspend fun recreateProcess(whileDead: () -> Unit = {}) {

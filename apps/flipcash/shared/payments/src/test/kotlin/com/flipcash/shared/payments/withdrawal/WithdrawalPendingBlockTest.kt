@@ -48,7 +48,7 @@ class WithdrawalPendingBlockTest {
     private val server = FakeWithdrawalTransport(account)
     private val signed = SignedWithdrawalTransport(server, owner)
     private val store = InMemoryWithdrawalStore()
-    private var executor = WithdrawalExecutor(signed, store, trust = { true })
+    private var executor = WithdrawalExecutor(signed, store)
 
     private val undecodable = GetPendingSwapsError.Undecodable(1)
 
@@ -84,7 +84,7 @@ class WithdrawalPendingBlockTest {
     }
 
     private fun relaunch() {
-        executor = WithdrawalExecutor(signed, store, trust = { true })
+        executor = WithdrawalExecutor(signed, store)
     }
 
     private fun assertNothingMoved() {

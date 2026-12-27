@@ -5,7 +5,6 @@ import com.flipcash.services.user.UserManager
 import com.flipcash.shared.payments.withdrawal.WithdrawSubmission
 import com.flipcash.shared.payments.withdrawal.WithdrawalAuthorization
 import com.flipcash.shared.payments.withdrawal.WithdrawalAuthorizer
-import com.flipcash.shared.payments.withdrawal.WithdrawalAvailability
 import com.flipcash.shared.payments.withdrawal.WithdrawalError
 import com.flipcash.shared.payments.withdrawal.WithdrawalFunding
 import com.flipcash.shared.payments.withdrawal.WithdrawalFundingInputs
@@ -42,7 +41,7 @@ class WithdrawFlowViewModelTest {
     private val owner = mockk<AccountCluster>(relaxed = true)
     private val userManager = mockk<UserManager>(relaxed = true) { every { accountCluster } returns owner }
     private val cached = MutableSharedFlow<WithdrawalFundingInputs?>(extraBufferCapacity = 8)
-    private val funding = mockk<WithdrawalFunding> { every { observe(any()) } returns cached }
+    private val funding = mockk<WithdrawalFunding> { every { observe() } returns cached }
 
     /** What the next verified read answers. */
     private var verified: Result<WithdrawalFundingInputs> = Result.success(inputs(OLD_FEE))
@@ -56,7 +55,6 @@ class WithdrawFlowViewModelTest {
     }
     private val submission = mockk<WithdrawSubmission> {
         every { pauseEntryPolling(any(), any()) } returns Unit
-        every { availability() } returns WithdrawalAvailability.DollarsOnly
         coEvery { blocks(any()) } returns false
         coEvery { withdraw(any(), any(), any(), any(), any()) } coAnswers {
             arg<suspend () -> Result<WithdrawalAuthorization>>(4)().map { error("nothing is approved in these tests") }
@@ -199,7 +197,6 @@ class WithdrawFlowViewModelTest {
 
     /** The review a swipe was on (6.00 over [reviewed] Dollars), refused as outdated, and what the tray closed on. */
     private fun TestScope.refusedOnTerms(reviewed: Long, server: WithdrawalFundingInputs): Pair<WithdrawSession, ReviewState> {
-        every { submission.availability() } returns WithdrawalAvailability.All
         verified = Result.success(mixed(reviewed))
         val session = review(amountMicros = 6_000_000)
         val swiped = session.review.state.value
@@ -298,7 +295,7 @@ class WithdrawFlowViewModelTest {
     private fun replaying(value: WithdrawalFundingInputs) {
         val flow = MutableSharedFlow<WithdrawalFundingInputs?>(replay = 1, extraBufferCapacity = 8)
         check(flow.tryEmit(value))
-        every { funding.observe(any()) } returns flow
+        every { funding.observe() } returns flow
     }
 
     @Test
@@ -314,7 +311,6 @@ class WithdrawFlowViewModelTest {
 
     @Test
     fun `a cached Dollars figure lower than the opening read does not get the first swipe on a mixed card refused`() = runTest(dispatcher) {
-        every { submission.availability() } returns WithdrawalAvailability.All
         verified = Result.success(mixed(4_000_000))
         replaying(mixed(3_000_000))
         val session = opened(amountMicros = 6_000_000)
@@ -343,7 +339,6 @@ class WithdrawFlowViewModelTest {
 
     @Test
     fun `a Review Again whose read failed does not keep the card from a Dropped lock on the next refusal`() = runTest(dispatcher) {
-        every { submission.availability() } returns WithdrawalAvailability.All
         verified = Result.success(mixed(4_000_000))
         val session = review(amountMicros = 6_000_000)
         val swiped = session.review.state.value

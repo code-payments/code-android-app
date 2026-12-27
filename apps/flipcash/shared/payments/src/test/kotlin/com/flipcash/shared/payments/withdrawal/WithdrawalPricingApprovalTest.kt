@@ -61,7 +61,7 @@ class WithdrawalPricingApprovalTest {
     private fun wallet(transport: FakeWithdrawalTransport): Wallet {
         val signed = SignedWithdrawalTransport(transport, owner)
         val store = InMemoryWithdrawalStore()
-        return Wallet(transport, signed, store, WithdrawalExecutor(signed, store, trust = { true }))
+        return Wallet(transport, signed, store, WithdrawalExecutor(signed, store))
     }
 
     private fun wallet(rate: Rate, fee: Long, dollars: Long, sources: List<JSONObject>): Wallet {
@@ -716,9 +716,9 @@ class WithdrawalPricingApprovalTest {
         val wallet = wallet(Rate(1.4, CurrencyCode.CAD), 250_000, 0, setup.getJSONArray("sources").objects())
         val authorization = wallet.approve(11_200_000, "analytics")
 
-        val send = checkNotNull(authorization.send(Rate(authorization.fx, authorization.currency)))
+        wallet.submit(authorization)
 
-        assertEquals(send.amountMicros, authorization.analyticsAmount().nativeAmount.quarks)
+        assertEquals(wallet.signed.signedSends.single().localFiat.nativeAmount.quarks, authorization.analyticsAmount().nativeAmount.quarks)
         assertEquals(authorization.grossUsdMicros, authorization.analyticsAmount().underlyingTokenAmount.quarks)
     }
 

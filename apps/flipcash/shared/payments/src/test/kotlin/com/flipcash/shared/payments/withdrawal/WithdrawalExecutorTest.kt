@@ -52,7 +52,7 @@ class WithdrawalExecutorTest {
     private val store = InMemoryWithdrawalStore()
     private var executor = newExecutor()
 
-    private fun newExecutor() = WithdrawalExecutor(transport, store, trust = { true })
+    private fun newExecutor() = WithdrawalExecutor(transport, store)
 
     /** What a new process has: the server, the wallet and the file, and nothing the executor remembered. */
     private fun recreateProcess() {

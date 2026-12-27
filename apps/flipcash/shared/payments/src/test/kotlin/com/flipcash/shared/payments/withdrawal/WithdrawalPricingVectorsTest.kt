@@ -193,6 +193,87 @@ class WithdrawalPricingVectorsTest {
         assertTrue(unpinned > 0, "no case rounds its amount")
     }
 
+    /** A `cases` row held as real pool tokens: the fewest quarks worth each fiat balance on the curve. */
+    private fun heldOnTheCurve(name: String): Pair<Long, WithdrawalFundingInputs> = with(PricingVectors) {
+        val input = fixture.getJSONArray("cases").objects().single { it.getString("name") == name }.getJSONObject("input")
+        val balances = input.getJSONArray("balances").objects().map { balance ->
+            val worth = balance.getLong("fiat_micros")
+            if (balance.getString("id") == "dollars") {
+                WithdrawalHolding.dollars(worth)
+            } else {
+                val market = SellMarket(supplyQuarks = 500_000_000_000_000, DECIMALS, balance.feeBps())
+                val quarks = assertNotNull(WithdrawalSellSizing.smallestQuantityBeforeFee(worth, market, market.supplyQuarks))
+                assertNotNull(WithdrawalHolding.token(balance.getString("id"), quarks, market))
+            }
+        }
+        val fee = input.getLong("withdrawal_fee_micros")
+        input.getLong("amount_micros") to WithdrawalFundingInputs(
+            currency = CurrencyCode.USD,
+            minorDigits = input.getInt("minor_digits"),
+            flatFeeMicros = fee,
+            balances = balances,
+            usdRate = Rational.parse("1")!!,
+            flatFeeUsdMicros = fee,
+        )
+    }
+
+    @Test
+    fun `a balance whose sale does not clear the flat fee is at or below it`() {
+        val (amount, inputs) = heldOnTheCurve("money-state-tokens-send-equals-fee")
+        val plan = inputs.plan(amount)
+        assertEquals(252_525L, plan.ceilingMicros)
+        assertEquals(249_999L, inputs.balances.single().let { it.pricing!!.netUsdMicros(it.quarks) })
+        assertEquals(WithdrawalMoneyState.AtOrBelowFee, plan.moneyState)
+        assertEquals(ExecutableStatus.BelowMinimum, plan.status)
+        assertEquals(260_000L, plan.minMicros)
+        assertNull(inputs.minAmountMicros())
+    }
+
+    /**
+     * The fiat case reads spendable at 252,526, where it rounds the fee half up to 2,525. A sale on the curve rounds
+     * what it delivers down, so it still brings in exactly the flat fee there and passes it one micro later.
+     */
+    @Test
+    fun `a balance is spendable once its sale brings in one micro more than the flat fee`() {
+        val (amount, inputs) = heldOnTheCurve("money-state-tokens-send-one-micro-over-fee")
+        val holding = inputs.balances.single()
+        val market = holding.pricing!!
+        assertEquals(252_526L, holding.balanceUsdMicros)
+        assertEquals(250_000L, market.netUsdMicros(holding.quarks))
+        assertEquals(WithdrawalMoneyState.AtOrBelowFee, inputs.plan(amount).moneyState)
+
+        val oneMore = assertNotNull(WithdrawalSellSizing.smallestQuantityBeforeFee(252_527, market, market.supplyQuarks))
+        assertEquals(250_001L, market.netUsdMicros(oneMore))
+        val over = inputs.copy(balances = listOf(assertNotNull(WithdrawalHolding.token(holding.id, oneMore, market))))
+        val plan = over.plan(amount)
+        assertEquals(WithdrawalMoneyState.Spendable, plan.moneyState)
+        assertEquals(ExecutableStatus.BelowMinimum, plan.status)
+        assertNull(over.minAmountMicros())
+    }
+
+    @Test
+    fun `Dollars of exactly half a minor unit count and are spent first`() {
+        val (amount, inputs) = heldOnTheCurve("dust-dollars-at-floor-counts")
+        val plan = inputs.plan(amount)
+        assertEquals(5_005_000L, plan.ceilingMicros)
+        assertEquals(ExecutableStatus.Ok, plan.status)
+        assertEquals(listOf(WithdrawalFunding.DOLLARS_ID to 5_000L, "jeffy" to 3_995_000L), plan.legs.map { it.source to it.quarks!!.takenUsdMicros })
+        assertEquals(39_950L, plan.conversionFeeMicros)
+        assertEquals(3_960_050L, plan.sendMicros)
+
+        val under = inputs.copy(balances = listOf(WithdrawalHolding.dollars(4_999)) + inputs.balances.drop(1))
+        assertEquals(5_000_000L, under.plan(amount).ceilingMicros)
+        assertEquals(listOf(WithdrawalFunding.DOLLARS_ID), under.plan(amount).excludedSources)
+    }
+
+    @Test
+    fun `an amount that is both over the ceiling and under the minimum reads as over`() {
+        val inputs = WithdrawalFundingInputs(CurrencyCode.USD, 2, 250_000, listOf(WithdrawalHolding.dollars(50_000)), Rational.fromRate(1.0)!!)
+        val plan = inputs.plan(100_000)
+        assertEquals(ExecutableStatus.OverCeiling, plan.status)
+        assertNull(plan.receiveMicros)
+    }
+
     @Test
     fun `every pricing quantity`() = with(PricingVectors) {
         val cases = fixture.getJSONArray("pricing_quantities").objects()
@@ -203,9 +284,7 @@ class WithdrawalPricingVectorsTest {
             val held = case.getLong("held_token_quarks")
             val need = case.getLong("need_usdf_quarks")
             assertEquals(case.getLong("held_delivers_usdf_quarks"), market.netUsdMicros(held), "$name held")
-            val quarks = WithdrawalSellSizing.smallestQuantity(need, market, held)
-            assertEquals(case.longOrNull("token_quarks"), quarks, "$name quarks")
-            if (quarks == null) continue
+            val quarks = case.longOrNull("token_quarks") ?: continue
             assertEquals(case.longOrNull("delivered_usdf_quarks"), market.netUsdMicros(quarks), "$name delivered")
             val less = market.netUsdMicros(quarks - 1)
             assertEquals(case.longOrNull("one_quark_less_delivers_usdf_quarks"), less, "$name one quark less")

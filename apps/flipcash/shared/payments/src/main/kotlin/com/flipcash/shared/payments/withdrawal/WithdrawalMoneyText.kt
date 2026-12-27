@@ -51,9 +51,6 @@ object WithdrawalMoneyText {
 /**
  * What Money's Withdraw sees at these balances: [WithdrawalMoneyState.Zero] with nothing to withdraw,
  * [WithdrawalMoneyState.AtOrBelowFee] when the most that can be sent does not clear the flat fee, else
- * [WithdrawalMoneyState.Spendable]. Only the balances [availability] lets a new withdrawal draw on count, so
- * while mixed withdrawals are paused a balance held in another currency does not make Withdraw look usable.
- * The state does not depend on the amount, so the planner is asked about none.
+ * [WithdrawalMoneyState.Spendable]. The state does not depend on the amount, so the planner is asked about none.
  */
-fun WithdrawalFundingInputs.moneyState(availability: WithdrawalAvailability): WithdrawalMoneyState =
-    spendable(availability).plan(0L).moneyState
+fun WithdrawalFundingInputs.moneyState(): WithdrawalMoneyState = plan(0L).moneyState

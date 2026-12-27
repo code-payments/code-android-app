@@ -28,7 +28,7 @@ class WithdrawalApprovedSendTest {
 
     private val transport = FakeWithdrawalTransport(account)
     private val store = InMemoryWithdrawalStore()
-    private val executor = WithdrawalExecutor(transport, store, trust = { true })
+    private val executor = WithdrawalExecutor(transport, store)
 
     private suspend fun review(amount: Long): WithdrawalAuthorization {
         val authorizer = WithdrawalAuthorizer(transport, store)

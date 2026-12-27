@@ -26,21 +26,21 @@ class WithdrawalSellSizingTest {
 
     @Test
     fun `the smallest quantity covers the target and one quark less doesn't`() {
-        assertEquals(805_779_486L, WithdrawalSellSizing.smallestQuantity(64_711, free, SUPPLY))
-        assertEquals(124_519_709L, WithdrawalSellSizing.smallestQuantity(10_000, free, SUPPLY))
+        assertEquals(805_779_486L, WithdrawalSellSizing.smallestQuantityBeforeFee(64_711, free, SUPPLY))
+        assertEquals(124_519_709L, WithdrawalSellSizing.smallestQuantityBeforeFee(10_000, free, SUPPLY))
         for (market in listOf(free, onePercent)) {
             for (target in listOf(1L, 64_711L, 6_000_000L, 1_234_567_891L)) {
-                val quarks = assertNotNull(WithdrawalSellSizing.smallestQuantity(target, market, SUPPLY))
-                assertTrue(WithdrawalSellSizing.netUsdMicros(quarks, market)!! >= target)
-                assertTrue(WithdrawalSellSizing.netUsdMicros(quarks - 1, market)!! < target)
+                val quarks = assertNotNull(WithdrawalSellSizing.smallestQuantityBeforeFee(target, market, SUPPLY))
+                assertTrue(market.floorUsdMicros(quarks)!! >= target)
+                assertTrue(market.floorUsdMicros(quarks - 1)!! < target)
             }
         }
     }
 
     @Test
     fun `holdings that fall short have no quantity`() {
-        assertEquals(805_779_486L, WithdrawalSellSizing.smallestQuantity(64_711, free, heldQuarks = 805_779_486))
-        assertNull(WithdrawalSellSizing.smallestQuantity(64_711, free, heldQuarks = 805_779_485))
+        assertEquals(805_779_486L, WithdrawalSellSizing.smallestQuantityBeforeFee(64_711, free, heldQuarks = 805_779_486))
+        assertNull(WithdrawalSellSizing.smallestQuantityBeforeFee(64_711, free, heldQuarks = 805_779_485))
     }
 
     @Test

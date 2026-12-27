@@ -97,10 +97,6 @@ data class WithdrawalAuthorization(
             sum + fee
         }
 
-    /** The send, for the amount entered. Null when [rate] isn't the reviewed one, which only a new review can change. */
-    internal fun send(rate: Rate): ApprovedSend? =
-        if (rate.fx == fx) ApprovedSend(grossUsdMicros, signedNativeMicros(rate.fx), feeUsdMicros, rate) else null
-
     /** What the send is signed with as its native amount: see [WithdrawalPricing.signedNativeMicros]. */
     private fun signedNativeMicros(fx: Double): Long =
         Rational.fromRate(fx)?.let { WithdrawalPricing.signedNativeMicros(grossUsdMicros, amountMicros, it) } ?: amountMicros
