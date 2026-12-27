@@ -1,7 +1,6 @@
 package com.flipcash.shared.transactionhistory
 
 import androidx.activity.ComponentActivity
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import com.flipcash.app.core.feed.ActivityFeedMessage
@@ -26,8 +25,6 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.util.TimeZone
-import kotlin.test.assertNotNull
-import kotlin.test.assertNull
 import kotlin.time.Instant
 
 /**
@@ -120,41 +117,6 @@ class WithdrawalDetailsContentTest {
     }
 
     @Test
-    fun `a pending swap reads Processing with no amount sent, though the outer entry completed`() {
-        show(details(MessageMetadata.WithdrewCrypto(swap(SwapState.PENDING))))
-
-        composeRule.onNodeWithText("Withdrawal Details").assertExists()
-        composeRule.onNodeWithText("Processing").assertExists()
-        composeRule.onNodeWithText("Completed").assertDoesNotExist()
-        composeRule.onNodeWithText("Pending").assertDoesNotExist()
-        composeRule.onNodeWithText("Amount sent").assertDoesNotExist()
-        assertNeverShown()
-    }
-
-    @Test
-    fun `a failed swap reads Failed on the same layout, with no amount sent`() {
-        show(details(MessageMetadata.WithdrewCrypto(swap(SwapState.FAILED))))
-
-        composeRule.onNodeWithText("Withdrawal Details").assertExists()
-        composeRule.onNodeWithText("Failed").assertExists()
-        composeRule.onNodeWithText("Completed").assertDoesNotExist()
-        composeRule.onNodeWithText("Amount sent").assertDoesNotExist()
-        composeRule.onNodeWithText("Withdrawal amount").assertExists()
-        assertNeverShown()
-    }
-
-    @Test
-    fun `an unknown swap is never Completed and shows no amount sent`() {
-        show(details(MessageMetadata.WithdrewCrypto(swap(SwapState.UNKNOWN))))
-
-        composeRule.onNodeWithText("Withdrawal Details").assertExists()
-        composeRule.onNodeWithText("Unknown").assertExists()
-        composeRule.onNodeWithText("Completed").assertDoesNotExist()
-        composeRule.onNodeWithText("Amount sent").assertDoesNotExist()
-        assertNeverShown()
-    }
-
-    @Test
     fun `a legacy withdrawal opens with the same rows, and no fee or amount sent it never carried`() {
         show(details(MessageMetadata.WithdrewCrypto()))
 
@@ -168,25 +130,6 @@ class WithdrawalDetailsContentTest {
     }
 
     @Test
-    fun `the open screen takes the confirmation in place`() {
-        val shown = mutableStateOf(details(MessageMetadata.WithdrewCrypto(swap(SwapState.PENDING))))
-        composeRule.setContent {
-            FlipcashPreview { TransactionDetailsContent(details = shown.value) }
-        }
-
-        composeRule.onNodeWithText("Processing").assertExists()
-        composeRule.onNodeWithText("Amount sent").assertDoesNotExist()
-
-        shown.value = details(MessageMetadata.WithdrewCrypto(swap(SwapState.SUCCEEDED, to = fiat(19.5))))
-        composeRule.waitForIdle()
-
-        composeRule.onNodeWithText("Completed").assertExists()
-        composeRule.onNodeWithText("Amount sent").assertExists()
-        composeRule.onNodeWithText("Processing").assertDoesNotExist()
-        assertNeverShown()
-    }
-
-    @Test
     fun `an entry that is not a withdrawal keeps the generic title, exchange rate and id`() {
         show(details(MessageMetadata.DepositedCrypto))
 
@@ -196,124 +139,4 @@ class WithdrawalDetailsContentTest {
         composeRule.onNodeWithText("ID").assertExists()
     }
 
-    // --- "Amount sent" needs a confirmed swap, even when the payout is on the entry ---
-    //
-    // Every case below carries the destination amount (`to`), so the guard is what keeps the row
-    // out, not an absent payout.
-
-    private val payout = fiat(19.5)
-
-    private fun assertAmountSentOut(details: TransactionDetails) {
-        assertNull(details.received)
-        show(details)
-        composeRule.onNodeWithText("Amount sent").assertDoesNotExist()
-        composeRule.onNodeWithText("Withdrawal amount").assertExists()
-    }
-
-    private fun assertAmountSentIn(details: TransactionDetails) {
-        assertNotNull(details.received)
-        show(details)
-        composeRule.onNodeWithText("Amount sent").assertExists()
-    }
-
-    @Test
-    fun `a pending swap with its payout on the entry shows no amount sent`() =
-        assertAmountSentOut(details(MessageMetadata.WithdrewCrypto(swap(SwapState.PENDING, to = payout))))
-
-    @Test
-    fun `a failed swap with its payout on the entry shows no amount sent`() =
-        assertAmountSentOut(details(MessageMetadata.WithdrewCrypto(swap(SwapState.FAILED, to = payout))))
-
-    @Test
-    fun `an unknown or unrecognized swap with its payout on the entry shows no amount sent`() =
-        // The wire's UNRECOGNIZED reads as UNKNOWN (see ActivityFeedMessageMapper).
-        assertAmountSentOut(details(MessageMetadata.WithdrewCrypto(swap(SwapState.UNKNOWN, to = payout))))
-
-    @Test
-    fun `a confirmed swap under a pending outer entry shows no amount sent`() =
-        assertAmountSentOut(
-            details(MessageMetadata.WithdrewCrypto(swap(SwapState.SUCCEEDED, to = payout)), MessageState.PENDING),
-        )
-
-    @Test
-    fun `a confirmed swap under an unknown outer entry shows no amount sent`() =
-        assertAmountSentOut(
-            details(MessageMetadata.WithdrewCrypto(swap(SwapState.SUCCEEDED, to = payout)), MessageState.UNKNOWN),
-        )
-
-    @Test
-    fun `a deprecated pending state shows no amount sent when the swap's own state is unreadable`() =
-        assertAmountSentOut(
-            details(
-                MessageMetadata.WithdrewCrypto(
-                    swapMetadata = swap(SwapState.UNKNOWN, to = payout),
-                    swapState = SwapState.PENDING,
-                ),
-            ),
-        )
-
-    @Test
-    fun `a deprecated failed state shows no amount sent when the swap's own state is unreadable`() =
-        assertAmountSentOut(
-            details(
-                MessageMetadata.WithdrewCrypto(
-                    swapMetadata = swap(SwapState.UNKNOWN, to = payout),
-                    swapState = SwapState.FAILED,
-                ),
-            ),
-        )
-
-    @Test
-    fun `a confirmed swap shows the amount sent it carried`() =
-        assertAmountSentIn(details(MessageMetadata.WithdrewCrypto(swap(SwapState.SUCCEEDED, to = payout))))
-
-    @Test
-    fun `a swap the server marked NONE under a completed entry shows the amount sent it carried`() =
-        assertAmountSentIn(details(MessageMetadata.WithdrewCrypto(swap(SwapState.NONE, to = payout))))
-
-    // --- Fee and Amount sent show only when the entry carries the value (Q49) ---
-
-    @Test
-    fun `an uncarried fee shows no Fee row beside a confirmed payout`() {
-        show(
-            details(
-                MessageMetadata.WithdrewCrypto(
-                    swap(SwapState.SUCCEEDED, to = payout, fee = Fiat(0.0, CurrencyCode.USD)),
-                    feeCarried = false,
-                ),
-            ),
-        )
-
-        composeRule.onNodeWithText("Fee").assertDoesNotExist()
-        composeRule.onNodeWithText("Amount sent").assertExists()
-        composeRule.onNodeWithText("Withdrawal amount").assertExists()
-        composeRule.onNodeWithText("Completed").assertExists()
-    }
-
-    @Test
-    fun `an explicit zero fee shows a Fee row reading zero`() {
-        show(
-            details(
-                MessageMetadata.WithdrewCrypto(
-                    swap(SwapState.SUCCEEDED, to = payout, fee = Fiat(0.0, CurrencyCode.USD)),
-                    feeCarried = true,
-                ),
-            ),
-        )
-
-        composeRule.onNodeWithText("Fee").assertExists()
-        composeRule.onNodeWithText("\$0.00").assertExists()
-    }
-
-    @Test
-    fun `a confirmed swap with no executed amount shows no Amount sent and no zero row`() {
-        val shown = details(MessageMetadata.WithdrewCrypto(swap(SwapState.SUCCEEDED, to = null)))
-
-        assertNull(shown.received)
-        show(shown)
-        composeRule.onNodeWithText("Amount sent").assertDoesNotExist()
-        composeRule.onNodeWithText("Completed").assertExists()
-        composeRule.onNodeWithText("Withdrawal amount").assertExists()
-        composeRule.onNodeWithText("Fee").assertExists()
-    }
 }

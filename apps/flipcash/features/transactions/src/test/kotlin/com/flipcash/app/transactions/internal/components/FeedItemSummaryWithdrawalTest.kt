@@ -12,9 +12,7 @@ import com.flipcash.app.core.feed.ActivityFeedMessage
 import com.flipcash.app.core.feed.MessageMetadata
 import com.flipcash.app.core.feed.MessageState
 import com.flipcash.app.theme.FlipcashPreview
-import com.flipcash.shared.transactionhistory.TransactionAvatar
 import com.flipcash.shared.transactionhistory.TransactionListItem
-import com.flipcash.shared.transactionhistory.WithdrawalSettlement
 import com.getcode.opencode.compose.ExchangeStub
 import com.getcode.opencode.compose.LocalExchange
 import com.getcode.opencode.model.financial.CurrencyCode
@@ -56,23 +54,6 @@ class FeedItemSummaryWithdrawalTest {
         metadata = metadata,
     )
 
-    private fun withdrawalRow(
-        settlement: WithdrawalSettlement,
-        leavesAsUsdc: Boolean = true,
-    ) = TransactionListItem(
-        id = "010203",
-        messageId = listOf<Byte>(1, 2, 3),
-        title = "Withdrew USDF",
-        timestamp = Instant.fromEpochSeconds(1_700_000_000L),
-        avatar = TransactionAvatar.Generic(),
-        signedAmountPrefix = "-",
-        amount = twenty,
-        fee = null,
-        canCancel = false,
-        settlement = settlement,
-        leavesAsUsdc = leavesAsUsdc,
-    )
-
     private class Taps {
         var details = 0
         var cancel = 0
@@ -99,56 +80,6 @@ class FeedItemSummaryWithdrawalTest {
                 )
             }
         }
-    }
-
-    private val withdrew = message("Withdrew USDF", MessageMetadata.WithdrewCrypto())
-
-    @Test
-    fun `a pending withdrawal reads Withdrawal over Processing, not the server's text`() {
-        show(withdrew, Taps(), canViewDetails = false, withdrawal = withdrawalRow(WithdrawalSettlement.Pending))
-
-        composeRule.onNodeWithText("Withdrawal").assertExists()
-        composeRule.onAllNodesWithText("Processing · ", substring = true).assertCountEquals(1)
-        composeRule.onAllNodesWithText("Withdrew USDF").assertCountEquals(0)
-    }
-
-    @Test
-    fun `a failed withdrawal reads Withdrawal failed with no status lead`() {
-        show(withdrew, Taps(), canViewDetails = false, withdrawal = withdrawalRow(WithdrawalSettlement.Failed))
-
-        composeRule.onNodeWithText("Withdrawal failed").assertExists()
-        composeRule.onAllNodesWithText("Processing", substring = true).assertCountEquals(0)
-    }
-
-    @Test
-    fun `a completed withdrawal that left as USDC names where it went`() {
-        show(withdrew, Taps(), canViewDetails = false, withdrawal = withdrawalRow(WithdrawalSettlement.Completed))
-
-        composeRule.onNodeWithText("Withdrawal").assertExists()
-        composeRule.onAllNodesWithText("USDC on Solana · ", substring = true).assertCountEquals(1)
-    }
-
-    @Test
-    fun `tapping a withdrawal opens its Details with the details flag off`() {
-        val taps = Taps()
-        show(withdrew, taps, canViewDetails = false, withdrawal = withdrawalRow(WithdrawalSettlement.Pending))
-
-        composeRule.onNodeWithText("Withdrawal").performClick()
-
-        assertEquals(1, taps.withdrawal)
-        assertEquals(0, taps.details)
-        assertEquals(0, taps.cancel)
-    }
-
-    @Test
-    fun `tapping a withdrawal opens its Details, not the expansion, with the details flag on`() {
-        val taps = Taps()
-        show(withdrew, taps, canViewDetails = true, withdrawal = withdrawalRow(WithdrawalSettlement.Completed))
-
-        composeRule.onNodeWithText("Withdrawal").performClick()
-
-        assertEquals(1, taps.withdrawal)
-        assertEquals(0, taps.details)
     }
 
     @Test

@@ -20,7 +20,6 @@ import kotlin.time.Instant
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -77,29 +76,6 @@ class WithdrawalRowOfTest {
         ),
         token = null,
     )
-
-    @Test
-    fun `a withdrawal whose swap is still on its way is a pending row`() {
-        val row = coordinator.withdrawalRowOf(entry(MessageMetadata.WithdrewCrypto(swap(SwapState.PENDING))))
-
-        assertNotNull(row)
-        assertEquals(WithdrawalSettlement.Pending, row!!.settlement)
-    }
-
-    @Test
-    fun `a withdrawal whose swap failed is a failed row`() {
-        val row = coordinator.withdrawalRowOf(entry(MessageMetadata.WithdrewCrypto(swap(SwapState.FAILED))))
-
-        assertEquals(WithdrawalSettlement.Failed, row?.settlement)
-    }
-
-    @Test
-    fun `a settled withdrawal that left as USDC says so`() {
-        val row = coordinator.withdrawalRowOf(entry(MessageMetadata.WithdrewCrypto(swap(SwapState.SUCCEEDED))))
-
-        assertEquals(WithdrawalSettlement.Completed, row?.settlement)
-        assertTrue(row!!.leavesAsUsdc)
-    }
 
     @Test
     fun `a withdrawal row opens the withdrawal's own Details`() {

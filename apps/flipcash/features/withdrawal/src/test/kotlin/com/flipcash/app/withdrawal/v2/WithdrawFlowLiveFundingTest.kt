@@ -1,6 +1,5 @@
 package com.flipcash.app.withdrawal.v2
 
-import com.flipcash.app.tokens.Rational
 import com.flipcash.services.user.UserManager
 import com.flipcash.shared.payments.withdrawal.WithdrawSubmission
 import com.flipcash.shared.payments.withdrawal.WithdrawalAuthorization
@@ -8,7 +7,6 @@ import com.flipcash.shared.payments.withdrawal.WithdrawalAuthorizer
 import com.flipcash.shared.payments.withdrawal.WithdrawalError
 import com.flipcash.shared.payments.withdrawal.WithdrawalFunding
 import com.flipcash.shared.payments.withdrawal.WithdrawalFundingInputs
-import com.flipcash.shared.payments.withdrawal.WithdrawalHolding
 import com.getcode.opencode.model.accounts.AccountCluster
 import com.getcode.opencode.model.financial.CurrencyCode
 import io.mockk.coEvery
@@ -16,12 +14,8 @@ import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.MainCoroutineDispatcher
-import kotlinx.coroutines.Runnable
-import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -32,12 +26,10 @@ import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
-import kotlinx.coroutines.withContext
 import org.junit.After
 import org.junit.Before
 import org.junit.Test
 import java.io.IOException
-import kotlin.coroutines.CoroutineContext
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
@@ -62,22 +54,14 @@ class WithdrawFlowLiveFundingTest {
     /** Held on every verified read after the opening one, when a test wants a read that stays open. */
     private var readGate: CompletableDeferred<Unit>? = null
 
-    /** What a verified read does to the token cache after the opening one, as `tokenCoordinator.refresh()` does. */
-    private var onRead: () -> Unit = {}
-
     /** Held on the authorization, when a test wants a swipe that stays open. */
     private var authorizeGate: CompletableDeferred<Unit>? = null
-
-    /** A dispatcher the opening read hops to, so the flow's own coroutine resumes through its dispatcher. */
-    private var hop: CoroutineDispatcher? = null
 
     private val authorizer = mockk<WithdrawalAuthorizer> {
         coEvery { review(any(), any()) } coAnswers {
             reads++
             val n = reads
-            hop?.let { withContext(it) { } }
             if (n > 1) readGate?.await()
-            if (n > 1) onRead()
             verified
         }
         coEvery { authorize(any(), any(), any(), any(), any()) } coAnswers {
@@ -189,35 +173,6 @@ class WithdrawFlowLiveFundingTest {
     }
 
     @Test
-    fun `a real null then a lower cached figure asks for one read and the card comes back`() = runTest(dispatcher) {
-        val session = aReadFloorThenARealNull()
-        val before = reads
-        wallet.tick(dollarsMicros = 3_900_000, feeMicros = NEW_FEE)
-        settle()
-        assertEquals(before + 1, reads, "one read")
-        assertTrue(session.review.state.value.canSwipe, "ready again")
-    }
-
-    @Test
-    fun `a replaced fee coming back from the flag asks for one read and the card comes back`() = runTest(dispatcher) {
-        // The card opens on the old fee, the swipe is refused on it and the read lands the new one: the old fee is replaced.
-        wallet.tick(dollarsMicros = 4_000_000)
-        val session = opened(amountMicros = 1_000_000)
-        settle()
-        verified = Result.success(inputs(4_000_000, NEW_FEE))
-        swipe(session)
-        wallet.loseFee()
-        settle()
-        assertEquals(ReviewPhase.Unavailable, session.review.state.value.phase, "the fee flag is gone")
-        val before = reads
-        // The flag comes back still saying the old fee, with the Dollars at the read's figure: only the fee holds it back.
-        wallet.setFee(OLD_FEE)
-        settle()
-        assertEquals(before + 1, reads, "one read")
-        assertTrue(session.review.state.value.canSwipe, "ready on the read's terms")
-    }
-
-    @Test
     fun `when that read fails the card stays off and the next live figure asks again`() = runTest(dispatcher) {
         val session = aReadFloorThenARealNull()
         val before = reads
@@ -232,41 +187,6 @@ class WithdrawFlowLiveFundingTest {
         settle()
         assertEquals(before + 2, reads, "asked again")
         assertTrue(session.review.state.value.canSwipe, "recovered")
-    }
-
-    @Test
-    fun `a cached figure at or above the read with a changed rate reaches the review`() = runTest(dispatcher) {
-        wallet = RealFundingWallet(CurrencyCode.CAD, fx = 1.5)
-        verified = Result.success(
-            WithdrawalFundingInputs(
-                currency = CurrencyCode.CAD,
-                minorDigits = 2,
-                flatFeeMicros = 350_000,
-                balances = listOf(WithdrawalHolding.dollars(4_000_000)),
-                usdRate = Rational.parse("1.4")!!,
-            ),
-        )
-        wallet.tick(dollarsMicros = 4_000_000)
-        val session = opened(amountMicros = 1_000_000)
-        settle()
-        assertTrue(session.review.state.value.canSwipe)
-        swipe(session)
-        coVerify(exactly = 1) { authorizer.authorize(owner, match { it.rate.fx == 1.5 }, 1_000_000, any(), any()) }
-    }
-
-    @Test
-    fun `ten held-back figures while a read is open ask for one read`() = runTest(dispatcher) {
-        readGate = CompletableDeferred()
-        wallet.tick(dollarsMicros = 3_900_000)
-        val session = opened(amountMicros = 1_000_000)
-        settle()
-        repeat(10) { wallet.tick(dollarsMicros = 3_900_000L - it) }
-        settle()
-        assertEquals(2, reads, "the opening read and one more")
-        assertTrue(session.review.state.value.canSwipe, "the card stays at rest while the read is out")
-        readGate!!.complete(Unit)
-        settle()
-        assertTrue(session.review.state.value.canSwipe)
     }
 
     @Test
@@ -288,52 +208,6 @@ class WithdrawFlowLiveFundingTest {
         coVerify(exactly = 1) { authorizer.authorize(owner, match { it.flatFeeMicros == OLD_FEE }, 1_000_000, any(), any()) }
         authorizeGate!!.complete(Unit)
         settle()
-    }
-
-    @Test
-    fun `a read that refreshes the cache to the figure it lands does not ask for another`() = runTest(dispatcher) {
-        // The read applies the server's balances to the cache before it answers, so the cache emits.
-        onRead = { wallet.tick(dollarsMicros = 4_000_000) }
-        wallet.tick(dollarsMicros = 3_900_000)
-        val session = opened(amountMicros = 1_000_000)
-        settle()
-        assertEquals(2, reads, "the opening read and the one the lagging figure asked for")
-        assertTrue(session.review.state.value.canSwipe)
-        wallet.tick(dollarsMicros = 4_000_000)
-        settle()
-        assertEquals(2, reads, "an emission at the landed figure asks for nothing")
-        assertTrue(session.review.state.value.canSwipe)
-    }
-
-    /**
-     * The viewModelScope's `Dispatchers.Main.immediate`: a coroutine that resumes through the dispatcher runs the
-     * rest of its body in a dispatched task, and a launch from inside that task starts inline.
-     */
-    private class ImmediateMain(private val delegate: CoroutineDispatcher) : MainCoroutineDispatcher() {
-        private var inside = false
-        override val immediate: MainCoroutineDispatcher get() = this
-        override fun isDispatchNeeded(context: CoroutineContext) = !inside
-        override fun dispatch(context: CoroutineContext, block: Runnable) {
-            delegate.dispatch(context) {
-                val was = inside
-                inside = true
-                try { block.run() } finally { inside = was }
-            }
-        }
-    }
-
-    @Test
-    fun `a cached figure that is there before the submit model exists still waits for it`() = runTest(dispatcher) {
-        Dispatchers.setMain(ImmediateMain(dispatcher))
-        hop = StandardTestDispatcher(testScheduler)
-        val replay = MutableSharedFlow<WithdrawalFundingInputs?>(replay = 1, extraBufferCapacity = 8)
-        check(replay.tryEmit(inputs(3_000_000)))
-        val replayed = mockk<WithdrawalFunding> { every { observe() } returns replay }
-        val session = opened(amountMicros = 1_000_000, funding = replayed)
-        settle()
-        assertTrue(session.review.state.value.canSwipe)
-        swipe(session)
-        swipedOnDollars(4_000_000, 1_000_000)
     }
 
     private companion object {

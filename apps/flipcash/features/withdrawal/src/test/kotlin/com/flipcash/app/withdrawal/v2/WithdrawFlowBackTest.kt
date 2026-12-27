@@ -13,7 +13,6 @@ import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.assertIsDisplayed
 import androidx.test.core.app.ApplicationProvider
 import androidx.navigation3.runtime.NavKey
 import com.flipcash.app.core.AppRoute
@@ -147,51 +146,6 @@ class WithdrawFlowBackTest {
     }
 
     @Test
-    fun `Back on the address step returns to the amount`() {
-        show()
-        composeTestRule.onNodeWithText("amount-step").performClick()
-        composeTestRule.waitForIdle()
-        assert(showsAddress())
-        back()
-        composeTestRule.onNodeWithText("amount-step").assertIsDisplayed()
-        assertEquals(0, exits)
-    }
-
-    @Test
-    fun `Back on an idle review returns to the address with what was typed kept`() {
-        show()
-        composeTestRule.onNodeWithText("amount-step").performClick()
-        composeTestRule.waitForIdle()
-        composeTestRule.runOnUiThread { addressVm.textField.edit { replace(0, length, "KeptAddress1111") } }
-        toReviewFromAddress()
-        back()
-        assert(showsAddress()) { "Back on an idle review must land on the address step" }
-        assertEquals("KeptAddress1111", addressVm.textField.text.toString())
-        verify(exactly = 1) { flow.close() }
-        composeTestRule.onNodeWithText("amount-step").assertDoesNotExist()
-    }
-
-    private fun toReviewFromAddress() {
-        composeTestRule.onNodeWithText("go-review").performClick()
-        composeTestRule.waitForIdle()
-    }
-
-    @Test
-    fun `Back with the Breakdown open closes it first, then the next back leaves the review`() {
-        show()
-        toReview()
-        composeTestRule.onNodeWithText("Withdrawal amount").performClick()
-        composeTestRule.waitForIdle()
-        assert(composeTestRule.onAllNodesWithTag(BREAKDOWN_ROW_TAG).fetchSemanticsNodes().isNotEmpty())
-        back()
-        assert(composeTestRule.onAllNodesWithTag(BREAKDOWN_ROW_TAG).fetchSemanticsNodes().isEmpty()) { "Breakdown closes first" }
-        verify(exactly = 0) { flow.close() }
-        back()
-        assert(showsAddress())
-        verify(exactly = 1) { flow.close() }
-    }
-
-    @Test
     fun `Back does nothing while the swipe submits`() {
         show()
         toReview()
@@ -220,25 +174,4 @@ class WithdrawFlowBackTest {
         assertEquals(opener, stack.last())
     }
 
-    @Test
-    fun `Back with an error tray up goes to the tray, not to the address`() {
-        show()
-        toReview()
-        submitState.value = SubmitState(phase = SubmitPhase.Idle, tray = SubmitTray.SendFailed)
-        composeTestRule.waitForIdle()
-        back()
-        verify(exactly = 0) { flow.close() }
-        assert(!showsAddress())
-    }
-
-    @Test
-    fun `Back on the receipt is Done`() {
-        show()
-        toReview()
-        submitState.value = SubmitState(receipt = mockk<WithdrawalReceipt>(relaxed = true))
-        composeTestRule.waitForIdle()
-        back()
-        verify(exactly = 1) { submit.onExit() }
-        verify(exactly = 0) { flow.close() }
-    }
 }

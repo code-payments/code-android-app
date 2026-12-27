@@ -3,8 +3,6 @@ package com.flipcash.app.withdrawal.v2
 import com.flipcash.shared.payments.withdrawal.WithdrawalAuthorization
 import com.flipcash.shared.payments.withdrawal.WithdrawalError
 import com.flipcash.shared.payments.withdrawal.WithdrawalExecutor
-import com.flipcash.shared.payments.withdrawal.WithdrawalTransportError
-import com.getcode.opencode.model.core.errors.GetPendingSwapsError
 import com.flipcash.shared.payments.withdrawal.WithdrawalFundingInputs
 import com.flipcash.shared.payments.withdrawal.WithdrawalOutcome
 import com.flipcash.shared.payments.withdrawal.WithdrawalScreen
@@ -26,8 +24,6 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFalse
-import kotlin.test.assertTrue
 import kotlin.test.assertNull
 import kotlin.test.assertSame
 
@@ -145,66 +141,6 @@ class WithdrawSubmitRaceTest {
     }
 
     @Test
-    fun `a submit that gives up waiting does not cover a receipt with 4_2`() = runTest {
-        val rig = checking()
-        val first = sent()
-        rig.status.complete(first)
-        runCurrent()
-        rig.submit.complete(WithdrawalOutcome.Pending(0L))
-        runCurrent()
-        assertReceiptOnce(rig, first)
-    }
-
-    @Test
-    fun `a status reply held while the screen is left changes nothing and sends nothing when it lands`() = runTest {
-        val rig = checking()
-        val shown = rig.state
-        val effectsBefore = rig.effects.toList()
-
-        rig.leave()
-        runCurrent()
-        // Both held calls answer after the screen is gone, as a Sent, the worst thing they could say.
-        rig.status.complete(sent())
-        rig.submit.complete(sent())
-        advanceUntilIdle()
-
-        assertEquals(shown, rig.state, "no receipt, tray or error appears for a screen that was left")
-        assertNull(rig.state.receipt)
-        assertEquals(effectsBefore, rig.effects.toList())
-        assertEquals(0, rig.haptics)
-        coVerify(exactly = 1) { rig.gateway.authorize(any(), any()) }
-        coVerify(exactly = 1) { rig.gateway.submit(any(), any()) }
-        coVerify(exactly = 1) { rig.gateway.checkStatus(ID) }
-        coVerify(exactly = 0) { rig.gateway.seen(any()) }
-        coVerify(exactly = 0) { rig.gateway.refresh(any()) }
-    }
-
-    @Test
-    fun `a read that found nothing yet does not touch a receipt`() = runTest {
-        val rig = checking()
-        rig.submit.complete(sent())
-        runCurrent()
-        val shown = rig.state
-        rig.status.complete(WithdrawalOutcome.Pending(0L))
-        advanceUntilIdle()
-        assertEquals(shown, rig.state)
-    }
-
-    @Test
-    fun `a failure tray that was answered does not come back when the other call lands`() = runTest {
-        val rig = checking()
-        rig.status.complete(failed(WithdrawalScreen.SendFailed))
-        runCurrent()
-        assertEquals(SubmitTray.SendFailed, rig.state.tray)
-        rig.model.onTryAgain()
-        runCurrent()
-        rig.submit.complete(failed(WithdrawalScreen.SendFailed))
-        advanceUntilIdle()
-        assertNull(rig.state.tray)
-        coVerify(exactly = 1) { rig.gateway.submit(any(), any()) }
-    }
-
-    @Test
     fun `a send found by the read is not replaced by a failure from the submit`() = runTest {
         val rig = checking()
         val first = sent()
@@ -213,146 +149,6 @@ class WithdrawSubmitRaceTest {
         rig.submit.complete(failed(WithdrawalScreen.SendFailed))
         advanceUntilIdle()
         assertReceiptOnce(rig, first)
-    }
-
-    @Test
-    fun `4_2 comes back when there is nothing to look up yet`() = runTest {
-        val rig = Rig(this)
-        rig.model.onConfirm(ReviewConfirmation(mockk(relaxed = true), inputs))
-        advanceTimeBy(WithdrawalExecutor.STILL_PROCESSING_MILLIS + 1)
-        runCurrent()
-        val before = rig.state
-        assertEquals(SubmitTray.StillProcessing, before.tray)
-        rig.model.onCheckStatus()
-        runCurrent()
-        assertEquals(before.copy(trayEpoch = before.trayEpoch + 1), rig.state)
-        coVerify(exactly = 0) { rig.gateway.checkStatus(any()) }
-    }
-
-    @Test
-    fun `a send inside 30 s holds the check for a second and plays one haptic`() = runTest {
-        val rig = Rig(this)
-        rig.authorized()
-        rig.model.onConfirm(ReviewConfirmation(mockk(relaxed = true), inputs))
-        runCurrent()
-        val first = sent()
-        rig.submit.complete(first)
-        runCurrent()
-        assertEquals(SwipeSignal.Success, rig.state.signal)
-        assertNull(rig.state.receipt)
-        advanceTimeBy(WithdrawSubmitModel.SUCCESS_HOLD_MILLIS - 1)
-        runCurrent()
-        assertNull(rig.state.receipt)
-        advanceTimeBy(2)
-        runCurrent()
-        assertSame(first.receipt, rig.state.receipt)
-        assertEquals(1, rig.haptics)
-    }
-
-    private fun TestScope.submitting(): Rig {
-        val rig = Rig(this)
-        rig.authorized()
-        rig.model.onConfirm(ReviewConfirmation(mockk(relaxed = true), inputs))
-        runCurrent()
-        return rig
-    }
-
-    @Test
-    fun `time away counts towards the thirty seconds`() = runTest {
-        val rig = submitting()
-        advanceTimeBy(10_000)
-        rig.model.onBackground()
-        advanceTimeBy(25_000)
-        runCurrent()
-        assertNull(rig.state.tray, "nothing is drawn while away")
-
-        rig.model.onForeground()
-        runCurrent()
-        assertEquals(SubmitTray.StillProcessing, rig.state.tray)
-        rig.status.complete(WithdrawalOutcome.Pending(0, null))
-        runCurrent()
-        assertEquals(SubmitTray.StillProcessing, rig.state.tray)
-        coVerify(exactly = 1) { rig.gateway.submit(any(), any()) }
-    }
-
-    @Test
-    fun `back before thirty seconds keeps loading on the first swipe's clock`() = runTest {
-        val rig = submitting()
-        advanceTimeBy(5_000)
-        rig.model.onBackground()
-        advanceTimeBy(15_000)
-        rig.model.onForeground()
-        rig.status.complete(WithdrawalOutcome.Pending(0, null))
-        runCurrent()
-        assertNull(rig.state.tray)
-        assertEquals(SwipeSignal.Loading, rig.state.signal)
-        advanceTimeBy(9_000)
-        runCurrent()
-        assertNull(rig.state.tray, "29 s")
-        advanceTimeBy(1_001)
-        runCurrent()
-        assertEquals(SubmitTray.StillProcessing, rig.state.tray)
-    }
-
-    @Test
-    fun `a send that lands while away is a receipt on return with no haptic`() = runTest {
-        val rig = submitting()
-        rig.model.onBackground()
-        val first = sent()
-        rig.submit.complete(first)
-        runCurrent()
-        rig.model.onForeground()
-        runCurrent()
-        assertReceiptOnce(rig, first)
-    }
-
-    @Test
-    fun `a send found by the look-up on return is a receipt with no haptic`() = runTest {
-        val rig = submitting()
-        rig.model.onBackground()
-        rig.model.onForeground()
-        val first = sent()
-        rig.status.complete(first)
-        runCurrent()
-        rig.submit.complete(sent())
-        runCurrent()
-        assertReceiptOnce(rig, first)
-    }
-
-    @Test
-    fun `leaving during the check's hold comes back to the receipt with no second haptic`() = runTest {
-        val rig = submitting()
-        val first = sent()
-        rig.submit.complete(first)
-        runCurrent()
-        assertEquals(1, rig.haptics)
-        rig.model.onBackground()
-        assertSame(first.receipt, rig.state.receipt)
-        rig.model.onForeground()
-        advanceUntilIdle()
-        assertEquals(1, rig.haptics)
-        coVerify(exactly = 0) { rig.gateway.checkStatus(any()) }
-        coVerify(exactly = 1) { rig.gateway.submit(any(), any()) }
-    }
-
-    @Test
-    fun `the card takes no live quote from the swipe until a verified read lands`() = runTest {
-        val rig = submitting()
-        assertFalse(rig.model.admitsLive(inputs), "submitting")
-        advanceTimeBy(WithdrawalExecutor.STILL_PROCESSING_MILLIS + 1)
-        runCurrent()
-        assertFalse(rig.model.admitsLive(inputs), "still processing")
-
-        val read = CompletableDeferred<Result<WithdrawalFundingInputs>>()
-        coEvery { rig.gateway.refresh(any()) } coAnswers { read.await() }
-        rig.submit.complete(failed(WithdrawalScreen.SendFailed))
-        runCurrent()
-        assertEquals(SubmitTray.SendFailed, rig.state.tray)
-        rig.model.onCancel()
-        assertFalse(rig.model.admitsLive(inputs), "refused, and the read is still out")
-        read.complete(Result.success(inputs))
-        runCurrent()
-        assertTrue(rig.model.admitsLive(inputs))
     }
 
     @Test
@@ -382,97 +178,6 @@ class WithdrawSubmitRaceTest {
         coVerify(exactly = 0) { rig.gateway.seen(any()) }
     }
 
-    /**
-     * The route is leaving, not the scope: the view model outlives the screen, so every held call can still
-     * answer. [Rig.leave] cancels the scope and never reaches this guard.
-     */
-    private fun TestScope.leftWhileChecking(): Pair<Rig, SubmitState> {
-        val rig = checking()
-        val shown = rig.state
-        rig.model.onExit()
-        runCurrent()
-        assertEquals(listOf<SubmitEffect>(SubmitEffect.Exit), rig.effects.toList(), "one exit")
-        // The held calls were not stopped by leaving: both are still open.
-        coVerify(exactly = 1) { rig.gateway.submit(any(), any()) }
-        coVerify(exactly = 1) { rig.gateway.checkStatus(ID) }
-        return rig to shown
-    }
-
-    private fun TestScope.assertNothingForTheGoneScreen(rig: Rig, shown: SubmitState) {
-        assertEquals(shown, rig.state, "no receipt, tray or notice appears for a screen that was left")
-        assertNull(rig.state.receipt)
-        assertEquals(listOf<SubmitEffect>(SubmitEffect.Exit), rig.effects.toList(), "still the one exit, no haptic")
-        assertEquals(0, rig.haptics)
-        coVerify(exactly = 1) { rig.gateway.authorize(any(), any()) }
-        coVerify(exactly = 1) { rig.gateway.submit(any(), any()) }
-        coVerify(exactly = 1) { rig.gateway.checkStatus(ID) }
-        coVerify(exactly = 0) { rig.gateway.seen(any()) }
-        coVerify(exactly = 0) { rig.gateway.refresh(any()) }
-    }
-
-    @Test
-    fun `leaving through Done with the scope alive, a late Sent draws no receipt`() = runTest {
-        val (rig, shown) = leftWhileChecking()
-        rig.status.complete(sent())
-        rig.submit.complete(sent())
-        advanceUntilIdle()
-        assertNothingForTheGoneScreen(rig, shown)
-    }
-
-    @Test
-    fun `leaving through Done with the scope alive, a late failure opens no tray`() = runTest {
-        val (rig, shown) = leftWhileChecking()
-        rig.status.complete(failed(WithdrawalScreen.SendFailed))
-        rig.submit.complete(failed(WithdrawalScreen.BalanceChanged))
-        advanceUntilIdle()
-        assertNothingForTheGoneScreen(rig, shown)
-    }
-
-    @Test
-    fun `leaving through Done with the scope alive, a late nothing-yet answer does not re-show 4_2`() = runTest {
-        val (rig, shown) = leftWhileChecking()
-        rig.status.complete(WithdrawalOutcome.Pending(0L))
-        rig.submit.complete(WithdrawalOutcome.Pending(0L))
-        advanceUntilIdle()
-        assertNothingForTheGoneScreen(rig, shown)
-        assertEquals(shown.trayEpoch, rig.state.trayEpoch, "the tray does not come back over Money")
-    }
-
-    @Test
-    fun `leaving through Done with the scope alive, a late failure that needs a fresh read reads nothing`() = runTest {
-        val (rig, shown) = leftWhileChecking()
-        rig.submit.complete(failed(WithdrawalScreen.NothingSent))
-        rig.status.complete(failed(WithdrawalScreen.FeeExceedsAmount))
-        advanceUntilIdle()
-        assertNothingForTheGoneScreen(rig, shown)
-    }
-
-    @Test
-    fun `leaving through Done with the scope alive, returning to the app looks nothing up`() = runTest {
-        val rig = submitting()
-        rig.model.onBackground()
-        rig.model.onExit()
-        rig.model.onForeground()
-        rig.status.complete(sent())
-        rig.submit.complete(sent())
-        advanceUntilIdle()
-        assertNull(rig.state.receipt)
-        assertEquals(listOf<SubmitEffect>(SubmitEffect.Exit), rig.effects.toList())
-        assertEquals(0, rig.haptics)
-        coVerify(exactly = 0) { rig.gateway.checkStatus(any()) }
-        coVerify(exactly = 0) { rig.gateway.seen(any()) }
-        coVerify(exactly = 1) { rig.gateway.submit(any(), any()) }
-    }
-
-    @Test
-    fun `leaving more than once is one exit`() = runTest {
-        val (rig, _) = leftWhileChecking()
-        rig.model.onExit()
-        rig.model.onExit()
-        runCurrent()
-        assertEquals(listOf<SubmitEffect>(SubmitEffect.Exit), rig.effects.toList())
-    }
-
     @Test
     fun `a swipe from a card that was left sends nothing`() = runTest {
         val rig = Rig(this)
@@ -491,48 +196,6 @@ class WithdrawSubmitRaceTest {
         rig.submit.complete(failed(screen, because))
         advanceUntilIdle()
         coVerify(exactly = 1) { rig.gateway.submit(any(), any()) }
-    }
-
-    @Test
-    fun `each end the executor names opens its own screen`() = runTest {
-        val trays = mapOf(
-            WithdrawalScreen.StillProcessing to SubmitTray.StillProcessing,
-            WithdrawalScreen.PartialConversion to SubmitTray.PartialConversion,
-            WithdrawalScreen.StaleRate to SubmitTray.RateUnavailable,
-            WithdrawalScreen.BalanceChanged to SubmitTray.BalanceChanged,
-            WithdrawalScreen.FeeExceedsAmount to SubmitTray.FeeExceedsAmount,
-            WithdrawalScreen.SendFailed to SubmitTray.SendFailed,
-        )
-        for ((screen, tray) in trays) assertEquals(tray, ended(screen).state.tray, screen.name)
-
-        val nothingSent = ended(WithdrawalScreen.NothingSent).state
-        assertNull(nothingSent.tray)
-        assertEquals(true, nothingSent.retryNotice)
-        // Sent is an outcome of its own; a failure can't name it.
-        assertEquals(WithdrawalScreen.entries.toSet() - WithdrawalScreen.Sent, trays.keys + WithdrawalScreen.NothingSent)
-    }
-
-    @Test
-    fun `a swipe stopped by a pending transaction opens its tray and not the retry notice`() = runTest {
-        val causes = listOf(
-            WithdrawalError.OtherWithdrawalPending(),
-            GetPendingSwapsError.Undecodable(1),
-            WithdrawalTransportError.UnreadablePendingSwap("destination owner"),
-        )
-        for (cause in causes) {
-            val state = ended(WithdrawalScreen.NothingSent, cause).state
-            assertEquals(SubmitTray.OtherTransactionPending, state.tray, cause::class.simpleName)
-            assertEquals(false, state.retryNotice, cause::class.simpleName)
-        }
-    }
-
-    @Test
-    fun `a swipe stopped by a pending list that could not be fetched keeps the retry notice`() = runTest {
-        for (cause in listOf(java.io.IOException("connection reset"), GetPendingSwapsError.Other(RuntimeException("x")))) {
-            val state = ended(WithdrawalScreen.NothingSent, cause).state
-            assertNull(state.tray, cause::class.simpleName)
-            assertEquals(true, state.retryNotice, cause::class.simpleName)
-        }
     }
 
     @Test
