@@ -5,6 +5,7 @@ import com.getcode.ui.components.button.FlipcashButton
 import com.getcode.ui.core.bottomEdgePadding
 import com.getcode.ui.core.verticalScrollStateGradient
 import androidx.compose.foundation.lazy.rememberLazyListState
+import com.getcode.ui.components.glass.FloatingGlassBacking
 import com.getcode.ui.components.glass.floatingGlass
 import com.getcode.ui.components.TopScrollEdge
 import dev.chrisbanes.haze.hazeSource
@@ -211,19 +212,18 @@ private fun EditFeaturedGroupsScreenContent(
             )
         }
 
-        Box(
+        FloatingGlassBacking(
+            hazeState = hazeState,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .onSizeChanged { barHeight = with(density) { it.height.toDp() } },
+                .onSizeChanged { barHeight = with(density) { it.height.toDp() } }
+                .bottomEdgePadding()
+                .padding(horizontal = CodeTheme.dimens.inset)
+                .padding(top = saveTopPadding),
         ) {
             FlipcashButton(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .bottomEdgePadding()
-                    .padding(horizontal = CodeTheme.dimens.inset)
-                    .padding(top = saveTopPadding)
-                    .floatingGlass(hazeState, CodeTheme.shapes.small),
+                modifier = Modifier.fillMaxWidth(),
                 text = stringResource(R.string.action_save),
                 enabled = state.canSave,
                 isLoading = state.processingState.loading,
