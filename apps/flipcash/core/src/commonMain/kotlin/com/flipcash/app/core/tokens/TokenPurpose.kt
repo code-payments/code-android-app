@@ -31,6 +31,7 @@ sealed interface TokenPurpose: Parcelable {
      */
     @Serializable data class BuyFunding(val target: Mint, val current: Mint) : TokenPurpose
     @Serializable data class LaunchFunding(val amount: Fiat): TokenPurpose
+    // Decode old token-selection sheets so the host can dismiss them without opening a withdrawal.
     @Serializable data object Withdraw: TokenPurpose
     @Serializable data object Deposit: TokenPurpose
     @Serializable data object Balance : TokenPurpose

@@ -51,6 +51,7 @@ fun WalletScreen(
             viewModel,
             tokenViewModel,
             money = money,
+            onProcessingVisible = viewModel::showingProcessing,
             topBar = {
                 MoneyTitleBar(
                     profileAvatar = profileAvatar,

@@ -163,6 +163,17 @@ class WithdrawSubmission @Inject constructor(
         }
     }
 
+    private val visibleProcessing = MutableStateFlow<UnresolvedWithdrawal?>(null)
+
+    /** Only the resumed Money page displays this placeholder. Entry collectors alone show no result. */
+    fun showingProcessing(startedAtMillis: Long): AutoCloseable {
+        val owner = userManager.accountCluster ?: return AutoCloseable {}
+        val item = held.value.of(owner.withdrawalAccount)?.item
+            ?.takeIf { it.startedAtMillis == startedAtMillis } ?: return AutoCloseable {}
+        visibleProcessing.value = item
+        return AutoCloseable { visibleProcessing.compareAndSet(item, null) }
+    }
+
     /** Money's processing row and both entry checks share one lookup loop for the signed-in account. */
     @OptIn(ExperimentalCoroutinesApi::class)
     val unresolved: Flow<UnresolvedWithdrawal?> = userManager.state
@@ -184,10 +195,16 @@ class WithdrawSubmission @Inject constructor(
 
     /** One look at [owner]'s withdrawal for Money. True while it has no end. */
     private suspend fun lookUp(owner: AccountCluster): Boolean {
-        val shown = held.value.of(owner.withdrawalAccount) != null
+        val item = held.value.of(owner.withdrawalAccount)?.item
         val outcome = attempting({ reconcile(owner) }) { return true }
-        // Its Processing row goes with this. Without one, nobody has been shown anything about it.
-        if (shown && openFlows.value == 0) seen(owner, outcome)
+        // A result replayed for a different swipe is not the end of the row on screen.
+        if (item != null && visibleProcessing.value === item && openFlows.value == 0) {
+            when (outcome) {
+                is WithdrawalOutcome.Sent -> if (outcome.startedAtMillis == item.startedAtMillis) seen(owner, outcome)
+                is WithdrawalOutcome.Failed -> if (outcome.startedAtMillis == item.startedAtMillis) seen(owner, outcome)
+                is WithdrawalOutcome.Pending, WithdrawalOutcome.Idle -> Unit
+            }
+        }
         return outcome.isUnresolved
     }
 

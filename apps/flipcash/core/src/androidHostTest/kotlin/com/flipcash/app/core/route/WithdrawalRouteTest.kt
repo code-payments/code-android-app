@@ -1,6 +1,7 @@
 package com.flipcash.app.core.route
 
 import com.flipcash.app.core.AppRoute
+import com.flipcash.app.core.tokens.TokenPurpose
 import com.flipcash.app.core.withdrawal.WithdrawalStep
 import com.getcode.navigation.flow.migrateRestoredStack
 import com.getcode.solana.keys.Mint
@@ -25,6 +26,15 @@ class WithdrawalRouteTest {
     @Test
     fun `an old route with the default mint enters Withdraw v2`() {
         assertEquals(listOf(WithdrawalStep.Dollars), Json.decodeFromString(serializer, "{}").initialStack)
+    }
+
+    @Test
+    fun `an old withdrawal selection sheet can still be decoded for dismissal`() {
+        val restored = Json.decodeFromString(
+            AppRoute.Sheets.TokenSelection.serializer(),
+            """{"purpose":{"type":"com.flipcash.app.core.tokens.TokenPurpose.Withdraw"}}""",
+        )
+        assertEquals(TokenPurpose.Withdraw, restored.purpose)
     }
 
     @Test

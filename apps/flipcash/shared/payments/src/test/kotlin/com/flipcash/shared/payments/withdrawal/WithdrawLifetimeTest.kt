@@ -42,7 +42,10 @@ class WithdrawLifetimeTest {
     private val transport = FakeWithdrawalTransport(owner.withdrawalAccount)
     private val store = InMemoryWithdrawalStore()
     private val session = MutableStateFlow(UserManager.State(cluster = owner))
-    private val userManager = mockk<UserManager> { every { state } returns session }
+    private val userManager = mockk<UserManager> {
+        every { state } returns session
+        every { accountCluster } answers { session.value.cluster }
+    }
     private val events = mutableListOf<AnalyticsEvent>()
     private val analytics = mockk<FlipcashAnalytics>(relaxed = true) {
         every { track(any<AnalyticsEvent>()) } answers { events += firstArg<AnalyticsEvent>() }
@@ -90,6 +93,56 @@ class WithdrawLifetimeTest {
     private fun signIn(cluster: AccountCluster?) {
         transport.account = cluster?.withdrawalAccount
         session.value = UserManager.State(cluster = cluster)
+    }
+
+    @Test
+    fun `the end of the visible Money row is seen`() = runTest {
+        holdDollars()
+        transport.withdrawScripts += Submit.Accept(Await.Hang)
+        val process = Process(this)
+        val entries = money(process)
+        assertIs<WithdrawalOutcome.Pending>(process.submission.swipe().getOrThrow())
+        runCurrent()
+        process.submission.showingProcessing(assertNotNull(entries.last()).startedAtMillis).use {
+            transport.finalize(transport.withdrawals.single().swapId)
+            advanceTimeBy(10_001)
+            assertTrue(store.results.getValue(owner.withdrawalAccount).single().seen)
+        }
+        process.kill()
+    }
+
+    @Test
+    fun `leaving Money during the status read keeps the result unseen`() = runTest {
+        holdDollars()
+        transport.withdrawScripts += Submit.Accept(Await.Hang)
+        val process = Process(this)
+        val entries = money(process)
+        assertIs<WithdrawalOutcome.Pending>(process.submission.swipe().getOrThrow())
+        runCurrent()
+        val row = process.submission.showingProcessing(assertNotNull(entries.last()).startedAtMillis)
+        transport.onSwapRead = { row.close() }
+        transport.fail(transport.withdrawals.single().swapId)
+        advanceTimeBy(10_001)
+        assertFalse(store.results.getValue(owner.withdrawalAccount).single().seen)
+        process.kill()
+    }
+
+    @Test
+    fun `polling from Dollars without a visible Processing row leaves the outcome unseen`() = runTest {
+        holdDollars()
+        transport.withdrawScripts += Submit.Accept(Await.Hang)
+        val process = Process(this)
+        val entry = money(process)
+        assertIs<WithdrawalOutcome.Pending>(process.submission.swipe().getOrThrow())
+        runCurrent()
+        assertNotNull(entry.last())
+        transport.finalize(transport.withdrawals.single().swapId)
+        advanceTimeBy(10_001)
+        assertNull(entry.last())
+        val result = store.results.getValue(owner.withdrawalAccount).single()
+        assertTrue(result.reported)
+        assertFalse(result.seen)
+        process.kill()
     }
 
     @Test

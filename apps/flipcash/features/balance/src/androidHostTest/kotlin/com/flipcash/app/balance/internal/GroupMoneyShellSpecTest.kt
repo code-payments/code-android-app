@@ -88,6 +88,8 @@ class GroupMoneyShellSpecTest {
         canCancel = false,
     )
 
+    private var visibleRow: Long? = null
+
     private fun setWallet(
         money: Boolean,
         tokenCount: Int = 3,
@@ -114,6 +116,10 @@ class GroupMoneyShellSpecTest {
                     tokenState = tokenState,
                     dispatchEvent = { events += it },
                     money = money,
+                    onProcessingVisible = { startedAt ->
+                        visibleRow = startedAt
+                        AutoCloseable { visibleRow = null }
+                    },
                     // The bar WalletScreen hands the tab; the classic wallet must not draw it.
                     topBar = { MoneyTitleBar(profileAvatar = {}, dispatchEvent = { events += it }) },
                 )
@@ -211,8 +217,10 @@ class GroupMoneyShellSpecTest {
 
     @Test
     fun `a withdrawal in flight shows Processing and holds Withdraw`() {
-        setWallet(money = true, processing = ProcessingWithdrawal(Fiat(10.0, CurrencyCode.USD), Clock.System.now()))
+        val started = Clock.System.now()
+        setWallet(money = true, processing = ProcessingWithdrawal(Fiat(10.0, CurrencyCode.USD), started))
         composeRule.onNodeWithText("Processing · Today").assertExists()
+        composeRule.runOnIdle { assertEquals(started.toEpochMilliseconds(), visibleRow) }
         composeRule.onNodeWithText("Withdraw").assertIsNotEnabled().performClick()
         assertEquals(emptyList(), events.filterIsInstance<WalletViewModel.Event.OpenScreen>())
         composeRule.onNodeWithText("Add Money").assertIsEnabled()
@@ -221,6 +229,7 @@ class GroupMoneyShellSpecTest {
     @Test
     fun `a withdrawal in flight holds the classic wallet's Withdraw tile`() {
         setWallet(money = false, processing = ProcessingWithdrawal(Fiat(10.0, CurrencyCode.USD), Clock.System.now()))
+        composeRule.runOnIdle { assertEquals(null, visibleRow) }
         composeRule.onNodeWithText("Withdraw Dollars").performScrollTo().assertIsNotEnabled().performClick()
         assertEquals(emptyList(), events.filterIsInstance<WalletViewModel.Event.OpenScreen>())
     }

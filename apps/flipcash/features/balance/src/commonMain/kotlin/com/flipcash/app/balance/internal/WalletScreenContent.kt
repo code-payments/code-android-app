@@ -52,6 +52,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.flipcash.app.cardexpand.CardExpansionController
 import com.flipcash.app.cardexpand.LocalCardExpansion
@@ -97,6 +98,7 @@ fun WalletScreen(
     viewModel: WalletViewModel,
     tokenViewModel: SelectTokenViewModel,
     money: Boolean = false,
+    onProcessingVisible: ((Long) -> AutoCloseable)? = null,
     topBar: @Composable () -> Unit = {},
 ) {
     val balanceState by viewModel.stateFlow.collectAsStateWithLifecycle()
@@ -106,6 +108,7 @@ fun WalletScreen(
         tokenState = tokenState,
         dispatchEvent = viewModel::dispatchEvent,
         money = money,
+        onProcessingVisible = onProcessingVisible,
         topBar = topBar,
     )
 }
@@ -121,6 +124,7 @@ internal fun WalletScreenContent(
     tokenState: SelectTokenViewModel.State,
     dispatchEvent: (WalletViewModel.Event) -> Unit,
     money: Boolean = false,
+    onProcessingVisible: ((Long) -> AutoCloseable)? = null,
     topBar: @Composable () -> Unit = {},
 ) {
     // Time-to-full-display for a logged-in launch. This tab is where the app lands, and the gate
@@ -160,6 +164,7 @@ internal fun WalletScreenContent(
                 tokenState = tokenState,
                 dispatchEvent = dispatchEvent,
                 money = money,
+                onProcessingVisible = onProcessingVisible,
                 listState = listState,
                 // The title row starts in the bar's own row, so the list is padded by the bar less it.
                 listTop = (barHeight - TabTitleDefaults.RowHeight).coerceAtLeast(0.dp),
@@ -182,6 +187,7 @@ private fun WalletBody(
     tokenState: SelectTokenViewModel.State,
     dispatchEvent: (WalletViewModel.Event) -> Unit,
     money: Boolean,
+    onProcessingVisible: ((Long) -> AutoCloseable)?,
     listState: LazyListState,
     listTop: Dp,
     listModifier: Modifier = Modifier,
@@ -309,6 +315,13 @@ private fun WalletBody(
                     withdrawEntry = balanceState.withdrawEntry,
                     dispatchEvent = dispatchEvent,
                 )
+                val startedAt = activity.processing?.startedAt?.toEpochMilliseconds()
+                if (startedAt != null && onProcessingVisible != null) {
+                    LifecycleResumeEffect(startedAt, onProcessingVisible) {
+                        val row = onProcessingVisible(startedAt)
+                        onPauseOrDispose { row.close() }
+                    }
+                }
                 MoneyActivitySection(
                     transactions = listedTransactions,
                     processing = activity.processing,

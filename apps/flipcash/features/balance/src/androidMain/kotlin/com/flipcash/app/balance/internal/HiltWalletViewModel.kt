@@ -38,7 +38,7 @@ internal class HiltWalletViewModel @Inject constructor(
     tokenCoordinator: TokenCoordinator,
     walletReveal: WalletRevealCoordinator,
     transactionRouter: TransactionRouter,
-    withdrawals: WithdrawSubmission,
+    private val withdrawals: WithdrawSubmission,
     withdrawEntry: Flow<@JvmSuppressWildcards WithdrawEntry>,
 ) : WalletViewModel(
     userManager = userManager,
@@ -51,6 +51,8 @@ internal class HiltWalletViewModel @Inject constructor(
     walletReveal = walletReveal,
     transactionRouter = transactionRouter,
 ) {
+    fun showingProcessing(startedAtMillis: Long) = withdrawals.showingProcessing(startedAtMillis)
+
     init {
         // The Dollars logo is whatever the token cache holds for the Dollars mint: Token.usdf is a constant with no image.
         val dollarsImage = tokenCoordinator.observeTokenCache()
