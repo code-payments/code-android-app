@@ -31,6 +31,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
@@ -755,6 +756,31 @@ class WithdrawalBalanceWaitTest {
         assertIs<WithdrawalError.CreditLag>(again.exceptionOrNull())
         assertEquals(2, fake.sells.size)
     }
+
+    // region a send marks the sales it was funded after
+
+    private suspend fun sendWithEarlierSale(expected: Long): List<WithdrawalLagSale> {
+        // A sale from a swipe 10 s ago, over $9: it was owed `expected` on top of that.
+        val earlier = WithdrawalLagSale("earlier", SWIPE - 10_000, 9_000_000, expected)
+        assertTrue(store.replaceLag(account, emptyList(), listOf(earlier)))
+        fake.serverDollars = 10_000_000
+        val authorization = review(5_000_000)
+        assertEquals(emptyList(), authorization.sells)
+
+        assertIs<WithdrawalOutcome.Sent>(submit(authorization))
+        assertEquals(1, fake.withdrawals.size)
+        return stored().lagSales
+    }
+
+    @Test
+    fun `a send funded with less than an earlier sale was owed voids it, so it holds by time alone`() = runTest {
+        val left = sendWithEarlierSale(expected = 1_000_001)
+
+        assertEquals(listOf(true), left.map { it.void })
+        assertEquals(listOf("earlier"), left.map { it.id })
+    }
+
+    // endregion
 
     private companion object {
         const val SWIPE = 1_700_000_000_000L
