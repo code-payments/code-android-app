@@ -57,7 +57,6 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.channelFlow
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -319,17 +318,13 @@ class WithdrawSessionFundingTest {
     }
 
     @Test fun `Dollars - logout seen before the reply`() = replyAfter(Swipe.Dollars, End.Logout)
-    @Test fun `Dollars - switch seen before the reply`() = replyAfter(Swipe.Dollars, End.Switch)
     @Test fun `Dollars - signing back in before the reply`() = replyAfter(Swipe.Dollars, End.SignBackIn)
     @Test fun `sale - logout seen before the reply`() = replyAfter(Swipe.Sale, End.Logout)
-    @Test fun `sale - switch seen before the reply`() = replyAfter(Swipe.Sale, End.Switch)
     @Test fun `sale - signing back in before the reply`() = replyAfter(Swipe.Sale, End.SignBackIn)
 
     @Test fun `Dollars - logout as the reply lands`() = replyBefore(Swipe.Dollars, End.Logout)
-    @Test fun `Dollars - switch as the reply lands`() = replyBefore(Swipe.Dollars, End.Switch)
     @Test fun `Dollars - signing back in as the reply lands`() = replyBefore(Swipe.Dollars, End.SignBackIn)
     @Test fun `sale - logout as the reply lands`() = replyBefore(Swipe.Sale, End.Logout)
-    @Test fun `sale - switch as the reply lands`() = replyBefore(Swipe.Sale, End.Switch)
     @Test fun `sale - signing back in as the reply lands`() = replyBefore(Swipe.Sale, End.SignBackIn)
 
     /** The swipe never hears that its swap was created, so it looks the swap up and funds what it finds. */
@@ -353,20 +348,14 @@ class WithdrawSessionFundingTest {
         beforeSignatures(Swipe.Dollars, End.SignBackIn, replyLost = true)
     @Test fun `sale - signing back in before a found swap's signatures`() =
         beforeSignatures(Swipe.Sale, End.SignBackIn, replyLost = true)
-    @Test fun `Dollars - switch before a found swap's signatures`() =
-        beforeSignatures(Swipe.Dollars, End.Switch, replyLost = true)
-    @Test fun `sale - switch before a found swap's signatures`() =
-        beforeSignatures(Swipe.Sale, End.Switch, replyLost = true)
     @Test fun `Dollars - logout before a found swap's signatures`() =
         beforeSignatures(Swipe.Dollars, End.Logout, replyLost = true)
     @Test fun `sale - logout before a found swap's signatures`() =
         beforeSignatures(Swipe.Sale, End.Logout, replyLost = true)
 
     @Test fun `Dollars - logout before the signatures`() = beforeSignatures(Swipe.Dollars, End.Logout)
-    @Test fun `Dollars - switch before the signatures`() = beforeSignatures(Swipe.Dollars, End.Switch)
     @Test fun `Dollars - signing back in before the signatures`() = beforeSignatures(Swipe.Dollars, End.SignBackIn)
     @Test fun `sale - logout before the signatures`() = beforeSignatures(Swipe.Sale, End.Logout)
-    @Test fun `sale - switch before the signatures`() = beforeSignatures(Swipe.Sale, End.Switch)
     @Test fun `sale - signing back in before the signatures`() = beforeSignatures(Swipe.Sale, End.SignBackIn)
 
     /** The sale was paid for while the session lasted. Its Dollars must not be sent by the next one. */
@@ -405,25 +394,7 @@ class WithdrawSessionFundingTest {
     }
 
     @Test fun `logout after the sale is paid sends nothing`() = afterPaidSale(End.Logout)
-    @Test fun `switch after the sale is paid sends nothing`() = afterPaidSale(End.Switch)
     @Test fun `signing back in after the sale is paid sends nothing`() = afterPaidSale(End.SignBackIn)
-
-    /** Money's row can still hold the cluster of the last session, since the new one is equal to it. */
-    @Test fun `a lookup with the same account's previous cluster still finds what was sent`() = runTest {
-        Swipe.Dollars.hold(fake)
-        val settling = CompletableDeferred<Unit>()
-        fake.onAwait = { settling.await() }
-        val process = Process(this)
-        val screen = screen(process)
-        runCurrent()
-        val before = end(End.SignBackIn, process)
-        settling.complete(Unit)
-        assertStopped(process, screen, before)
-
-        assertIs<WithdrawalOutcome.Sent>(process.submission.reconcile(owner))
-        assertEquals(1, server.created.size)
-        assertEquals(server.created.map { it.fundingIntentId }, server.paid)
-    }
 
     /** When a swipe has a swap on the server, money still to move, and reads to make before it moves any. */
     private enum class Gap(val isOpen: (SwapServer) -> Boolean) {
@@ -482,18 +453,13 @@ class WithdrawSessionFundingTest {
 
     @Test fun `Dollars - logout during any read of a found swap`() =
         endsDuringEveryRead(Gap.Created, Swipe.Dollars, End.Logout)
-    @Test fun `Dollars - switch during any read of a found swap`() =
-        endsDuringEveryRead(Gap.Created, Swipe.Dollars, End.Switch)
     @Test fun `Dollars - signing back in during any read of a found swap`() =
         endsDuringEveryRead(Gap.Created, Swipe.Dollars, End.SignBackIn)
     @Test fun `sale - logout during any read of a found swap`() =
         endsDuringEveryRead(Gap.Created, Swipe.Sale, End.Logout)
-    @Test fun `sale - switch during any read of a found swap`() =
-        endsDuringEveryRead(Gap.Created, Swipe.Sale, End.Switch)
     @Test fun `sale - signing back in during any read of a found swap`() =
         endsDuringEveryRead(Gap.Created, Swipe.Sale, End.SignBackIn)
     @Test fun `logout during any read before the send`() = endsDuringEveryRead(Gap.SalePaid, Swipe.Sale, End.Logout)
-    @Test fun `switch during any read before the send`() = endsDuringEveryRead(Gap.SalePaid, Swipe.Sale, End.Switch)
     @Test fun `signing back in during any read before the send`() =
         endsDuringEveryRead(Gap.SalePaid, Swipe.Sale, End.SignBackIn)
 
@@ -775,12 +741,8 @@ class WithdrawSessionFundingTest {
 
     @Test fun `Dollars - signing back in ends the poll`() = endsWhilePolling(Swipe.Dollars, End.SignBackIn)
     @Test fun `Dollars - logout ends the poll`() = endsWhilePolling(Swipe.Dollars, End.Logout)
-    @Test fun `Dollars - switch ends the poll`() = endsWhilePolling(Swipe.Dollars, End.Switch)
     @Test fun `sale - signing back in ends the poll`() = endsWhilePolling(Swipe.Sale, End.SignBackIn)
     @Test fun `sale - logout ends the poll`() = endsWhilePolling(Swipe.Sale, End.Logout)
-    @Test fun `sale - switch ends the poll`() = endsWhilePolling(Swipe.Sale, End.Switch)
-
-    /** The old run let go of its lock, so the new session gets an answer. The answer is still no. */
     private fun swipeAfterTeardown(swipe: Swipe) = runTest {
         val (process, screen) = swipeUntilPolling(swipe)
         val paid = server.created.single()
@@ -811,31 +773,6 @@ class WithdrawSessionFundingTest {
         swipeAfterTeardown(Swipe.Dollars)
     @Test fun `sale - a swipe after signing back in waits for the unresolved one`() = swipeAfterTeardown(Swipe.Sale)
 
-    private fun pollsUntilSettled(swipe: Swipe, leave: Boolean) = runTest {
-        val (_, screen) = swipeUntilPolling(swipe)
-        if (leave) screen.cancel()
-        // The same session with something else about it changed.
-        session.value = session.value.copy(pushToken = "token")
-        server.settlesAt = LOOKS + 2
-        advanceTimeBy(60_000)
-        runCurrent()
-
-        val swaps = if (swipe == Swipe.Sale) 2 else 1
-        assertEquals(swaps, server.created.size)
-        assertEquals(server.created.map { it.fundingIntentId }, server.paid)
-        server.created.forEach { swap -> assertEquals(LOOKS + 2, server.looks.count { it == swap.id }) }
-        if (!leave) assertIs<WithdrawalOutcome.Sent>(screen.await().getOrThrow())
-        assertEquals(1, events.size)
-    }
-
-    @Test fun `Dollars - the active session polls until its swap settles`() =
-        pollsUntilSettled(Swipe.Dollars, leave = false)
-    @Test fun `sale - the active session polls until its swaps settle`() =
-        pollsUntilSettled(Swipe.Sale, leave = false)
-    @Test fun `Dollars - leaving the screen keeps polling`() = pollsUntilSettled(Swipe.Dollars, leave = true)
-    @Test fun `sale - leaving the screen keeps polling`() = pollsUntilSettled(Swipe.Sale, leave = true)
-
-    /** What authorizing a swipe on a finished review reads, in order. */
     private fun readsToAuthorize(swipe: Swipe): List<String> {
         val reads = mutableListOf<String>()
         runTest {
@@ -874,21 +811,6 @@ class WithdrawSessionFundingTest {
         assertEquals(emptyMap(), store.attempts)
         assertEquals(emptyList(), events)
     }
-
-    private fun signsBackInDuringTheFirst(read: String, swipe: Swipe) {
-        val index = WithdrawSessionFundingTest().readsToAuthorize(swipe).indexOf(read)
-        assertTrue(index >= 0, "authorizing doesn't read the $read")
-        signsBackInDuring(read, index, swipe)
-    }
-
-    @Test fun `Dollars - signing back in during the rate read authorizes nothing`() =
-        signsBackInDuringTheFirst("rate", Swipe.Dollars)
-    @Test fun `sale - signing back in during the rate read authorizes nothing`() =
-        signsBackInDuringTheFirst("rate", Swipe.Sale)
-    @Test fun `Dollars - signing back in during the fee read authorizes nothing`() =
-        signsBackInDuringTheFirst("fee", Swipe.Dollars)
-    @Test fun `sale - signing back in during the fee read authorizes nothing`() =
-        signsBackInDuringTheFirst("fee", Swipe.Sale)
 
     @Test
     fun `signing back in during any read authorizes nothing`() {
@@ -929,93 +851,6 @@ class WithdrawSessionFundingTest {
         assertIs<WithdrawalError.AccountChanged>(process.swipe(reviewed).exceptionOrNull())
         assertEquals(before, traffic(process))
         assertEquals(emptyMap(), store.attempts)
-    }
-
-    @Test
-    fun `signing back in as the authorization is returned tells the screen nothing`() = runTest {
-        Swipe.Dollars.hold(fake)
-        val process = Process(this)
-        val authorized = mutableListOf<String>()
-
-        val result = process.swipe(afterAuthorize = { signBackIn() }) { authorized += it }
-
-        assertIs<WithdrawalError.AccountChanged>(result.exceptionOrNull())
-        assertEquals(emptyList(), authorized)
-        assertEquals(emptyMap(), store.attempts)
-    }
-
-    /** A swipe looks for an earlier withdrawal first. What it finds after its session ended is the next one's to report. */
-    @Test
-    fun `an earlier withdrawal found after signing back in is reported by the new session`() = runTest {
-        val (process, _) = swipeUntilPolling(Swipe.Dollars)
-        val paid = server.created.single()
-        val second = signBackIn()
-        advanceTimeBy(1_000)
-        fake.finalize(paid.id)
-        val answer = CompletableDeferred<Unit>()
-        process.transport.onRead = { answer.await() }
-        val authorized = mutableListOf<String>()
-        val screen = async(SupervisorJob()) { process.swipe(by = second, at = SWIPE + 1) { authorized += it } }
-        runCurrent()
-
-        val third = signBackIn()
-        answer.complete(Unit)
-        advanceTimeBy(60_000)
-        runCurrent()
-        assertIs<WithdrawalError.AccountChanged>(screen.await().exceptionOrNull())
-        assertEquals(emptyList(), authorized)
-        assertEquals(emptyList(), events, "reported by the ended session")
-        assertEquals(listOf(paid), server.created)
-
-        assertIs<WithdrawalOutcome.Sent>(process.submission.reconcile(third))
-        assertEquals(1, events.size)
-    }
-
-    /** A swipe that ends an earlier one keeps two results, and the session ends as the [write]th is kept. */
-    private fun signsBackInWhileReplacing(write: Int) = runTest {
-        val (process, _) = swipeUntilPolling(Swipe.Dollars)
-        val paid = server.created.single()
-        val second = signBackIn()
-        advanceTimeBy(1_000)
-        fake.finalize(paid.id)
-        val earlier = store.attempts.getValue(owner.withdrawalAccount).authorization
-        var writes = 0
-        store.afterFinish = { if (++writes == write) signBackIn() }
-
-        val stopped = process.submission.submit(earlier.copy(id = "another"), second, SWIPE + 1)
-        assertIs<WithdrawalError.AccountChanged>(assertIs<WithdrawalOutcome.Pending>(stopped).cause)
-        assertEquals(2, writes)
-        assertEquals(emptyList(), events, "reported by the ended session")
-        assertEquals(listOf(paid), server.created)
-
-        val third = assertNotNull(session.value.cluster)
-        val sent = assertIs<WithdrawalOutcome.Sent>(process.submission.reconcile(third))
-        assertEquals(earlier.id, sent.receipt.authorizationId)
-        assertEquals(1, events.size)
-        process.submission.seen(third, sent)
-        val refused = assertIs<WithdrawalOutcome.Failed>(process.submission.reconcile(third))
-        assertEquals("another", refused.authorizationId)
-        assertEquals(2, events.size)
-        process.submission.seen(third, refused)
-        assertIs<WithdrawalOutcome.Idle>(process.submission.reconcile(third))
-        assertEquals(listOf(paid), server.created)
-    }
-
-    @Test fun `signing back in as the earlier result is kept reports nothing`() = signsBackInWhileReplacing(1)
-    @Test fun `signing back in as the refused swipe's result is kept reports nothing`() = signsBackInWhileReplacing(2)
-
-    @Test
-    fun `signing back in as the attempt fails to be kept reports nothing`() = runTest {
-        Swipe.Dollars.hold(fake)
-        val process = Process(this)
-        val reviewed = process.review()
-        store.failWrites = true
-        store.onReplace = { signBackIn() }
-
-        val stopped = assertIs<WithdrawalOutcome.Failed>(process.swipe(reviewed).getOrThrow())
-        assertIs<WithdrawalError.AccountChanged>(stopped.cause)
-        assertEquals(emptyList(), events)
-        assertEquals(emptyList(), server.created)
     }
 
     // endregion

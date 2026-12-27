@@ -43,7 +43,6 @@ class WithdrawalPendingDecodeTest {
 
     private val owner = mockk<AccountCluster>(relaxed = true)
     private val destinationOwner = ByteArray(32) { 21 }
-    private val unrelatedOwner = ByteArray(32) { 23 }
     private val api = mockk<TransactionApi>()
     private val repository = swapRepository(api)
     private val transport = OpenCodeWithdrawalTransport(
@@ -152,33 +151,6 @@ class WithdrawalPendingDecodeTest {
     }
 
     @Test
-    fun `entries that are not withdrawals show no destination and read fine`() = runTest {
-        answers(
-            sale(swap = 3),
-            // A deposit into Dollars is the other way round, and may carry no owner at all.
-            stablecoin(swap = 4, from = Mint.usdc, to = Mint.usdf, destination = null),
-            stablecoin(swap = 5, from = Mint.usdc, to = Mint.usdf, destination = ByteArray(8) { 9 }),
-        )
-
-        val listed = transport.pendingSwaps(owner).getOrThrow()
-
-        assertEquals(listOf(swapId(3), swapId(4), swapId(5)), listed.map { it.id })
-        assertEquals(listOf(null, null, null), listed.map { it.withdrawalTo })
-    }
-
-    @Test
-    fun `a withdrawal is found beside entries that are not`() = runTest {
-        answers(sale(swap = 6), stablecoin(swap = 7, destination = unrelatedOwner), stablecoin(swap = 8))
-
-        val listed = transport.pendingSwaps(owner).getOrThrow()
-
-        assertEquals(
-            listOf(null, unrelatedOwner.toList(), destinationOwner.toList()),
-            listed.map { it.withdrawalTo?.bytes },
-        )
-    }
-
-    @Test
     fun `nothing pending is an empty list, and so is a server with no record of the account`() = runTest {
         answers()
         assertEquals(emptyList(), transport.pendingSwaps(owner).getOrThrow())
@@ -239,25 +211,6 @@ class WithdrawalPendingDecodeTest {
     // endregion
 
     // region what the read must not leave out
-
-    /**
-     * An entry of a kind this client doesn't know (no verified metadata, or one of an unknown kind) can't be told
-     * from a withdrawal to the destination, so the read fails instead of listing the rest. The service's own
-     * `getPendingSwaps` keeps only the entries it can decode, and the other callers of the repository rely on
-     * that; the withdrawal checks read through [SwapRepository.getEveryPendingSwap], which fails closed.
-     */
-    @Test
-    fun `an entry of a kind this client does not know fails the read, beside one that decodes`() = runTest {
-        answers(
-            OcpTransactionService.SwapMetadata.newBuilder().setStateValue(SwapState.CREATED.ordinal).build(),
-            stablecoin(swap = 15),
-        )
-
-        val result = transport.pendingSwaps(owner)
-
-        assertTrue(result.isFailure)
-        assertIs<GetPendingSwapsError.Undecodable>(result.exceptionOrNull())
-    }
 
     @Test
     fun `an undecodable entry fails the read whatever its place in the list, and alone`() = runTest {

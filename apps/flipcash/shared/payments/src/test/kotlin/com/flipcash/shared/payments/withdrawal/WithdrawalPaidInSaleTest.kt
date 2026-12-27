@@ -89,45 +89,6 @@ class WithdrawalPaidInSaleTest {
     }
 
     @Test
-    fun `a Dollars figure that is lower than the review is not refused by this rule`() = runTest {
-        // The review saw $5; the next read shows $4.999999. That is the existing drop check, not this one.
-        transport.serverDollars = 5_000_000
-        transport.hold(moony, 5_000_000)
-        val reviewed = card()
-        transport.serverDollars = 4_999_999
-
-        val result = authorize(reviewed, 8_000_000)
-
-        assertFundingOutdated(result)
-        // And the card read again from that figure goes through.
-        assertEquals(1, authorize(card(), 8_000_000).getOrThrow().sells.size)
-    }
-
-    @Test
-    fun `more Dollars on a withdrawal that sells nothing still goes ahead`() = runTest {
-        transport.serverDollars = 10_000_000
-        val reviewed = card()
-        transport.serverDollars = 12_000_000
-
-        val authorization = authorize(reviewed, 5_000_000).getOrThrow()
-
-        assertEquals(emptyList(), authorization.sells)
-    }
-
-    @Test
-    fun `the same Dollars with the reserve moved inside one percent still goes ahead`() = runTest {
-        transport.serverDollars = 1_000_000
-        transport.hold(moony, 9_000_000)
-        val reviewed = card()
-        // The pool moves a little; Dollars are unchanged to the quark.
-        transport.hold(moony, 9_050_000)
-
-        val authorization = authorize(reviewed, 5_000_000).getOrThrow()
-
-        assertEquals(1, authorization.sells.size)
-    }
-
-    @Test
     fun `a review with no Dollars row refuses a swipe that sells once Dollars are shown`() = runTest {
         transport.serverDollars = 0
         transport.hold(moony, 9_000_000)

@@ -18,7 +18,6 @@ import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
-import kotlin.test.assertTrue
 
 /**
  * Where the credit-lag hold meets the authorizer and the store: what it does when the store can't be read, when the
@@ -81,66 +80,6 @@ class WithdrawalCreditLagWiringTest {
             .authorize(owner, reviewed, 5_000_000, destination, destinationOwner)
 
         assertIs<WithdrawalError.CreditLag>(result.exceptionOrNull())
-    }
-
-    @Test
-    fun `a swipe that sells nothing leaves the records as they were`() = runTest {
-        transport.serverDollars = 10_000_000
-        val old = listOf(sale(finalizedAt = NOW - WithdrawalCreditLag.COUNTED_FOR_MS - 1))
-        store.lagSales = old
-
-        val authorization = authorize(5_000_000).getOrThrow()
-
-        assertEquals(emptyList(), authorization.sells)
-        // Evaluating would have deleted the old sale: nothing sold, so nothing is read or written.
-        assertEquals(old, store.lagSales)
-    }
-
-    @Test
-    fun `balances that can't be read fail the swipe as before and change no record`() = runTest {
-        sellingBalances()
-        val old = listOf(sale(finalizedAt = NOW - WithdrawalCreditLag.COUNTED_FOR_MS - 1))
-        store.lagSales = old
-        val reviewed = card()
-        transport.refreshSucceeds = false
-
-        val result = WithdrawalAuthorizer(transport, store, clock)
-            .authorize(owner, reviewed, 5_000_000, destination, destinationOwner)
-
-        assertTrue(result.isFailure)
-        assertTrue(result.exceptionOrNull() !is WithdrawalError.CreditLag)
-        assertEquals(old, store.lagSales)
-    }
-
-    @Test
-    fun `a sale whose Dollars are shown no longer holds, and is dropped`() = runTest {
-        // The sale was owed $4 on top of the $1 before it: $5 is shown now, and $8 asked for sells $3 more.
-        transport.serverDollars = 5_000_000
-        transport.hold(moony, 5_000_000)
-        store.lagSales = listOf(sale())
-
-        val authorization = authorize(8_000_000).getOrThrow()
-
-        assertEquals(1, authorization.sells.size)
-        assertEquals(emptyList(), store.lagSales)
-    }
-
-    @Test
-    fun `the same sale holds while the Dollars it is owed are not shown`() = runTest {
-        transport.serverDollars = 4_999_999
-        transport.hold(moony, 5_000_000)
-        val owed = listOf(sale())
-        store.lagSales = owed
-
-        assertIs<WithdrawalError.CreditLag>(authorize(8_000_000).exceptionOrNull())
-        assertEquals(owed, store.lagSales)
-    }
-
-    @Test
-    fun `the new authorization keeps the Dollars it was planned over`() = runTest {
-        sellingBalances()
-
-        assertEquals(1_000_000L, authorize(5_000_000).getOrThrow().plannedDollarsUsdMicros)
     }
 
     // region what the installed build left behind

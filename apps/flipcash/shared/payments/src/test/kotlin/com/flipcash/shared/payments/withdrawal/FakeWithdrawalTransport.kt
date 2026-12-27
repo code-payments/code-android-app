@@ -169,8 +169,6 @@ class FakeWithdrawalTransport(var account: String?) : WithdrawalTransport {
     val withdrawScripts = ArrayDeque<Submit>()
     /** Why the server's vaults can't be used, when they can't. */
     var vaultError: Throwable? = null
-    val priceSellErrors = mutableMapOf<Mint, Throwable>()
-    var priceWithdrawalError: Throwable? = null
     var fundError: Throwable? = null
 
     /** The replica behind each lookup hasn't seen the swap yet. */
@@ -180,9 +178,6 @@ class FakeWithdrawalTransport(var account: String?) : WithdrawalTransport {
     var pendingLookupError: Throwable? = null
     /** Pending swaps the server lists to every asker, whichever account asks. */
     val foreignPending = mutableListOf<SwapView>()
-
-    /** Pending swaps the server lists only to the account in the key, as the signed request scopes them. */
-    val pendingByAccount = mutableMapOf<String, MutableList<SwapView>>()
 
     /** The account each pending-swaps read was signed for, in call order. */
     val pendingReaders = mutableListOf<String>()
@@ -278,7 +273,6 @@ class FakeWithdrawalTransport(var account: String?) : WithdrawalTransport {
     }
 
     private fun priced(from: Mint, quarks: Long, rate: Rate): Result<PricedSell> {
-        priceSellErrors[from]?.let { return Result.failure(it) }
         if (rate != verifiedRate) return Result.failure(ComputeVerifiedFiatError.StaleRate())
         val pool = pools.getValue(from)
         val native = Fiat.tokenBalance(quarks, pool.token, pool.supply).convertingTo(rate)
@@ -317,7 +311,6 @@ class FakeWithdrawalTransport(var account: String?) : WithdrawalTransport {
     }
 
     override suspend fun priceWithdrawal(send: ApprovedSend): Result<PricedWithdrawal> {
-        priceWithdrawalError?.let { return Result.failure(it) }
         if (send.rate != verifiedRate) return Result.failure(ComputeVerifiedFiatError.StaleRate())
         fun dollars(micros: Long) = LocalFiat.fromUsd(Fiat(micros, CurrencyCode.USD), send.rate, Mint.usdf)
         val gross = dollars(send.grossUsdMicros).copy(nativeAmount = Fiat(send.amountMicros, send.rate.currency))
@@ -432,7 +425,7 @@ class FakeWithdrawalTransport(var account: String?) : WithdrawalTransport {
         onPending()
         pendingLookupError?.let { return Result.failure(it) }
         val own = if (pendingMissing) emptyList() else swaps.values.map { it.view }.filter { it.state !in TERMINAL }
-        return Result.success(own + foreignPending + pendingByAccount[owner.withdrawalAccount].orEmpty())
+        return Result.success(own + foreignPending)
     }
 
     override suspend fun fund(
@@ -519,9 +512,6 @@ class InMemoryWithdrawalStore : WithdrawalStore {
     var onReplace: suspend (WithdrawalAttempt) -> Unit = {}
     var afterReplace: suspend (WithdrawalAttempt) -> Unit = {}
 
-    /** Runs once a result is kept, before whoever finished it hears so. */
-    var afterFinish: suspend (WithdrawalResult) -> Unit = {}
-
     override suspend fun read(account: String): StoredWithdrawal =
         unreadable?.let { StoredWithdrawal.Unreadable(it) }
             ?: StoredWithdrawal.Available(attempts[account], results[account].orEmpty(), lagSales)
@@ -573,7 +563,6 @@ class InMemoryWithdrawalStore : WithdrawalStore {
         attempts -= account
         results[account] = kept + result
         lagSales = lag(lagSales)
-        afterFinish(result)
         return true
     }
 

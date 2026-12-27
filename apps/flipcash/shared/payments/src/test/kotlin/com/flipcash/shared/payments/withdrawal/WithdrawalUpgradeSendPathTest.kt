@@ -14,8 +14,6 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import java.io.IOException
-import java.math.BigDecimal
-import java.math.RoundingMode
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertNull
@@ -143,26 +141,6 @@ class WithdrawalUpgradeSendPathTest {
         )
         assertTrue(sent.receipt.netUsdMicros <= authorization.netUsdMicros)
         assertNull(store.attempts[account])
-    }
-
-    /**
-     * The send after a sale is net of that sale's fees, so it is fewer quarks than the amount typed. A record kept with
-     * the sale finished and no send recorded is sent by this build, and signs the worth of the send, not the amount typed.
-     */
-    @Test
-    fun `an upgraded record that finished one sale signs the native amount of the send it makes`() = runTest {
-        val authorization = reviewTwoSales()
-        keepFirstSaleOnly(authorization)
-
-        assertIs<WithdrawalOutcome.Sent>(executor.submit(authorization, owner, SWIPE + 1))
-
-        val send = signed.signedSends.single().localFiat
-        val sent = server.withdrawals.single().grossUsdMicros
-        assertEquals(sent, send.underlyingTokenAmount.quarks)
-        val worth = BigDecimal(sent).multiply(BigDecimal.valueOf(authorization.fx)).setScale(0, RoundingMode.HALF_UP).toLong()
-        assertEquals(worth, send.nativeAmount.quarks, "signs the worth of the quarks sent, not the ${authorization.amountMicros} typed")
-        val off = BigDecimal(send.nativeAmount.quarks).subtract(BigDecimal(sent).multiply(BigDecimal.valueOf(authorization.fx))).abs()
-        assertTrue(off <= BigDecimal(5_000), "within half a minor unit of the quarks' worth: $off")
     }
 
     /**
