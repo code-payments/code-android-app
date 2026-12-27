@@ -1189,13 +1189,12 @@ class WithdrawalExecutor @Inject constructor(
         // followed such an answer, so it isn't asked again.
         if (proofRead == null) unprovenSale(attempt, owner)?.let { return it }
         if (ended(owner)) return over
-        // Any withdrawal this account has pending to the same owner blocks this one, whatever its amount and
+        // An unfunded withdrawal this account has to the same owner blocks this one, whatever its amount and
         // whether or not this device has a record of it. Only the swap this attempt recorded is exempt, and
         // [lookup] has matched or will match it to the authorised terms before anything is paid for it. A
-        // list that can't be read blocks too. The protocol's transaction service documents GetPendingSwaps
-        // (ocp_transaction_service.proto, lines 91-93) as the swaps "pending client actions", which include the
-        // swaps that still need funding: it is a client-side action to take, not an atomic reservation and not
-        // a complete list of what the server holds for the owner. So this narrows the window, it doesn't close it.
+        // list that can't be read blocks too. GetPendingSwaps lists only the swaps still CREATED, so a withdrawal
+        // that has been funded isn't in it and doesn't block this one, finished or not. Nor does the list reserve
+        // anything: another device can start a withdrawal right after it is read.
         val pending = transport.pendingSwaps(owner).getOrElse { return Check.Stop(WithdrawalFailure.PreSend, it) }
         if (pending.any { it.withdrawalTo == terms.destinationOwner && it.id != attempt.withdrawal?.swapId }) {
             return Check.Stop(WithdrawalFailure.PreSend, WithdrawalError.OtherWithdrawalPending())

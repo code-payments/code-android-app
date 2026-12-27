@@ -73,6 +73,7 @@ class WithdrawalExecutorRegressionTest {
                 scope = CoroutineScope(Dispatchers.IO + process),
                 produceFile = { File(dir, "attempts.preferences_pb") },
             ),
+            file = { File(dir, "attempts.preferences_pb") },
         ),
     )
 

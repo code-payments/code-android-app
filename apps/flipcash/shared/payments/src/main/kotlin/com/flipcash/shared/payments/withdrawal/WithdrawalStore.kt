@@ -13,7 +13,15 @@ import com.getcode.solana.keys.Mint
 import com.getcode.solana.keys.PublicKey
 import com.getcode.solana.keys.base58
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
+import java.io.File
+import java.nio.channels.FileChannel
+import java.nio.file.Path
+import java.nio.file.StandardOpenOption
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -55,11 +63,10 @@ sealed interface StoredWithdrawal {
  *
  * Every write reads the record again and changes it in one step that no other write can come between. One that
  * returned true survives the app being killed: it was synced to a scratch file, which then took the record's place.
- * The folder isn't synced after that, so a phone that loses power or restarts without shutting down can bring back
- * an older record, or none: on f2fs, whatever the file held at the last checkpoint. When that record names the swap
- * in flight, what the lookups find on the server settles it. When it doesn't, nothing on the phone knows the swap.
- * The attempt then ends as not sent, or nothing is shown, though its funding may have been signed, and only the
- * balance checks stand in the way of a second withdrawal.
+ * DataStore doesn't sync the folder after that, so a phone that loses power or restarts without shutting down can
+ * bring back an older record, or none. [allowFunding] syncs the folder before it returns true, and returns false when
+ * that fails, so every swap whose funding is signed is named in a record that is on disk. A later write can still be
+ * lost. The record that comes back names those swaps, and what the lookups find on the server settles them.
  *
  * What the record says about paying a swap ([WithdrawalSwapFunding]) is only changed by [allowFunding] and [letGo].
  * A copy read before one of them still names the same record, and saving it leaves that as it is.
@@ -82,8 +89,9 @@ interface WithdrawalStore {
 
     /**
      * Asked by everything about to sign the funding of [attempt]'s swap in flight. True once the record says that it
-     * may be signed. False, and it must not be, when the record isn't that swipe with that swap in flight, one of
-     * its swaps was [let go][letGo], or the write fails.
+     * may be signed and the folder it is in has been synced. False, and it must not be, when the record isn't that
+     * swipe with that swap in flight, one of its swaps was [let go][letGo], or the write or the sync fails. After a
+     * failed sync the record may already say that it may be signed, and asking again syncs again.
      */
     suspend fun allowFunding(account: String, attempt: WithdrawalAttempt): Boolean
 
@@ -178,15 +186,31 @@ internal fun StoredWithdrawal.Available.lettingGo(expected: WithdrawalAttempt): 
     return kept.withFunding(WithdrawalSwapFunding(maySign = false, released = true))
 }
 
+/** An fsync of [folder] itself, which is what puts a rename inside it on disk. */
+internal fun syncToDisk(
+    folder: File,
+    open: (Path) -> FileChannel = { FileChannel.open(it, StandardOpenOption.READ) },
+) {
+    open(folder.toPath()).use { it.force(true) }
+}
+
+/**
+ * @property file the file [dataStore] keeps. Its folder is what [syncFolder] is given.
+ * @property syncFolder puts a folder's renames on disk before it returns, and throws when it can't.
+ */
 @Singleton
 internal class DataStoreWithdrawalStore(
     private val dataStore: DataStore<Preferences>,
+    private val file: () -> File,
+    private val syncFolder: (File) -> Unit = ::syncToDisk,
 ) : WithdrawalStore {
 
     @Inject
-    constructor(preferencesFiles: PreferencesFiles) : this(
-        PreferenceDataStoreFactory.create(produceFile = { preferencesFiles.file(DATASTORE_NAME) }),
-    )
+    constructor(preferencesFiles: PreferencesFiles) : this(file = { preferencesFiles.file(DATASTORE_NAME) })
+
+    private constructor(file: () -> File) : this(PreferenceDataStoreFactory.create(produceFile = file), file)
+
+    private val syncs = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
 
     override suspend fun read(account: String): StoredWithdrawal = try {
         dataStore.data.first().stored(account)
@@ -210,7 +234,21 @@ internal class DataStoreWithdrawalStore(
         }
 
     override suspend fun allowFunding(account: String, attempt: WithdrawalAttempt): Boolean =
-        change(account) { it.allowingFunding(attempt) } != null
+        change(account) { it.allowingFunding(attempt) } != null && isFolderSynced()
+
+    /**
+     * Syncs the folder on every call, since DataStore writes nothing when the record already says what is asked. A
+     * sync can't be interrupted, so it runs in [syncs], one at a time, and a caller that is out of time stops waiting
+     * for it.
+     */
+    private suspend fun isFolderSynced(): Boolean = syncs.async {
+        try {
+            syncFolder(checkNotNull(file().absoluteFile.parentFile))
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }.await()
 
     override suspend fun letGo(account: String, attempt: WithdrawalAttempt): WithdrawalAttempt? =
         change(account) { it.lettingGo(attempt) }

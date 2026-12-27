@@ -6,12 +6,22 @@ import com.getcode.opencode.internal.solana.model.SwapId
 import com.getcode.opencode.model.financial.CurrencyCode
 import com.getcode.solana.keys.Mint
 import com.getcode.solana.keys.PublicKey
+import io.mockk.mockk
+import io.mockk.verifyOrder
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
+import java.io.IOException
+import java.nio.channels.FileChannel
+import java.nio.file.Path
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Semaphore
+import java.util.concurrent.TimeUnit
 import kotlin.io.path.createTempDirectory
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -22,12 +32,14 @@ import kotlin.test.assertIs
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.seconds
 
 class DataStoreWithdrawalStoreTest {
 
     private val dir: File = createTempDirectory("withdrawal-attempts").toFile()
-    private val dataStore = PreferenceDataStoreFactory.create(produceFile = { File(dir, "attempts.preferences_pb") })
-    private val store = DataStoreWithdrawalStore(dataStore)
+    private val file = File(dir, "attempts.preferences_pb")
+    private val dataStore = PreferenceDataStoreFactory.create(produceFile = { file })
+    private val store = DataStoreWithdrawalStore(dataStore, file = { file })
     private val moony = Mint(List(32) { 7 })
     private val bits = Mint(List(32) { 9 })
 
@@ -478,6 +490,112 @@ class DataStoreWithdrawalStoreTest {
             dir.setWritable(true)
         }
         assertKept(sending, "a write that failed")
+    }
+
+    private fun syncing(sync: (File) -> Unit) = DataStoreWithdrawalStore(dataStore, file = { file }, syncFolder = sync)
+
+    @Test
+    fun `a funding is allowed once the folder of the written record is synced`() = runTest {
+        assertTrue(store.replace(ACCOUNT, null, sending))
+        val before = file.readBytes()
+        val synced = mutableListOf<File>()
+        val store = syncing {
+            assertFalse(before.contentEquals(file.readBytes()), "synced before the record took its place")
+            synced += it
+        }
+
+        assertTrue(store.allowFunding(ACCOUNT, sending))
+
+        assertEquals(listOf(dir), synced)
+        assertKept(sending.withFunding(signed), "allowed")
+    }
+
+    @Test
+    fun `a funding is refused when the folder can't be synced`() = runTest {
+        assertTrue(store.replace(ACCOUNT, null, sending))
+
+        assertFalse(syncing { throw IOException("fsync failed") }.allowFunding(ACCOUNT, sending))
+        assertFalse(DataStoreWithdrawalStore(dataStore, file = { File(dir, "missing/file") }).allowFunding(ACCOUNT, sending))
+
+        assertTrue(store.allowFunding(ACCOUNT, sending))
+    }
+
+    @Test
+    fun `a record that already allows the funding is still synced each time`() = runTest {
+        assertTrue(store.replace(ACCOUNT, null, sending))
+        assertTrue(store.allowFunding(ACCOUNT, sending))
+        val written = file.readBytes()
+        var syncs = 0
+        val counting = syncing { syncs++ }
+
+        assertTrue(counting.allowFunding(ACCOUNT, sending))
+        assertTrue(counting.allowFunding(ACCOUNT, sending))
+        assertEquals(2, syncs)
+
+        assertFalse(syncing { throw IOException("fsync failed") }.allowFunding(ACCOUNT, sending))
+        assertTrue(written.contentEquals(file.readBytes()))
+    }
+
+    @Test
+    fun `a sync that outlasts the caller's deadline is not waited for`() {
+        val release = CountDownLatch(1)
+        val started = CountDownLatch(1)
+        val ended = CountDownLatch(1)
+        try {
+            // As the gate asks: from a thread that it blocks for the answer.
+            val answer = runBlocking {
+                assertTrue(store.replace(ACCOUNT, null, sending))
+                val stuck = syncing {
+                    started.countDown()
+                    release.await(30, TimeUnit.SECONDS)
+                    ended.countDown()
+                }
+                withTimeoutOrNull(1.seconds) { stuck.allowFunding(ACCOUNT, sending) }
+            }
+
+            assertNull(answer)
+            assertEquals(0, started.count, "the sync never ran")
+            assertEquals(1, ended.count, "the answer waited for the sync")
+        } finally {
+            release.countDown()
+        }
+    }
+
+    @Test
+    fun `fundings asked for at once are synced one at a time, each for itself`() = runBlocking {
+        assertTrue(store.replace(ACCOUNT, null, sending))
+        val started = Semaphore(0)
+        val release = CountDownLatch(1)
+        val syncing = syncing {
+            started.release()
+            release.await(30, TimeUnit.SECONDS)
+        }
+        try {
+            val answers = List(2) { async(Dispatchers.IO) { syncing.allowFunding(ACCOUNT, sending) } }
+
+            assertTrue(started.tryAcquire(30, TimeUnit.SECONDS), "no sync ran")
+            assertFalse(started.tryAcquire(1, TimeUnit.SECONDS), "two syncs ran at once")
+            release.countDown()
+
+            assertEquals(listOf(true, true), answers.awaitAll())
+            assertEquals(1, started.availablePermits(), "a funding was allowed without its own sync")
+        } finally {
+            release.countDown()
+        }
+    }
+
+    @Test
+    fun `the sync forces the folder itself to disk`() {
+        val opened = mutableListOf<Path>()
+        val channel = mockk<FileChannel>(relaxed = true)
+
+        syncToDisk(dir) { opened.add(it); channel }
+
+        assertEquals(listOf(dir.toPath()), opened)
+        verifyOrder {
+            channel.force(true)
+            channel.close()
+        }
     }
 
     // endregion
