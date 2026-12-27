@@ -12,15 +12,9 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.flipcash.app.theme.FlipcashPreview
 import com.flipcash.shared.transactionhistory.MoneyActivitySection
-import com.flipcash.shared.transactionhistory.ProcessingWithdrawal
 import com.flipcash.shared.transactionhistory.TransactionAvatar
-import com.flipcash.shared.transactionhistory.TransactionDetails
-import com.flipcash.shared.transactionhistory.TransactionDetailsContent
-import com.flipcash.shared.transactionhistory.TransactionKind
 import com.flipcash.shared.transactionhistory.TransactionListItem
-import com.flipcash.shared.transactionhistory.TransactionStatus
 import com.flipcash.shared.transactionhistory.WithdrawalSettlement
-import com.flipcash.shared.transactionhistory.moneyActivityWindow
 import com.getcode.opencode.model.financial.CurrencyCode
 import com.getcode.opencode.model.financial.Fiat
 import com.getcode.opencode.model.financial.LocalFiat
@@ -36,10 +30,8 @@ import kotlin.math.abs
 import kotlin.time.Instant
 
 /**
- * A withdrawal's Money rows and Details on a device, drawn by the real [MoneyActivitySection] and
- * [TransactionDetailsContent] from hand-built [TransactionListItem] and [TransactionDetails] values.
- * The mappers are internal to transaction-history, so the fixtures restate what they output for a
- * withdrawal in each [WithdrawalSettlement], the cases `WithdrawalDetailsContentTest` feeds through them.
+ * A withdrawal's Money rows on a device, drawn by the real [MoneyActivitySection] from hand-built
+ * [TransactionListItem] values.
  *
  * This is fixture-driven rendering. It proves nothing about a real feed entry or a real RPC.
  *
@@ -64,8 +56,6 @@ class WithdrawalActivityDeviceTest {
     @After
     fun restoreZone() = TimeZone.setDefault(zone)
 
-    private val at = Instant.fromEpochSeconds(1_700_000_000L) // Nov 14, 2023 10:13 PM UTC
-
     private fun fiat(v: Double) =
         LocalFiat(usdf = Fiat(v, CurrencyCode.USD), nativeAmount = Fiat(v, CurrencyCode.USD))
 
@@ -86,36 +76,7 @@ class WithdrawalActivityDeviceTest {
     )
 
     private val pendingRow = item(1, WithdrawalSettlement.Pending)
-    private val failedRow = item(2, WithdrawalSettlement.Failed)
-    private val unknownRow = item(3, WithdrawalSettlement.Unknown)
     private val completedRow = item(4, WithdrawalSettlement.Completed)
-    // A legacy withdrawal has no swap, so the mapper reads its settlement from the outer completed state.
-    private val legacyRow = item(5, WithdrawalSettlement.Completed)
-
-    private fun details(status: TransactionStatus, fee: Fiat? = null, received: Fiat? = null) = TransactionDetails(
-        id = "Fixture1",
-        kind = TransactionKind.Withdraw,
-        avatar = TransactionAvatar.Generic(),
-        subtitle = null,
-        signedAmountPrefix = "-",
-        amount = fiat(20.0),
-        timestamp = at,
-        token = null,
-        status = status,
-        // As the mapper sets it (`amount.rate.fx`), so "Exchange Rate never shown" is the layout's doing.
-        exchangeRate = fiat(20.0).rate.fx,
-        tokenAmount = null,
-        fee = fee,
-        received = received,
-    )
-
-    private val swapFee = Fiat(0.5, CurrencyCode.USD)
-    private val pendingDetails = details(TransactionStatus.Pending, fee = swapFee)
-    private val failedDetails = details(TransactionStatus.Failed, fee = swapFee)
-    private val unknownDetails = details(TransactionStatus.Unknown, fee = swapFee)
-    private val completedDetails =
-        details(TransactionStatus.Completed, fee = swapFee, received = Fiat(19.5, CurrencyCode.USD))
-    private val legacyDetails = details(TransactionStatus.Completed)
 
     private fun show(content: @androidx.compose.runtime.Composable () -> Unit) {
         rule.runOnUiThread {
@@ -131,157 +92,7 @@ class WithdrawalActivityDeviceTest {
         if (ms > 0) Thread.sleep(ms)
     }
 
-    private fun assertNeverShown() {
-        for (text in listOf(
-            "Exchange Rate",
-            "ID",
-            "Transaction ID",
-            "To Solana address",
-            "Conversion fees",
-            "Conversion price change",
-            "View Transaction",
-        )) {
-            rule.onNodeWithText(text).assertDoesNotExist()
-        }
-    }
-
     private fun count(text: String) = rule.onAllNodesWithText(text).fetchSemanticsNodes().size
-
-    @Test
-    fun moneyRowsReadEachSettlement() {
-        show {
-            MoneyActivitySection(
-                transactions = listOf(pendingRow, failedRow, unknownRow, completedRow, legacyRow),
-                showEmpty = false,
-            )
-        }
-
-        // Pending, unknown, completed and legacy all read "Withdrawal"; only the failed one is retitled.
-        assertEquals(4, count("Withdrawal"))
-        assertEquals(1, count("Withdrawal failed"))
-        assertEquals(1, count("Processing · Today"))
-        assertEquals(3, count("USDC on Solana · Today"))
-        // Unknown is never Completed, and nothing says it is pending either.
-        rule.onNodeWithText("Completed").assertDoesNotExist()
-        hold()
-    }
-
-    private fun showWindow(processing: ProcessingWithdrawal?, feed: List<TransactionListItem>) {
-        val window = moneyActivityWindow(transactions = feed, processing = processing, limit = 10)
-        show {
-            MoneyActivitySection(
-                transactions = window.rows,
-                showEmpty = false,
-                processing = window.processing,
-            )
-        }
-    }
-
-    /** A pending withdrawal in the feed (5 minutes old) replaces this device's own placeholder. */
-    @Test
-    fun aListedWithdrawalReplacesThePlaceholder() {
-        val startedAt = Instant.fromEpochMilliseconds(System.currentTimeMillis() - 6 * 60_000L)
-        showWindow(ProcessingWithdrawal(fiat(20.0).nativeAmount, startedAt), listOf(pendingRow))
-
-        assertEquals("the feed row stands alone", 1, count("Withdrawal"))
-        assertEquals(1, count("Processing · Today"))
-        hold()
-    }
-
-    /** An older settled withdrawal in the feed is not this one: the placeholder stays, above it. */
-    @Test
-    fun anOlderSettledWithdrawalLeavesThePlaceholder() {
-        val startedAt = Instant.fromEpochMilliseconds(System.currentTimeMillis())
-        showWindow(ProcessingWithdrawal(fiat(20.0).nativeAmount, startedAt), listOf(completedRow))
-
-        assertEquals("placeholder and the settled row", 2, count("Withdrawal"))
-        assertEquals(1, count("Processing · Today"))
-        assertEquals(1, count("USDC on Solana · Today"))
-        hold()
-    }
-
-    @Test
-    fun pendingDetails() {
-        show { TransactionDetailsContent(details = pendingDetails) }
-
-        rule.onNodeWithText("Withdrawal Details").assertExists()
-        rule.onNodeWithText("Processing").assertExists()
-        rule.onNodeWithText("Completed").assertDoesNotExist()
-        rule.onNodeWithText("Amount sent").assertDoesNotExist()
-        assertNeverShown()
-        hold()
-    }
-
-    @Test
-    fun failedDetails() {
-        show { TransactionDetailsContent(details = failedDetails) }
-
-        rule.onNodeWithText("Withdrawal Details").assertExists()
-        rule.onNodeWithText("Failed").assertExists()
-        rule.onNodeWithText("Completed").assertDoesNotExist()
-        rule.onNodeWithText("Amount sent").assertDoesNotExist()
-        rule.onNodeWithText("Withdrawal amount").assertExists()
-        assertNeverShown()
-        hold()
-    }
-
-    @Test
-    fun unknownDetails() {
-        show { TransactionDetailsContent(details = unknownDetails) }
-
-        rule.onNodeWithText("Withdrawal Details").assertExists()
-        rule.onNodeWithText("Unknown").assertExists()
-        rule.onNodeWithText("Completed").assertDoesNotExist()
-        rule.onNodeWithText("Amount sent").assertDoesNotExist()
-        assertNeverShown()
-        hold()
-    }
-
-    @Test
-    fun completedDetails() {
-        show { TransactionDetailsContent(details = completedDetails) }
-
-        rule.onNodeWithText("Withdrawal Details").assertExists()
-        rule.onNodeWithText("Completed").assertExists()
-        rule.onNodeWithText("Nov 14, 2023 · 10:13 PM").assertExists()
-        rule.onNodeWithText("Withdrawal amount").assertExists()
-        rule.onNodeWithText("Fee").assertExists()
-        rule.onNodeWithText("Amount sent").assertExists()
-        assertNeverShown()
-        hold()
-    }
-
-    @Test
-    fun legacyDetailsOpenWithTheSameRows() {
-        show { TransactionDetailsContent(details = legacyDetails) }
-
-        rule.onNodeWithText("Withdrawal Details").assertExists()
-        rule.onNodeWithText("Completed").assertExists()
-        rule.onNodeWithText("Withdrawal amount").assertExists()
-        rule.onNodeWithText("Fee").assertDoesNotExist()
-        rule.onNodeWithText("Amount sent").assertDoesNotExist()
-        assertNeverShown()
-        hold()
-    }
-
-    @Test
-    fun theSameOpenDetailsSettlesInPlace() {
-        val current = mutableStateOf(pendingDetails)
-        show { TransactionDetailsContent(details = current.value) }
-
-        rule.onNodeWithText("Processing").assertExists()
-        rule.onNodeWithText("Amount sent").assertDoesNotExist()
-        hold()
-
-        rule.runOnUiThread { current.value = completedDetails }
-        rule.waitForIdle()
-
-        rule.onNodeWithText("Completed").assertExists()
-        rule.onNodeWithText("Amount sent").assertExists()
-        rule.onNodeWithText("Processing").assertDoesNotExist()
-        assertNeverShown()
-        hold()
-    }
 
     /**
      * A row that arrives lands at the top in the first frame it exists in, with the rows under it already

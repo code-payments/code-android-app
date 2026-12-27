@@ -176,6 +176,8 @@ class MoneyWithdrawalRowTest {
         row(WithdrawalSettlement.Unknown, leavesAsUsdc = true)
 
         composeRule.onNodeWithText("Withdrawal").assertExists()
+        composeRule.onNodeWithText("USDC on Solana · Today").assertExists()
+        composeRule.onNodeWithText("Completed").assertDoesNotExist()
         composeRule.onNodeWithText("Processing · Today").assertDoesNotExist()
         composeRule.onNodeWithText("Withdrawal failed").assertDoesNotExist()
     }
