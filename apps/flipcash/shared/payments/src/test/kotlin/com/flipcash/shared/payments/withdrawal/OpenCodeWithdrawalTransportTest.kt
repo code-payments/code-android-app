@@ -50,8 +50,10 @@ import io.mockk.slot
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.test.runTest
+import java.io.IOException
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -472,15 +474,81 @@ class OpenCodeWithdrawalTransportTest {
         coVerify(exactly = 1) { transactions.fundSwap(owner, Token.usdf, any(), fundingId, any()) }
     }
 
+    /** Answers what the network was told when it asked, holding the swap, whether to sign its funding. */
+    private suspend fun signs(mayFund: suspend () -> Boolean): Map<String, Boolean> {
+        val asked = mutableListOf<Boolean>()
+        coEvery { transactions.sell(any(), any(), any(), any(), any(), captureLambda()) } coAnswers {
+            asked += lambda<() -> Boolean>().captured()
+            Result.success(swapId)
+        }
+        coEvery { transactions.withdrawUsdf(any(), any(), any(), any(), any(), any(), any(), captureLambda()) } coAnswers {
+            asked += lambda<() -> Boolean>().captured()
+            Result.success(swapId)
+        }
+        coEvery { transactions.fundSwap(any(), any(), any(), any(), captureLambda()) } coAnswers {
+            asked += lambda<() -> Boolean>().captured()
+            Result.success(Unit)
+        }
+        return paying(mayFund = mayFund).mapValues { (what, dispatch) ->
+            asked.clear()
+            signedIn = owner
+            assertTrue(dispatch().isSuccess, what)
+            asked.single()
+        }
+    }
+
+    @Test
+    fun `every funding is signed only if the record allows it`() = runTest {
+        for (allowed in listOf(true, false)) {
+            assertEquals(setOf(allowed), signs { allowed }.values.toSet())
+        }
+        assertEquals(setOf(false), signs { throw IOException("disk full") }.values.toSet())
+    }
+
+    @Test
+    fun `the record isn't asked for a session that is over, and its answer doesn't outlive one`() = runTest {
+        var asked = 0
+        assertEquals(setOf(false), signs { asked++; signedIn = other; true }.values.toSet())
+        assertEquals(4, asked)
+
+        coEvery { transactions.fundSwap(any(), any(), any(), any(), captureLambda()) } coAnswers {
+            signedIn = other
+            assertFalse(lambda<() -> Boolean>().captured())
+            Result.success(Unit)
+        }
+        signedIn = owner
+        val funding = transport.fund(owner, send(Rate.oneToOne), fundingId, { asked++; true }) { true }
+        assertTrue(funding.isSuccess)
+        assertEquals(4, asked)
+    }
+
+    @Test
+    fun `an answer that never comes signs nothing`() = runTest {
+        var asked = 0
+        val answers = mutableListOf<Boolean>()
+        coEvery { transactions.fundSwap(any(), any(), any(), any(), captureLambda()) } coAnswers {
+            answers += lambda<() -> Boolean>().captured()
+            Result.success(Unit)
+        }
+        paying()
+        val funding = transport.fund(owner, send(Rate.oneToOne), fundingId, { asked++; awaitCancellation() }) { true }
+        assertTrue(funding.isSuccess)
+        assertEquals(1, asked)
+        assertEquals(listOf(false), answers)
+    }
+
     /** Approved while [owner] was signed in and the proofs were new, so only the dispatch is left to refuse them. */
-    private suspend fun paying(rate: Rate = Rate.oneToOne): Map<String, suspend () -> Result<Unit>> {
+    private suspend fun paying(
+        rate: Rate = Rate.oneToOne,
+        mayFund: suspend () -> Boolean = { true },
+    ): Map<String, suspend () -> Result<Unit>> {
         val sell = approvedSell(rate)
         val send = send(rate)
         return mapOf(
-            "sell" to { transport.sell(owner, sell, swapId, fundingId) { true } },
-            "send" to { transport.withdraw(owner, send, destination, destinationOwner, swapId, fundingId) },
-            "funding a sell" to { transport.fund(owner, sell, fundingId) { true } },
-            "funding a send" to { transport.fund(owner, send, fundingId) { error("asked to keep a send") } },
+            "sell" to { transport.sell(owner, sell, swapId, fundingId, mayFund) { true } },
+            "send" to { transport.withdraw(owner, send, destination, destinationOwner, swapId, fundingId, mayFund) },
+            "funding a sell" to { transport.fund(owner, sell, fundingId, mayFund) { true } },
+            "funding a send" to { transport.fund(owner, send, fundingId, mayFund) { error("asked to keep a send") } },
         )
     }
 
@@ -597,8 +665,8 @@ class OpenCodeWithdrawalTransportTest {
     fun `a sell with no recorded pool fee is never dispatched or funded`() = runTest {
         val sell = approvedSell().let { it.copy(sell = it.sell.copy(sellFeeBps = null)) }
 
-        assertIs<WithdrawalError.SellChanged>(stopped("sell") { transport.sell(owner, sell, swapId, fundingId) { true } })
-        assertIs<WithdrawalError.SellChanged>(stopped("funding") { transport.fund(owner, sell, fundingId) { true } })
+        assertIs<WithdrawalError.SellChanged>(stopped("sell") { transport.sell(owner, sell, swapId, fundingId, { true }) { true } })
+        assertIs<WithdrawalError.SellChanged>(stopped("funding") { transport.fund(owner, sell, fundingId, { true }) { true } })
 
         verifyNothingMoved()
     }
@@ -611,7 +679,7 @@ class OpenCodeWithdrawalTransportTest {
         coEvery { transactions.sell(any(), capture(signed), any(), any(), any(), any()) } returns Result.success(swapId)
         onMetadata = { saveReserve(fallen) }
 
-        transport.sell(owner, sell, swapId, fundingId) { true }.getOrThrow()
+        transport.sell(owner, sell, swapId, fundingId, { true }) { true }.getOrThrow()
 
         // Whether the move is worth a swipe is for WithdrawalApproval; the transport signs what it proved.
         assertEquals(fallen, signed.captured.verifiedState?.reserveSupplyFromBonding)
@@ -633,7 +701,7 @@ class OpenCodeWithdrawalTransportTest {
             saveReserve(risen)
         }
 
-        transport.sell(owner, sell, swapId, fundingId) { true }.getOrThrow()
+        transport.sell(owner, sell, swapId, fundingId, { true }) { true }.getOrThrow()
 
         assertEquals(risen, signed.captured.verifiedState?.reserveSupplyFromBonding)
         assertEquals(SOLD, signed.captured.localFiat.underlyingTokenAmount.quarks)
@@ -667,8 +735,8 @@ class OpenCodeWithdrawalTransportTest {
         coEvery { transactions.sell(any(), capture(sold), any(), any(), any(), any()) } returns Result.success(swapId)
         coEvery { transactions.fundSwap(any(), any(), capture(funded), any(), any()) } returns Result.success(Unit)
 
-        transport.sell(owner, sell, swapId, fundingId) { true }.getOrThrow()
-        transport.fund(owner, sell, fundingId) { true }.getOrThrow()
+        transport.sell(owner, sell, swapId, fundingId, { true }) { true }.getOrThrow()
+        transport.fund(owner, sell, fundingId, { true }) { true }.getOrThrow()
 
         coVerify(exactly = 1) {
             transactions.sell(
@@ -800,8 +868,8 @@ class OpenCodeWithdrawalTransportTest {
     }
 
     private fun sent(sell: ApprovedSell): Map<String, suspend () -> Result<Unit>> = mapOf(
-        "sell" to { transport.sell(owner, sell, swapId, fundingId) { true } },
-        "funding a sell" to { transport.fund(owner, sell, fundingId) { true } },
+        "sell" to { transport.sell(owner, sell, swapId, fundingId, { true }) { true } },
+        "funding a sell" to { transport.fund(owner, sell, fundingId, { true }) { true } },
     )
 
     @Test
@@ -829,8 +897,8 @@ class OpenCodeWithdrawalTransportTest {
             coEvery { transactions.fundSwap(any(), any(), capture(funded), any(), any()) } returns Result.success(Unit)
             val send = ApprovedSend(gross, amount, feeMicros, rate)
 
-            transport.withdraw(owner, send, destination, destinationOwner, swapId, fundingId).getOrThrow()
-            transport.fund(owner, send, fundingId) { error("asked to keep a send") }.getOrThrow()
+            transport.withdraw(owner, send, destination, destinationOwner, swapId, fundingId) { true }.getOrThrow()
+            transport.fund(owner, send, fundingId, { true }) { error("asked to keep a send") }.getOrThrow()
 
             for (signed in listOf(sent.captured, funded.captured)) {
                 assertEquals(gross, signed.localFiat.underlyingTokenAmount.quarks)
@@ -869,8 +937,8 @@ class OpenCodeWithdrawalTransportTest {
         acceptEverything()
 
         for (error in listOf(
-            transport.sell(owner, sell, swapId, fundingId) { false }.exceptionOrNull(),
-            transport.fund(owner, sell, fundingId) { false }.exceptionOrNull(),
+            transport.sell(owner, sell, swapId, fundingId, { true }) { false }.exceptionOrNull(),
+            transport.fund(owner, sell, fundingId, { true }) { false }.exceptionOrNull(),
         )) {
             assertIs<WithdrawalTransportError.NotKept>(error)
         }
@@ -882,8 +950,8 @@ class OpenCodeWithdrawalTransportTest {
     fun `keeping the price can't outlast its proofs or the account`() = runTest {
         val rate = Rate(1.40, CurrencyCode.CAD)
         val asks = mapOf<String, suspend (ApprovedSell, suspend (PricedSell) -> Boolean) -> Result<Unit>>(
-            "sell" to { sell, keep -> transport.sell(owner, sell, swapId, fundingId, keep) },
-            "funding" to { sell, keep -> transport.fund(owner, sell, fundingId, keep) },
+            "sell" to { sell, keep -> transport.sell(owner, sell, swapId, fundingId, { true }, keep) },
+            "funding" to { sell, keep -> transport.fund(owner, sell, fundingId, { true }, keep) },
         )
         acceptEverything()
         for ((what, ask) in asks) {

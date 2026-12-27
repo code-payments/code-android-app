@@ -6,12 +6,22 @@ import com.getcode.opencode.internal.solana.model.SwapId
 import com.getcode.opencode.model.financial.CurrencyCode
 import com.getcode.solana.keys.Mint
 import com.getcode.solana.keys.PublicKey
+import io.mockk.mockk
+import io.mockk.verifyOrder
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
+import java.io.IOException
+import java.nio.channels.FileChannel
+import java.nio.file.Path
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Semaphore
+import java.util.concurrent.TimeUnit
 import kotlin.io.path.createTempDirectory
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -22,12 +32,14 @@ import kotlin.test.assertIs
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.seconds
 
 class DataStoreWithdrawalStoreTest {
 
     private val dir: File = createTempDirectory("withdrawal-attempts").toFile()
-    private val dataStore = PreferenceDataStoreFactory.create(produceFile = { File(dir, "attempts.preferences_pb") })
-    private val store = DataStoreWithdrawalStore(dataStore)
+    private val file = File(dir, "attempts.preferences_pb")
+    private val dataStore = PreferenceDataStoreFactory.create(produceFile = { file })
+    private val store = DataStoreWithdrawalStore(dataStore, file = { file })
     private val moony = Mint(List(32) { 7 })
     private val bits = Mint(List(32) { 9 })
 
@@ -273,7 +285,12 @@ class DataStoreWithdrawalStoreTest {
     fun `records from before the sold worth still read, and only that is missing`() {
         val text = WithdrawalCodec.encode(attempt)
         val older = text.lines().joinToString("\n") { row ->
-            if (row.startsWith("leg=") || row.startsWith("sell=")) row.substringBeforeLast('|') else row
+            when {
+                row.startsWith("leg=") -> row.substringBeforeLast('|')
+                // Its last two fields say whether the sale may be paid for, and are newer still.
+                row.startsWith("sell=") -> row.split('|').dropLast(3).joinToString("|")
+                else -> row
+            }
         }
         assertNotEquals(text, older)
 
@@ -320,6 +337,268 @@ class DataStoreWithdrawalStoreTest {
             assertFailsWith<IllegalArgumentException>(bad) { WithdrawalCodec.attempt(bad) }
         }
     }
+
+    // region paying for a swap
+
+    private val notSigned = WithdrawalSwapFunding(maySign = false)
+    private val signed = WithdrawalSwapFunding(maySign = true)
+    private val released = WithdrawalSwapFunding(maySign = false, released = true)
+
+    /** [attempt] as it is written before its send goes out: the sales are paid for and the send isn't. */
+    private val sending = attempt.copy(sells = attempt.sells.map { it.copy(funding = signed) }).withFunding(notSigned)
+
+    private suspend fun assertKept(expected: WithdrawalAttempt, what: String) = assertEquals(expected, read().attempt, what)
+
+    @Test
+    fun `what a record says about paying each swap reads back`() {
+        for (maySign in listOf(null, false, true)) for (letGo in listOf(false, true)) {
+            val funding = WithdrawalSwapFunding(maySign, letGo)
+            val second = attempt.sells[1].copy(funding = funding)
+            for (kept in listOf(attempt.withFunding(funding), attempt.copy(sells = listOf(attempt.sells[0], second)))) {
+                assertEquals(kept, WithdrawalCodec.attempt(WithdrawalCodec.encode(kept)))
+            }
+        }
+    }
+
+    @Test
+    fun `a record from before that was kept doesn't say, and one cut short or unknown isn't read`() {
+        val text = WithdrawalCodec.encode(sending)
+        val legs = listOf("sell=", "send=")
+        fun rows(change: (String) -> String) =
+            text.lines().joinToString("\n") { row -> if (legs.any(row::startsWith)) change(row) else row }
+
+        val older = WithdrawalCodec.attempt(rows { it.substringBeforeLast('|').substringBeforeLast('|') })
+        assertEquals(attempt, older)
+        assertEquals(List(3) { WithdrawalSwapFunding() }, older.legs.map { it.funding })
+
+        for (bad in listOf(
+            rows { it.substringBeforeLast('|') },
+            rows { it.substringBeforeLast('|') + "|" },
+            rows { it.substringBeforeLast('|') + "|maybe" },
+            rows { it.replace("|false|false", "|no|false") },
+            rows { "$it|false" },
+        )) {
+            assertNotEquals(text, bad)
+            assertFailsWith<IllegalArgumentException>(bad) { WithdrawalCodec.attempt(bad) }
+        }
+    }
+
+    @Test
+    fun `a stale save doesn't take back that a funding may be signed`() = runTest {
+        assertTrue(store.replace(ACCOUNT, null, sending))
+        assertTrue(store.allowFunding(ACCOUNT, sending))
+        assertKept(sending.withFunding(signed), "allowed")
+
+        val stale = sending.copy(sells = sending.sells.map { it.copy(state = WithdrawalSellState.Settled, funding = notSigned) })
+        assertTrue(store.replace(ACCOUNT, sending, stale))
+
+        assertEquals(List(3) { signed }, read().attempt?.legs?.map { it.funding })
+        assertEquals(WithdrawalSellState.Settled, read().attempt?.sells?.last()?.state)
+    }
+
+    @Test
+    fun `a stale save doesn't drop a swap whose funding may be signed`() = runTest {
+        assertTrue(store.replace(ACCOUNT, null, sending))
+        assertTrue(store.allowFunding(ACCOUNT, sending))
+
+        assertFalse(store.replace(ACCOUNT, sending, sending.copy(withdrawal = null)))
+
+        assertKept(sending.withFunding(signed), "dropped")
+    }
+
+    @Test
+    fun `a stale save doesn't take back that a swap was let go`() = runTest {
+        assertTrue(store.replace(ACCOUNT, null, sending))
+        assertEquals(sending.withFunding(released), store.letGo(ACCOUNT, sending))
+
+        for (stale in listOf(sending, sending.withFunding(signed), sending.copy(withdrawal = null))) {
+            assertFalse(store.replace(ACCOUNT, sending, stale))
+            assertKept(sending.withFunding(released), "$stale")
+        }
+        assertFalse(store.allowFunding(ACCOUNT, sending))
+        assertKept(sending.withFunding(released), "asked for its funding")
+    }
+
+    @Test
+    fun `only a swap of the attempt that is kept may be paid for`() = runTest {
+        assertFalse(store.allowFunding(ACCOUNT, sending))
+        assertIs<StoredWithdrawal.Available>(store.read(ACCOUNT)).also { assertNull(it.attempt) }
+
+        assertTrue(store.replace(ACCOUNT, null, sending))
+        val send = sending.withdrawal!!
+        for (other in listOf(
+            sending.copy(startedAtMillis = 1),
+            sending.copy(authorization = authorization(ACCOUNT, "review-2")),
+            sending.copy(withdrawal = send.copy(swapId = SwapId(List(32) { 77 }))),
+            sending.copy(withdrawal = send.copy(fundingIntentId = List(32) { 77 })),
+            sending.copy(withdrawal = null),
+        )) {
+            assertFalse(store.allowFunding(ACCOUNT, other))
+            assertKept(sending, "$other")
+        }
+        assertTrue(store.allowFunding(ACCOUNT, sending))
+        assertTrue(store.allowFunding(ACCOUNT, sending), "a found swap asks again")
+    }
+
+    @Test
+    fun `a sale the attempt has moved on from isn't paid for again`() = runTest {
+        // A copy from while each sale was still in flight, over a record that has reached the send.
+        val selling = sending.sells.indices.map { last ->
+            val sells = sending.sells.take(last + 1)
+            sending.copy(sells = sells.dropLast(1) + sells.last().copy(state = WithdrawalSellState.Dispatched), withdrawal = null)
+        }
+        val unmarked = sending.copy(sells = sending.sells.map { it.copy(funding = notSigned) })
+        assertTrue(store.replace(ACCOUNT, null, unmarked))
+        for (asked in selling) {
+            assertFalse(store.allowFunding(ACCOUNT, asked))
+            assertKept(unmarked, "$asked")
+        }
+
+        // Nor once all of its sales are final and the send isn't recorded yet.
+        val sold = unmarked.copy(withdrawal = null)
+        assertTrue(store.replace(ACCOUNT, unmarked, sold))
+        for (asked in selling) {
+            assertFalse(store.allowFunding(ACCOUNT, asked))
+            assertKept(sold, "$asked")
+        }
+    }
+
+    @Test
+    fun `only a swap whose funding was never signed is let go`() = runTest {
+        for (funding in listOf(WithdrawalSwapFunding(), signed, WithdrawalSwapFunding(null, true), WithdrawalSwapFunding(true, true))) {
+            val kept = sending.withFunding(funding)
+            assertTrue(store.replace(ACCOUNT, read().attempt, kept) || read().attempt == kept, "$funding")
+            assertNull(store.letGo(ACCOUNT, kept), "$funding")
+            assertKept(kept, "$funding")
+            dataStore.edit { it.clear() }
+        }
+        assertNull(store.letGo(ACCOUNT, sending))
+
+        assertTrue(store.replace(ACCOUNT, null, sending))
+        assertNull(store.letGo(ACCOUNT, sending.copy(startedAtMillis = 1)))
+        assertKept(sending, "another swipe")
+    }
+
+    @Test
+    fun `neither answer counts until it is written`() = runTest {
+        assertTrue(store.replace(ACCOUNT, null, sending))
+        assertTrue(dir.setWritable(false))
+        try {
+            assertFalse(store.allowFunding(ACCOUNT, sending))
+            assertNull(store.letGo(ACCOUNT, sending))
+        } finally {
+            dir.setWritable(true)
+        }
+        assertKept(sending, "a write that failed")
+    }
+
+    private fun syncing(sync: (File) -> Unit) = DataStoreWithdrawalStore(dataStore, file = { file }, syncFolder = sync)
+
+    @Test
+    fun `a funding is allowed once the folder of the written record is synced`() = runTest {
+        assertTrue(store.replace(ACCOUNT, null, sending))
+        val before = file.readBytes()
+        val synced = mutableListOf<File>()
+        val store = syncing {
+            assertFalse(before.contentEquals(file.readBytes()), "synced before the record took its place")
+            synced += it
+        }
+
+        assertTrue(store.allowFunding(ACCOUNT, sending))
+
+        assertEquals(listOf(dir), synced)
+        assertKept(sending.withFunding(signed), "allowed")
+    }
+
+    @Test
+    fun `a funding is refused when the folder can't be synced`() = runTest {
+        assertTrue(store.replace(ACCOUNT, null, sending))
+
+        assertFalse(syncing { throw IOException("fsync failed") }.allowFunding(ACCOUNT, sending))
+        assertFalse(DataStoreWithdrawalStore(dataStore, file = { File(dir, "missing/file") }).allowFunding(ACCOUNT, sending))
+
+        assertTrue(store.allowFunding(ACCOUNT, sending))
+    }
+
+    @Test
+    fun `a record that already allows the funding is still synced each time`() = runTest {
+        assertTrue(store.replace(ACCOUNT, null, sending))
+        assertTrue(store.allowFunding(ACCOUNT, sending))
+        val written = file.readBytes()
+        var syncs = 0
+        val counting = syncing { syncs++ }
+
+        assertTrue(counting.allowFunding(ACCOUNT, sending))
+        assertTrue(counting.allowFunding(ACCOUNT, sending))
+        assertEquals(2, syncs)
+
+        assertFalse(syncing { throw IOException("fsync failed") }.allowFunding(ACCOUNT, sending))
+        assertTrue(written.contentEquals(file.readBytes()))
+    }
+
+    @Test
+    fun `a sync that outlasts the caller's deadline is not waited for`() {
+        val release = CountDownLatch(1)
+        val started = CountDownLatch(1)
+        val ended = CountDownLatch(1)
+        try {
+            // As the gate asks: from a thread that it blocks for the answer.
+            val answer = runBlocking {
+                assertTrue(store.replace(ACCOUNT, null, sending))
+                val stuck = syncing {
+                    started.countDown()
+                    release.await(30, TimeUnit.SECONDS)
+                    ended.countDown()
+                }
+                withTimeoutOrNull(1.seconds) { stuck.allowFunding(ACCOUNT, sending) }
+            }
+
+            assertNull(answer)
+            assertEquals(0, started.count, "the sync never ran")
+            assertEquals(1, ended.count, "the answer waited for the sync")
+        } finally {
+            release.countDown()
+        }
+    }
+
+    @Test
+    fun `fundings asked for at once are synced one at a time, each for itself`() = runBlocking {
+        assertTrue(store.replace(ACCOUNT, null, sending))
+        val started = Semaphore(0)
+        val release = CountDownLatch(1)
+        val syncing = syncing {
+            started.release()
+            release.await(30, TimeUnit.SECONDS)
+        }
+        try {
+            val answers = List(2) { async(Dispatchers.IO) { syncing.allowFunding(ACCOUNT, sending) } }
+
+            assertTrue(started.tryAcquire(30, TimeUnit.SECONDS), "no sync ran")
+            assertFalse(started.tryAcquire(1, TimeUnit.SECONDS), "two syncs ran at once")
+            release.countDown()
+
+            assertEquals(listOf(true, true), answers.awaitAll())
+            assertEquals(1, started.availablePermits(), "a funding was allowed without its own sync")
+        } finally {
+            release.countDown()
+        }
+    }
+
+    @Test
+    fun `the sync forces the folder itself to disk`() {
+        val opened = mutableListOf<Path>()
+        val channel = mockk<FileChannel>(relaxed = true)
+
+        syncToDisk(dir) { opened.add(it); channel }
+
+        assertEquals(listOf(dir.toPath()), opened)
+        verifyOrder {
+            channel.force(true)
+            channel.close()
+        }
+    }
+
+    // endregion
 
     @Test
     fun `the sales a result let go of are kept with it and read back`() = runBlocking {

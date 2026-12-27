@@ -210,6 +210,8 @@ class WithdrawSubmissionTest {
             next: WithdrawalAttempt,
             lag: (List<WithdrawalLagSale>) -> List<WithdrawalLagSale>,
         ) = false
+        override suspend fun allowFunding(account: String, attempt: WithdrawalAttempt) = false
+        override suspend fun letGo(account: String, attempt: WithdrawalAttempt) = null
         override suspend fun replaceLag(
             account: String,
             expected: List<WithdrawalLagSale>,

@@ -6,6 +6,7 @@ import com.getcode.opencode.internal.solana.model.SwapId
 import com.getcode.opencode.model.accounts.AccountCluster
 import com.getcode.opencode.model.core.errors.ComputeVerifiedFiatError
 import com.getcode.opencode.model.core.errors.GetSwapError
+import com.getcode.opencode.model.core.errors.SubmitIntentError
 import com.getcode.opencode.model.core.errors.SwapError
 import com.getcode.opencode.model.financial.CurrencyCode
 import com.getcode.opencode.model.financial.Fiat
@@ -80,8 +81,14 @@ class FakeWithdrawalTransport(var account: String?) : WithdrawalTransport {
 
         data class Refuse(val error: Throwable) : Submit
 
-        /** StartSwap succeeded and its funding didn't. */
+        /** StartSwap succeeded and its funding, once signed, didn't. */
         data class LeftCreated(val error: Throwable, val await: Await = Await.Finalize) : Submit
+
+        /** StartSwap reached the server and its answer didn't come back, so its funding was never signed. */
+        data object StartUnanswered : Submit
+
+        /** The start timed out for its caller and is still on its way: [arrives] is it reaching the server. */
+        data object Late : Submit
     }
 
     class FakeSwap(var view: SwapView, val netUsdMicros: Long, var await: Await)
@@ -108,6 +115,9 @@ class FakeWithdrawalTransport(var account: String?) : WithdrawalTransport {
         val swapId: SwapId,
         val fundingIntentId: List<Byte>,
     )
+
+    /** What is left of a [Submit.Late]: the server takes the start, and its funding is signed if that is allowed. */
+    var arrives: suspend () -> Result<Unit> = { error("nothing is on its way") }
 
     var verifiedRate: Rate? = Rate(1.0, CurrencyCode.USD)
     /** Null while the server's flags haven't loaded. */
@@ -290,6 +300,7 @@ class FakeWithdrawalTransport(var account: String?) : WithdrawalTransport {
         sell: ApprovedSell,
         swapId: SwapId,
         fundingIntentId: List<Byte>,
+        mayFund: suspend () -> Boolean,
         willSign: suspend (PricedSell) -> Boolean,
     ): Result<Unit> {
         refusal(owner, sell, willSign)?.let { return Result.failure(it) }
@@ -302,7 +313,7 @@ class FakeWithdrawalTransport(var account: String?) : WithdrawalTransport {
         onSell()
         val net = WithdrawalSellSizing.netUsdMicros(quarks, pools.getValue(from).market)!!
         val view = SwapView(swapId, SwapState.FUNDED, null, from, Mint.usdf, fundingIntentId, quarks, 0, reserve = true)
-        return answer(sellScripts.removeFirstOrNull() ?: Submit.Accept(), view, net)
+        return answer(sellScripts.removeFirstOrNull() ?: Submit.Accept(), view, net, mayFund)
     }
 
     override suspend fun priceWithdrawal(send: ApprovedSend): Result<PricedWithdrawal> {
@@ -320,6 +331,7 @@ class FakeWithdrawalTransport(var account: String?) : WithdrawalTransport {
         destinationOwner: PublicKey,
         swapId: SwapId,
         fundingIntentId: List<Byte>,
+        mayFund: suspend () -> Boolean,
     ): Result<Unit> {
         refusal(owner, send)?.let { return Result.failure(it) }
         val gross = send.grossUsdMicros
@@ -334,7 +346,7 @@ class FakeWithdrawalTransport(var account: String?) : WithdrawalTransport {
         val view = SwapView(
             swapId, SwapState.FUNDED, destinationOwner, Mint.usdf, Mint.usdc, fundingIntentId, gross - fee, fee,
         )
-        return answer(withdrawScripts.removeFirstOrNull() ?: Submit.Accept(), view, gross)
+        return answer(withdrawScripts.removeFirstOrNull() ?: Submit.Accept(), view, gross, mayFund)
     }
 
     /** Why [debit] isn't sent: what [WithdrawalTransport] promises to check as a request goes out. */
@@ -376,22 +388,33 @@ class FakeWithdrawalTransport(var account: String?) : WithdrawalTransport {
         else -> null
     }
 
-    private fun answer(script: Submit, view: SwapView, net: Long): Result<Unit> = when (script) {
-        is Submit.Accept -> {
-            swaps[view.id] = FakeSwap(view, net, script.await)
-            Result.success(Unit)
+    private suspend fun answer(script: Submit, view: SwapView, net: Long, mayFund: suspend () -> Boolean): Result<Unit> {
+        /** The server takes the start. Its funding is signed only once [mayFund] has said so. */
+        suspend fun start(await: Await, funded: Boolean = true): Result<Unit> {
+            val swap = FakeSwap(view.copy(state = SwapState.CREATED), net, await)
+            swaps[view.id] = swap
+            if (!mayFund()) return Result.failure(SubmitIntentError.Withheld())
+            if (funded) swap.view = view
+            return Result.success(Unit)
         }
+        return when (script) {
+            is Submit.Accept -> start(script.await)
+            is Submit.Unanswered -> {
+                if (script.landed) start(script.await).onFailure { return Result.failure(it) }
+                Result.failure(SwapError.Timeout())
+            }
 
-        is Submit.Unanswered -> {
-            if (script.landed) swaps[view.id] = FakeSwap(view, net, script.await)
-            Result.failure(SwapError.Timeout())
-        }
+            is Submit.Refuse -> Result.failure(script.error)
+            is Submit.LeftCreated -> start(script.await, funded = false).mapCatching { throw script.error }
+            Submit.StartUnanswered -> {
+                swaps[view.id] = FakeSwap(view.copy(state = SwapState.CREATED), net, Await.Finalize)
+                Result.failure(SwapError.Timeout())
+            }
 
-        is Submit.Refuse -> Result.failure(script.error)
-
-        is Submit.LeftCreated -> {
-            swaps[view.id] = FakeSwap(view.copy(state = SwapState.CREATED), net, script.await)
-            Result.failure(script.error)
+            Submit.Late -> {
+                arrives = { start(Await.Finalize) }
+                Result.failure(SwapError.Timeout())
+            }
         }
     }
 
@@ -416,10 +439,12 @@ class FakeWithdrawalTransport(var account: String?) : WithdrawalTransport {
         owner: AccountCluster,
         debit: ApprovedDebit,
         fundingIntentId: List<Byte>,
+        mayFund: suspend () -> Boolean,
         willSign: suspend (PricedSell) -> Boolean,
     ): Result<Unit> {
         refusal(owner, debit, willSign)?.let { return Result.failure(it) }
         events += "fund"
+        if (!mayFund()) return Result.failure(SubmitIntentError.Withheld())
         fundError?.let { return Result.failure(it) }
         val swap = swaps.values.single { it.view.fundingIntentId == fundingIntentId }
         check(swap.view.state == SwapState.CREATED) { "funded a ${swap.view.state} swap" }
@@ -509,11 +534,21 @@ class InMemoryWithdrawalStore : WithdrawalStore {
     ): Boolean {
         onReplace(next)
         if (failWrites || unreadable != null || next.authorization.account != account) return false
-        if (attempts[account] != expected) return false
-        attempts[account] = next
+        attempts[account] = StoredWithdrawal.Available(attempts[account], emptyList()).replacing(expected, next) ?: return false
         lagSales = lag(lagSales)
         afterReplace(next)
         return true
+    }
+
+    override suspend fun allowFunding(account: String, attempt: WithdrawalAttempt): Boolean =
+        change(account) { it.allowingFunding(attempt) } != null
+
+    override suspend fun letGo(account: String, attempt: WithdrawalAttempt): WithdrawalAttempt? =
+        change(account) { it.lettingGo(attempt) }
+
+    private fun change(account: String, next: (StoredWithdrawal.Available) -> WithdrawalAttempt?): WithdrawalAttempt? {
+        if (failWrites || unreadable != null) return null
+        return next(StoredWithdrawal.Available(attempts[account], emptyList()))?.also { attempts[account] = it }
     }
 
     override suspend fun replaceLag(

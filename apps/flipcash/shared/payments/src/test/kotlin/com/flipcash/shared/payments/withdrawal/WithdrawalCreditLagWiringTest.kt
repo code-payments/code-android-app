@@ -147,7 +147,7 @@ class WithdrawalCreditLagWiringTest {
 
     private val dir: File = createTempDirectory("withdrawal-credit-lag").toFile()
     private val dataStore = PreferenceDataStoreFactory.create(produceFile = { File(dir, "attempts.preferences_pb") })
-    private val files = DataStoreWithdrawalStore(dataStore)
+    private val files = DataStoreWithdrawalStore(dataStore, file = { File(dir, "attempts.preferences_pb") })
 
     @AfterTest
     fun cleanUp() {

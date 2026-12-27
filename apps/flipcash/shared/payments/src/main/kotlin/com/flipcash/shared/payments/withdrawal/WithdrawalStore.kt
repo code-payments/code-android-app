@@ -13,7 +13,15 @@ import com.getcode.solana.keys.Mint
 import com.getcode.solana.keys.PublicKey
 import com.getcode.solana.keys.base58
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
+import java.io.File
+import java.nio.channels.FileChannel
+import java.nio.file.Path
+import java.nio.file.StandardOpenOption
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -52,12 +60,23 @@ sealed interface StoredWithdrawal {
  * Keeps one attempt per account until it ends, then its result. Every call names the account the
  * attempt was authorised by, never whichever is signed in, and every write names the record it
  * replaces, so a write from a run that lost its place changes nothing.
+ *
+ * Every write reads the record again and changes it in one step that no other write can come between. One that
+ * returned true survives the app being killed: it was synced to a scratch file, which then took the record's place.
+ * DataStore doesn't sync the folder after that, so a phone that loses power or restarts without shutting down can
+ * bring back an older record, or none. [allowFunding] syncs the folder before it returns true, and returns false when
+ * that fails, so every swap whose funding is signed is named in a record that is on disk. A later write can still be
+ * lost. The record that comes back names those swaps, and what the lookups find on the server settles them.
+ *
+ * What the record says about paying a swap ([WithdrawalSwapFunding]) is only changed by [allowFunding] and [letGo].
+ * A copy read before one of them still names the same record, and saving it leaves that as it is.
  */
 interface WithdrawalStore {
     suspend fun read(account: String): StoredWithdrawal
 
     /**
-     * Replaces [expected] with [next]. False, writing nothing, when the record isn't [expected] or the write fails.
+     * Replaces [expected] with [next]. False, writing nothing, when the record isn't [expected], one of its swaps
+     * was [let go][letGo], [next] leaves out one whose funding may be signed, or the write fails.
      * [lag] is applied to the credit-lag records in the same write, so a record can't be kept without the state it
      * describes, nor the state without its record.
      */
@@ -67,6 +86,21 @@ interface WithdrawalStore {
         next: WithdrawalAttempt,
         lag: (List<WithdrawalLagSale>) -> List<WithdrawalLagSale> = { it },
     ): Boolean
+
+    /**
+     * Asked by everything about to sign the funding of [attempt]'s swap in flight. True once the record says that it
+     * may be signed and the folder it is in has been synced. False, and it must not be, when the record isn't that
+     * swipe with that swap in flight, one of its swaps was [let go][letGo], or the write or the sync fails. After a
+     * failed sync the record may already say that it may be signed, and asking again syncs again.
+     */
+    suspend fun allowFunding(account: String, attempt: WithdrawalAttempt): Boolean
+
+    /**
+     * Gives up on [attempt]'s swap in flight, so that [allowFunding] refuses it from here on, and returns the record
+     * as it is now, for [finish] to clear. Null, changing nothing, when the record isn't [attempt], its funding may
+     * have been signed, it doesn't say, or the write fails.
+     */
+    suspend fun letGo(account: String, attempt: WithdrawalAttempt): WithdrawalAttempt?
 
     /** Replaces the credit-lag records [expected] with [next]. False, writing nothing, when they aren't [expected] or the write fails. */
     suspend fun replaceLag(account: String, expected: List<WithdrawalLagSale>, next: List<WithdrawalLagSale>): Boolean
@@ -120,19 +154,63 @@ internal fun WithdrawalResult.answers(authorizationId: String, startedAtMillis: 
 
 /** Whether [result] may be kept in place of [expected]. Shared by every [WithdrawalStore.finish]. */
 internal fun StoredWithdrawal.Available.accepts(expected: WithdrawalAttempt?, result: WithdrawalResult): Boolean =
-    attempt == expected &&
+    keeps(expected) &&
         result(result.authorization.id)?.isFinal != true &&
         result(result.authorization.id, result.startedAtMillis) == null
 
+/** Whether the record is [expected], but for what it has since come to say about paying its swaps. */
+private fun StoredWithdrawal.Available.keeps(expected: WithdrawalAttempt?): Boolean =
+    attempt == expected?.caughtUp(attempt)
+
+/** What to keep when [expected] is replaced by [next], or null when it may not be. Shared by every [WithdrawalStore.replace]. */
+internal fun StoredWithdrawal.Available.replacing(expected: WithdrawalAttempt?, next: WithdrawalAttempt): WithdrawalAttempt? {
+    if (!keeps(expected)) return null
+    val legs = attempt?.legs.orEmpty()
+    if (attempt?.isReleased == true) return null
+    if (legs.any { leg -> leg.funding.maySign == true && next.legs.none(leg::isSameSwap) }) return null
+    return next.caughtUp(attempt)
+}
+
+/** The record once [asked]'s swap in flight may be paid for, or null when it may not be. Shared by every [WithdrawalStore.allowFunding]. */
+internal fun StoredWithdrawal.Available.allowingFunding(asked: WithdrawalAttempt): WithdrawalAttempt? {
+    val swap = asked.inFlight ?: return null
+    val kept = attempt?.takeIf { it.isSameSwipe(asked) && it.inFlight?.isSameSwap(swap) == true } ?: return null
+    if (kept.isReleased) return null
+    return kept.withFunding(WithdrawalSwapFunding(maySign = true), swap)
+}
+
+/** The record once [expected]'s swap in flight is given up on, or null when it may not be. Shared by every [WithdrawalStore.letGo]. */
+internal fun StoredWithdrawal.Available.lettingGo(expected: WithdrawalAttempt): WithdrawalAttempt? {
+    val kept = attempt?.takeIf { keeps(expected) } ?: return null
+    if (kept.inFlight?.funding != WithdrawalSwapFunding.NotSigned || kept.isReleased) return null
+    return kept.withFunding(WithdrawalSwapFunding(maySign = false, released = true))
+}
+
+/** An fsync of [folder] itself, which is what puts a rename inside it on disk. */
+internal fun syncToDisk(
+    folder: File,
+    open: (Path) -> FileChannel = { FileChannel.open(it, StandardOpenOption.READ) },
+) {
+    open(folder.toPath()).use { it.force(true) }
+}
+
+/**
+ * @property file the file [dataStore] keeps. Its folder is what [syncFolder] is given.
+ * @property syncFolder puts a folder's renames on disk before it returns, and throws when it can't.
+ */
 @Singleton
 internal class DataStoreWithdrawalStore(
     private val dataStore: DataStore<Preferences>,
+    private val file: () -> File,
+    private val syncFolder: (File) -> Unit = ::syncToDisk,
 ) : WithdrawalStore {
 
     @Inject
-    constructor(preferencesFiles: PreferencesFiles) : this(
-        PreferenceDataStoreFactory.create(produceFile = { preferencesFiles.file(DATASTORE_NAME) }),
-    )
+    constructor(preferencesFiles: PreferencesFiles) : this(file = { preferencesFiles.file(DATASTORE_NAME) })
+
+    private constructor(file: () -> File) : this(PreferenceDataStoreFactory.create(produceFile = file), file)
+
+    private val syncs = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
 
     override suspend fun read(account: String): StoredWithdrawal = try {
         dataStore.data.first().stored(account)
@@ -148,12 +226,42 @@ internal class DataStoreWithdrawalStore(
         next: WithdrawalAttempt,
         lag: (List<WithdrawalLagSale>) -> List<WithdrawalLagSale>,
     ): Boolean =
-        update(account, { it.attempt == expected }) { prefs, stored ->
+        update(account, { it.replacing(expected, next) != null }) { prefs, stored ->
             require(next.authorization.account == account) { "attempt belongs to another account" }
-            prefs[attemptKey(account)] = WithdrawalCodec.encode(next)
+            prefs[attemptKey(account)] = WithdrawalCodec.encode(checkNotNull(stored.replacing(expected, next)))
             val sales = lag(stored.lagSales)
             if (sales != stored.lagSales) prefs[lagKey(account)] = WithdrawalCodec.encodeLag(sales)
         }
+
+    override suspend fun allowFunding(account: String, attempt: WithdrawalAttempt): Boolean =
+        change(account) { it.allowingFunding(attempt) } != null && isFolderSynced()
+
+    /**
+     * Syncs the folder on every call, since DataStore writes nothing when the record already says what is asked. A
+     * sync can't be interrupted, so it runs in [syncs], one at a time, and a caller that is out of time stops waiting
+     * for it.
+     */
+    private suspend fun isFolderSynced(): Boolean = syncs.async {
+        try {
+            syncFolder(checkNotNull(file().absoluteFile.parentFile))
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }.await()
+
+    override suspend fun letGo(account: String, attempt: WithdrawalAttempt): WithdrawalAttempt? =
+        change(account) { it.lettingGo(attempt) }
+
+    /** Keeps what [next] makes of the record, and returns it. Null when that is null or the write fails. */
+    private suspend fun change(account: String, next: (StoredWithdrawal.Available) -> WithdrawalAttempt?): WithdrawalAttempt? {
+        var changed: WithdrawalAttempt? = null
+        val written = edit { prefs ->
+            changed = next(prefs.stored(account))
+            changed?.let { prefs[attemptKey(account)] = WithdrawalCodec.encode(it) }
+        }
+        return changed.takeIf { written }
+    }
 
     override suspend fun replaceLag(
         account: String,
@@ -257,10 +365,15 @@ internal object WithdrawalCodec {
             row(
                 "sell", sell.from.base58(), hex(sell.swapId), sell.fundingIntentId.toByteArray().toHexString(),
                 sell.quarks, sell.proceedsUsdMicros, sell.heldQuarks, sell.dollarsUsdMicros, sell.state.name,
-                sell.soldUsdMicros ?: NOT_KEPT,
+                sell.soldUsdMicros ?: NOT_KEPT, sell.funding.maySign ?: NOT_KEPT, sell.funding.released,
             )
         }
-        attempt.withdrawal?.let { row("send", hex(it.swapId), it.fundingIntentId.toByteArray().toHexString(), it.sendUsdMicros ?: NOT_KEPT) }
+        attempt.withdrawal?.let {
+            row(
+                "send", hex(it.swapId), it.fundingIntentId.toByteArray().toHexString(), it.sendUsdMicros ?: NOT_KEPT,
+                it.funding.maySign ?: NOT_KEPT, it.funding.released,
+            )
+        }
     }
 
     fun encode(results: List<WithdrawalResult>): String = document {
@@ -312,7 +425,7 @@ internal object WithdrawalCodec {
         val rows = Rows(text)
         val started = rows.take("started", 1)[0].toLong()
         val authorization = rows.authorization()
-        val sells = rows.all("sell", 8..9).map {
+        val sells = rows.all("sell", 8..11).map {
             WithdrawalSellRecord(
                 from = Mint(it[0]),
                 swapId = SwapId(bytes(it[1])),
@@ -324,11 +437,12 @@ internal object WithdrawalCodec {
                 state = WithdrawalSellState.valueOf(it[7]),
                 // Eight fields: written before the sale's gross worth was kept.
                 soldUsdMicros = it.getOrNull(8).kept()?.toLong(),
+                funding = funding(it.drop(9)),
             )
         }
-        val send = rows.all("send", 2..3).map {
+        val send = rows.all("send", 2..5).map {
             // Two fields: written before the send could be less than the approved one.
-            WithdrawalSendRecord(SwapId(bytes(it[0])), bytes(it[1]), it.getOrNull(2).kept()?.toLong())
+            WithdrawalSendRecord(SwapId(bytes(it[0])), bytes(it[1]), it.getOrNull(2).kept()?.toLong(), funding(it.drop(3)))
         }
         rows.done()
         require(send.size <= 1) { "more than one send" }
@@ -336,6 +450,13 @@ internal object WithdrawalCodec {
             "sells don't match the authorization"
         }
         return WithdrawalAttempt(started, authorization, sells, send.singleOrNull())
+    }
+
+    /** Whether funding may be signed, then whether the swap was let go; neither on a row written before they were kept. */
+    private fun funding(fields: List<String>): WithdrawalSwapFunding {
+        if (fields.isEmpty()) return WithdrawalSwapFunding()
+        require(fields.size == 2) { "a swap's funding is cut short" }
+        return WithdrawalSwapFunding(fields[0].kept()?.toBooleanStrict(), fields[1].toBooleanStrict())
     }
 
     fun results(text: String): List<WithdrawalResult> {
