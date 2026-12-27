@@ -83,6 +83,7 @@ class TokenInfoViewModelChartLoadTest {
     fun `opening a second mint with the same market cap loads its chart`() =
         runTest(mainCoroutineRule.dispatcher) {
             val vm = TokenInfoViewModel(
+                withdrawEntry = kotlinx.coroutines.flow.flowOf(com.flipcash.app.tokens.WithdrawEntry.Open),
                 accountController = accountController,
                 tokenCoordinator = tokenCoordinator,
                 exchange = exchange,

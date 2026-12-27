@@ -1,12 +1,15 @@
-package com.flipcash.app.balance.internal
+package com.flipcash.shared.payments.withdrawal
+
+import com.flipcash.app.tokens.WithdrawEntry
 
 import com.flipcash.app.tokens.Rational
-import com.flipcash.shared.payments.withdrawal.EligibleHoldings
-import com.flipcash.shared.payments.withdrawal.SellPricing
-import com.flipcash.shared.payments.withdrawal.WithdrawalAvailability
-import com.flipcash.shared.payments.withdrawal.WithdrawalFundingInputs
-import com.flipcash.shared.payments.withdrawal.WithdrawalHolding
 import com.getcode.opencode.model.financial.CurrencyCode
+import io.mockk.every
+import io.mockk.mockk
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
@@ -104,5 +107,25 @@ class WithdrawEntryOfTest {
     fun `a balance that could not be priced is set aside while mixed withdrawals are paused`() {
         // Paused, only Dollars can be withdrawn, so the unpriced one cannot be the shortfall.
         assertEquals(WithdrawEntry.NothingToWithdraw, withdrawEntryOf(held(0, unpriced = listOf("jeffy")), paused))
+    }
+
+    @Test
+    fun `a kept attempt blocks both entry points until it clears even below the fee`() = runTest {
+        val pending = MutableStateFlow<UnresolvedWithdrawal?>(null)
+        val submission = mockk<WithdrawSubmission> {
+            every { unresolved } returns pending
+            every { availability() } returns all
+        }
+        val inputs = held(100_000)
+        val funding = mockk<WithdrawalFunding> {
+            every { observe(any()) } returns flowOf(inputs)
+            every { observeEligibleHoldings(any()) } returns flowOf(EligibleHoldings.Some)
+        }
+        val entry = observeWithdrawEntry(funding, submission)
+        pending.value = UnresolvedWithdrawal("owner", null, 0L)
+        assertEquals(WithdrawEntry.Processing, entry.first())
+        assertEquals(false, entry.first().enabled)
+        pending.value = null
+        assertEquals(WithdrawEntry.BelowFee("$0.25"), entry.first())
     }
 }

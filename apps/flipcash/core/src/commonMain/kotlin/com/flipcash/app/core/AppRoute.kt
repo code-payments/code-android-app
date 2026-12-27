@@ -31,6 +31,7 @@ import com.flipcash.app.core.verification.VerificationResult
 import com.flipcash.app.core.verification.VerificationStep
 import com.flipcash.app.core.withdrawal.WithdrawalResult
 import com.flipcash.app.core.withdrawal.WithdrawalStep
+import com.flipcash.app.core.withdrawal.isDollarWithdrawal
 import com.getcode.navigation.flow.FlowRoute
 import com.getcode.navigation.flow.FlowRouteWithResult
 import com.getcode.navigation.core.RedactedInLogs
@@ -342,23 +343,16 @@ sealed interface AppRoute : NavKey, Parcelable {
         @Serializable
         data class DepositUsdc(val purpose: DepositUsdcPurpose) : Transfers
 
-        /**
-         * The withdraw flow.
-         *
-         * [preselectedMint] picks the entry step: `null` opens the currency picker (the
-         * "Withdraw Money" tile and the settings entry), Dollars/USDF detours through the
-         * "Withdraw as USDC" intro, and any other currency lands straight on the amount screen.
-         */
+        /** Keep the original mint on restored routes. Both reserve mints enter the same flow as Money. */
         @Serializable
         data class Withdrawal(
             val preselectedMint: Mint? = Mint.usdf,
         ) : Transfers, FlowRouteWithResult<WithdrawalResult> {
             override val initialStack: List<NavKey>
-                get() = when (preselectedMint) {
-                    null -> listOf(WithdrawalStep.SelectToken)
-                    // The flow models USDF→USDC as a USDC withdrawal, so both mints mean the reserve.
-                    Mint.usdf, Mint.usdc -> listOf(WithdrawalStep.UsdcInformational)
-                    else -> listOf(WithdrawalStep.Amount(preselectedMint))
+                get() = if (preselectedMint == null || preselectedMint.isDollarWithdrawal) {
+                    listOf(WithdrawalStep.Dollars)
+                } else {
+                    listOf(WithdrawalStep.Amount(preselectedMint))
                 }
         }
     }

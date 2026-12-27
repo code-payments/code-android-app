@@ -839,9 +839,6 @@
     <!-- What a person with neither a display name nor a handle is called. Matches iOS's ConversationController.fallbackCounterpartName. -->
     <string name="title_unnamedUser">Flipcash User</string>
 
-    <string name="title_withdrawUsdfAsUsdc">Withdraw as USDC</string>
-    <!-- v2 wording of the same screen: the reserve is branded "Dollars" and the chain is named last. -->
-    <string name="description_withdrawDollarsAsUsdc">Your Dollars will be converted 1:1 to USDC on Solana</string>
     <string name="displayName_solanaUsdc">Solana USDC</string>
     <string name="displayName_usdc">USDC</string>
     <string name="displayName_usdf">USDF</string>

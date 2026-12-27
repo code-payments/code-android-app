@@ -9,6 +9,7 @@ import com.flipcash.app.core.dispatchers.TestDispatchers
 import com.flipcash.app.funding.PurchaseMethodController
 import com.flipcash.app.shareable.ShareSheetController
 import com.flipcash.app.tokens.TokenCoordinator
+import com.flipcash.app.tokens.WithdrawEntry
 import com.flipcash.app.core.AppRoute
 import com.flipcash.app.core.tokens.SwapPurpose
 import com.flipcash.shared.transactionhistory.ActivityFeedCoordinator
@@ -62,6 +63,7 @@ class TokenInfoViewModelConvertTest {
     private val analytics = RecordingAnalytics()
     private val balances = MutableStateFlow<List<TokenWithBalance>>(emptyList())
 
+    private val withdrawal = MutableStateFlow<WithdrawEntry>(WithdrawEntry.Open)
     private val other = Mint(ByteArray(32) { 2 }.toList())
 
     private fun held(mint: Mint, usd: Double): TokenWithBalance {
@@ -83,7 +85,7 @@ class TokenInfoViewModelConvertTest {
         every { tokenCoordinator.appreciationForToken(any()) } returns MutableStateFlow(Fiat.Zero)
         coEvery { tokenCoordinator.getHistoricalMarketCapData(any(), any(), any()) } returns
             Result.success(emptyList())
-        listOf(Mint.usdf, other).forEach { mint ->
+        listOf(Mint.usdf, Mint.usdc, other).forEach { mint ->
             val token = mockk<Token>(relaxed = true) { every { address } returns mint }
             every { tokenCoordinator.cachedToken(mint) } returns token
             coEvery { tokenCoordinator.getTokenMetadata(mint) } returns
@@ -98,6 +100,7 @@ class TokenInfoViewModelConvertTest {
 
     private fun TestScope.openToken(mint: Mint): TokenInfoViewModel {
         val vm = TokenInfoViewModel(
+            withdrawEntry = withdrawal,
             accountController = accountController,
             tokenCoordinator = tokenCoordinator,
             exchange = exchange,
@@ -215,5 +218,78 @@ class TokenInfoViewModelConvertTest {
                     .map { TokenInfoEvents.moreOptionPicked(it, other.analytics) },
                 analytics.events,
             )
+        }
+
+    private fun TestScope.tapWithdraw(vm: TokenInfoViewModel) {
+        vm.dispatchEvent(TokenInfoViewModel.Event.OnMore)
+        advanceUntilIdle()
+        val action = BottomBarManager.messages.value.last().actions.single { it.testTag == "more_action_withdraw" }
+        assertTrue(action.enabled)
+        action.onClick()
+        advanceUntilIdle()
+    }
+
+    @Test
+    fun `Dollars More opens Money's withdrawal route`() = runTest(mainCoroutineRule.dispatcher) {
+        val vm = openToken(Mint.usdf)
+        val routes = openedRoutes(vm)
+        tapWithdraw(vm)
+        assertEquals(AppRoute.Transfers.Withdrawal(null), routes.single())
+    }
+
+    @Test
+    fun `USDC More opens Money's withdrawal route`() = runTest(mainCoroutineRule.dispatcher) {
+        val vm = openToken(Mint.usdc)
+        val routes = openedRoutes(vm)
+        tapWithdraw(vm)
+        assertEquals(AppRoute.Transfers.Withdrawal(null), routes.single())
+    }
+
+    @Test
+    fun `another currency keeps its own withdrawal route`() = runTest(mainCoroutineRule.dispatcher) {
+        withdrawal.value = WithdrawEntry.Processing
+        val vm = openToken(other)
+        val routes = openedRoutes(vm)
+        tapWithdraw(vm)
+        assertEquals(AppRoute.Transfers.Withdrawal(other), routes.single())
+    }
+
+    @Test
+    fun `at or below the fee Dollars opens the fee tray without leaving the currency`() =
+        runTest(mainCoroutineRule.dispatcher) {
+            withdrawal.value = WithdrawEntry.BelowFee("$0.25")
+            val vm = openToken(Mint.usdf)
+            val routes = openedRoutes(vm)
+            tapWithdraw(vm)
+            assertTrue(routes.isEmpty())
+            val tray = BottomBarManager.messages.value.last()
+            assertEquals(listOf("withdraw-below-fee-add-money", "withdraw-below-fee-not-now"), tray.actions.map { it.testTag })
+            tray.actions.last().onClick()
+            advanceUntilIdle()
+            assertTrue(routes.isEmpty())
+        }
+
+    @Test
+    fun `a kept withdrawal disables Dollars and blocks a tap from an already open sheet`() =
+        runTest(mainCoroutineRule.dispatcher) {
+            val vm = openToken(Mint.usdf)
+            val routes = openedRoutes(vm)
+            vm.dispatchEvent(TokenInfoViewModel.Event.OnMore)
+            advanceUntilIdle()
+            val action = BottomBarManager.messages.value.last().actions.single { it.testTag == "more_action_withdraw" }
+            withdrawal.value = WithdrawEntry.Processing
+            advanceUntilIdle()
+            action.onClick()
+            advanceUntilIdle()
+            assertTrue(routes.isEmpty())
+            BottomBarManager.clear()
+            vm.dispatchEvent(TokenInfoViewModel.Event.OnMore)
+            advanceUntilIdle()
+            assertFalse(BottomBarManager.messages.value.last().actions.single { it.testTag == "more_action_withdraw" }.enabled)
+            withdrawal.value = WithdrawEntry.Open
+            advanceUntilIdle()
+            BottomBarManager.clear()
+            tapWithdraw(vm)
+            assertEquals(AppRoute.Transfers.Withdrawal(null), routes.single())
         }
 }

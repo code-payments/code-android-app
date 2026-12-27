@@ -15,7 +15,10 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.test.core.app.ApplicationProvider
+import androidx.navigation3.runtime.NavKey
+import com.flipcash.app.core.AppRoute
 import com.flipcash.shared.payments.withdrawal.WithdrawalReceipt
+import com.getcode.solana.keys.Mint
 import com.getcode.manager.BottomBarManager
 import com.getcode.theme.DesignSystem
 import com.getcode.ui.components.bars.BottomBarContainer
@@ -46,9 +49,11 @@ class WithdrawFlowBackTest {
 
     private val opening = MutableStateFlow<FlowOpening>(FlowOpening.Idle)
     private val submitState = MutableStateFlow(SubmitState())
+    private val effects = MutableSharedFlow<SubmitEffect>(extraBufferCapacity = 1)
     private val submit = mockk<WithdrawSubmitModel>(relaxed = true).also {
         every { it.state } returns submitState
-        every { it.effects } returns MutableSharedFlow()
+        every { it.effects } returns effects
+        every { it.onExit() } answers { effects.tryEmit(SubmitEffect.Exit); Unit }
     }
     private val review = mockk<WithdrawReviewModel>(relaxed = true).also {
         every { it.state } returns MutableStateFlow(readyReviewState())
@@ -70,6 +75,9 @@ class WithdrawFlowBackTest {
             clipboardManager = context.getSystemService(ClipboardManager::class.java),
         )
     }
+    private val opener = AppRoute.Token.Info(Mint.usdf)
+    private val stack = mutableListOf<NavKey>(AppRoute.Tabs.Wallet, opener, AppRoute.Transfers.Withdrawal(null))
+    private val exit = WithdrawExit(top = { stack.last() }, pop = { stack.removeAt(stack.lastIndex) })
     private var exits = 0
 
     @Before
@@ -81,9 +89,10 @@ class WithdrawFlowBackTest {
             DesignSystem {
                 Box(Modifier.fillMaxSize()) {
                     WithdrawFlowScreen(
-                        onExit = { exits++ },
+                        onExit = { exits++; exit.leave() },
                         flow = flow,
-                        amountStep = { _, onNext ->
+                        amountStep = { onBack, onNext ->
+                            androidx.activity.compose.BackHandler(onBack = onBack)
                             Text("amount-step", Modifier.clickable { onNext(amount) })
                         },
                         addressStep = { a, onBack, onChange, onProceed ->
@@ -119,6 +128,24 @@ class WithdrawFlowBackTest {
     }
 
     private fun showsAddress() = composeTestRule.onAllNodesWithTag(ADDRESS_FIELD_TAG).fetchSemanticsNodes().isNotEmpty()
+    @Test
+    fun `Back at amount returns to Dollars`() {
+        show()
+        back()
+        assertEquals(opener, stack.last())
+    }
+
+    @Test
+    fun `Done on the receipt returns to Dollars`() {
+        show()
+        toReview()
+        submitState.value = SubmitState(receipt = mockk<WithdrawalReceipt>(relaxed = true))
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("withdraw-receipt-done").performClick()
+        composeTestRule.waitForIdle()
+        assertEquals(opener, stack.last())
+    }
+
     @Test
     fun `Back on the address step returns to the amount`() {
         show()
@@ -190,6 +217,7 @@ class WithdrawFlowBackTest {
         assert(!showsAddress())
         verify(exactly = 0) { flow.close() }
         verify(exactly = 1) { submit.onExit() }
+        assertEquals(opener, stack.last())
     }
 
     @Test

@@ -97,8 +97,6 @@ class WithdrawalViewModelStateTest {
             WithdrawalViewModel.Event.ConfirmWithdrawal,
             WithdrawalViewModel.Event.OnWithdrawalConfirmed,
             WithdrawalViewModel.Event.OnWithdrawSuccessful,
-            WithdrawalViewModel.Event.ProceedWithWithdrawal,
-            WithdrawalViewModel.Event.ProceedWithWithdrawalViaSwapper,
         )
         noOpEvents.forEach { event ->
             assertEquals(state, reduce(event)(state), "Event $event should be no-op")

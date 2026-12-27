@@ -1,5 +1,4 @@
-<!-- Figma "IconArrowRight" (node 9216:19801) — the separator between the two coins on the
-     "Withdraw as USDC" intro. Drawn at 33% white, matching the Figma group opacity. -->
+<!-- IconArrowRight (node 9216:19801) separates the coins in the conversion graphic. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="28dp"
     android:height="28dp"

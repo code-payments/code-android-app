@@ -146,6 +146,24 @@ class WithdrawalExecutorTest {
     }
 
     @Test
+    fun `after restart a different review cannot replace a funded Dollars withdrawal still settling`() = runTest {
+        val first = reviewDollarsOnly()
+        val other = review(3_000_000, toOwner = PublicKey(List(32) { 31 }))
+        transport.withdrawScripts += Submit.Accept(Await.Hang)
+        assertIs<WithdrawalOutcome.Pending>(submit(first))
+        val original = store.attempts.getValue(account)
+        assertEquals(SwapState.FUNDED, transport.swaps.values.single().view.state)
+
+        recreateProcess()
+        val blocked = assertIs<WithdrawalOutcome.Pending>(submit(other, SWIPE + 1))
+
+        assertEquals(SWIPE, blocked.startedAtMillis)
+        assertEquals(original, store.attempts.getValue(account))
+        assertEquals(1, transport.withdrawals.size)
+        assertTrue(transport.sells.isEmpty())
+    }
+
+    @Test
     fun `every sell is priced before the first, each finalises before the next, and Dollars are reread before the send`() = runTest {
         val authorization = reviewMixed()
         transport.events.clear()

@@ -1,41 +1,50 @@
 package com.flipcash.app.tokens.ui
 
 import androidx.lifecycle.viewModelScope
+import com.flipcash.analytics.AddMoneySource
+import com.flipcash.analytics.events.AddMoneyEvents
 import com.flipcash.app.analytics.FlipcashAnalytics
 import com.flipcash.app.core.AppRoute
 import com.flipcash.app.core.data.Loadable
 import com.flipcash.app.core.data.isLoaded
 import com.flipcash.app.core.tokens.SwapPurpose
 import com.flipcash.app.core.ui.forViewer
+import com.flipcash.app.core.withdrawal.isDollarWithdrawal
 import com.flipcash.app.funding.PurchaseMethodController
-
+import com.flipcash.app.funding.bottomBarCardAction
 import com.flipcash.app.shareable.ShareSheetController
 import com.flipcash.app.shareable.Shareable
 import com.flipcash.app.tokens.TokenCoordinator
+import com.flipcash.app.tokens.WithdrawEntry
 import com.flipcash.app.tokens.data.MarketCapPoint
 import com.flipcash.app.tokens.data.Period
+import com.flipcash.app.tokens.moneyDepositRoutes
 import com.flipcash.libs.coroutines.DispatcherProvider
-import com.flipcash.shared.tokens.R
-import com.flipcash.app.funding.bottomBarCardAction
 import com.flipcash.services.controllers.CommunityController
 import com.flipcash.services.models.UserProfile
 import com.flipcash.services.models.chat.ChatMetadata
+import com.flipcash.shared.tokens.R
+import com.flipcash.shared.transactionhistory.ActivityFeedCoordinator
+import com.flipcash.shared.transactionhistory.TransactionListItem
 import com.getcode.manager.BottomBarAction
 import com.getcode.manager.BottomBarManager
 import com.getcode.opencode.controllers.AccountController
 import com.getcode.opencode.exchange.Exchange
 import com.getcode.opencode.model.financial.Fiat
 import com.getcode.opencode.model.financial.LocalFiat
+import com.getcode.opencode.model.financial.Rate
 import com.getcode.opencode.model.financial.Token
 import com.getcode.opencode.model.ui.WindowedRange
 import com.getcode.solana.keys.Mint
 import com.getcode.util.resources.ResourceHelper
 import com.getcode.view.BaseViewModel
-import com.flipcash.shared.transactionhistory.ActivityFeedCoordinator
-import com.flipcash.shared.transactionhistory.TransactionListItem
 import dagger.hilt.android.lifecycle.HiltViewModel
+import javax.inject.Inject
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.filterNotNull
@@ -46,8 +55,7 @@ import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.onEach
-import kotlinx.coroutines.flow.emitAll
-import javax.inject.Inject
+import kotlinx.coroutines.flow.stateIn
 
 @HiltViewModel
 class TokenInfoViewModel @Inject constructor(
@@ -60,6 +68,7 @@ class TokenInfoViewModel @Inject constructor(
     private val feedCoordinator: ActivityFeedCoordinator,
     private val communityController: CommunityController,
     private val analytics: FlipcashAnalytics,
+    withdrawEntry: Flow<@JvmSuppressWildcards WithdrawEntry>,
     dispatchers: DispatcherProvider,
 ) : BaseViewModel<TokenInfoViewModel.State, TokenInfoViewModel.Event>(
     initialState = State(),
@@ -137,12 +146,30 @@ class TokenInfoViewModel @Inject constructor(
         data object OnRankingInfo : Event
         data class OnCommunityChatsLoaded(val chats: List<CommunityChatEntry>) : Event
         data class OnCommunityLeaderLoaded(val leader: UserProfile?) : Event
+        data class PresentMoneyDeposit(val rate: Rate) : Event
         data object PresentDepositOptions: Event
         data class OpenScreen(val screen: AppRoute) : Event
         data object Exit : Event
     }
 
+    // Only Dollars needs the withdrawal balance and the signed-in account's pending attempt.
+    private val dollarsEntry = stateFlow
+        .map { it.mint?.isDollarWithdrawal == true }
+        .distinctUntilChanged()
+        .flatMapLatest { dollars -> if (dollars) withdrawEntry else flowOf(null) }
+        .flowOn(dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
     init {
+        eventFlow
+            .filterIsInstance<Event.PresentMoneyDeposit>()
+            .map { it.rate }
+            .moneyDepositRoutes(purchaseMethodController) {
+                analytics.track(AddMoneyEvents.opened(AddMoneySource.BALANCE))
+            }
+            .onEach { dispatchEvent(Event.OpenScreen(it)) }
+            .launchIn(viewModelScope)
+
         eventFlow
             .filterIsInstance<Event.OnMintProvided>()
             .onEach { event ->
@@ -475,11 +502,9 @@ class TokenInfoViewModel @Inject constructor(
                         testTag = "more_action_withdraw",
                         onClick = {
                             analytics.trackMoreOptionPicked(MoreRow.Withdraw, mint)
-                            dispatchEvent(
-                                Event.OpenScreen(AppRoute.Transfers.Withdrawal(preselectedMint = mint))
-                            )
+                            withdraw(mint)
                         },
-                    )
+                    ).copy(enabled = !mint.isDollarWithdrawal || dollarsEntry.value?.enabled == true)
                     MoreRow.Deposit -> bottomBarCardAction(
                         title = resources.getString(R.string.action_deposit),
                         subtitle = resources.getString(R.string.subtitle_moreDeposit, name),
@@ -497,6 +522,22 @@ class TokenInfoViewModel @Inject constructor(
                         },
                     )
                 }
+            },
+        )
+    }
+
+    private fun withdraw(mint: Mint) {
+        if (!mint.isDollarWithdrawal) {
+            dispatchEvent(Event.OpenScreen(AppRoute.Transfers.Withdrawal(mint)))
+            return
+        }
+
+        // The account may have started a withdrawal since More opened.
+        dollarsEntry.value?.onTap(
+            open = { dispatchEvent(Event.OpenScreen(it)) },
+            belowFee = { fee ->
+                val rate = stateFlow.value.balance.rate
+                showWithdrawBelowFee(resources, fee) { dispatchEvent(Event.PresentMoneyDeposit(rate)) }
             },
         )
     }
@@ -526,6 +567,7 @@ class TokenInfoViewModel @Inject constructor(
                 is Event.OnAppreciationUpdated -> { state -> state.copy(appreciation = event.amount) }
                 is Event.OnTransactionsUpdated -> { state -> state.copy(transactions = event.transactions) }
                 is Event.ExpandDescription -> { state -> state.copy(descriptionExpanded = event.expand) }
+                is Event.PresentMoneyDeposit,
                 is Event.PresentDepositOptions -> { state -> state }
                 is Event.OnHistoricalMarketCapDataUpdated -> { state ->
                     val historicalData = state.historicalMarketCapData.toMutableMap()

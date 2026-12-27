@@ -1,11 +1,22 @@
-package com.flipcash.app.balance.internal
+package com.flipcash.shared.payments.withdrawal
 
-import com.flipcash.shared.payments.withdrawal.EligibleHoldings
-import com.flipcash.shared.payments.withdrawal.WithdrawalAvailability
-import com.flipcash.shared.payments.withdrawal.WithdrawalFundingInputs
-import com.flipcash.shared.payments.withdrawal.WithdrawalMoneyState
-import com.flipcash.shared.payments.withdrawal.WithdrawalMoneyText
-import com.flipcash.shared.payments.withdrawal.moneyState
+import com.flipcash.app.tokens.WithdrawEntry
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+
+/** Recheck eligibility when an attempt starts or settles, even if the balances have not changed. */
+internal fun observeWithdrawEntry(
+    funding: WithdrawalFunding,
+    withdrawals: WithdrawSubmission,
+): Flow<WithdrawEntry> = combine(
+    funding.observe(withdrawals::availability),
+    funding.observeEligibleHoldings(withdrawals::availability),
+    withdrawals.unresolved,
+) { inputs, held, unresolved ->
+    if (unresolved != null) WithdrawEntry.Processing
+    else withdrawEntryOf(inputs, withdrawals.availability(), held)
+}.distinctUntilChanged()
 
 /**
  * What Withdraw does on Money at [inputs] (1.1a, 1.1b). [availability] narrows the balances first, so while

@@ -55,6 +55,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.flipcash.app.cardexpand.CardExpansionController
 import com.flipcash.app.cardexpand.LocalCardExpansion
+import com.flipcash.app.tokens.WithdrawEntry
 import com.flipcash.app.core.AppRoute
 import com.getcode.opencode.model.financial.LocalFiat
 import com.getcode.opencode.model.financial.Rate
@@ -508,7 +509,7 @@ private fun WalletBody(
                             // One withdrawal at a time: inert until the last one has an end.
                             enabled = balanceState.canWithdraw,
                         ) {
-                            dispatchEvent(withdrawEvent(balanceState.withdrawEntry, tokenState.rate))
+                            withdrawEvent(balanceState.withdrawEntry, tokenState.rate)?.let(dispatchEvent)
                         }
                     }
                 }
@@ -609,7 +610,7 @@ private fun MoneyHeader(
                 modifier = Modifier.weight(1f),
                 enabled = canWithdraw,
             ) {
-                dispatchEvent(withdrawEvent(withdrawEntry, rate))
+                withdrawEvent(withdrawEntry, rate)?.let(dispatchEvent)
             }
         }
     }
@@ -710,8 +711,8 @@ private val SEE_MORE_GAP = 16.dp
  * below-the-fee tray when the money that can be withdrawn does not clear the fee. The flow gets no preselected
  * mint: Withdraw is v2's, which reads the balances itself.
  */
-internal fun withdrawEvent(entry: WithdrawEntry, rate: Rate): WalletViewModel.Event = when (entry) {
-    is WithdrawEntry.BelowFee -> WalletViewModel.Event.PresentWithdrawBelowFee(entry.fee, rate)
-    WithdrawEntry.Open, WithdrawEntry.NothingToWithdraw ->
-        WalletViewModel.Event.OpenScreen(AppRoute.Transfers.Withdrawal(preselectedMint = null))
-}
+internal fun withdrawEvent(entry: WithdrawEntry, rate: Rate): WalletViewModel.Event? =
+    entry.onTap(
+        open = { WalletViewModel.Event.OpenScreen(it) },
+        belowFee = { WalletViewModel.Event.PresentWithdrawBelowFee(it, rate) },
+    )

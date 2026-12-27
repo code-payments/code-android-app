@@ -8,8 +8,7 @@ import com.flipcash.app.tokens.TokenCoordinator
 import com.flipcash.app.tokens.WalletRevealCoordinator
 import com.flipcash.shared.payments.withdrawal.UnresolvedWithdrawal
 import com.flipcash.shared.payments.withdrawal.WithdrawalAvailability
-import com.flipcash.shared.payments.withdrawal.EligibleHoldings
-import com.flipcash.shared.payments.withdrawal.WithdrawalFunding
+import com.flipcash.app.tokens.WithdrawEntry
 import com.flipcash.shared.payments.withdrawal.WithdrawSubmission
 import com.flipcash.shared.transactionhistory.ProcessingWithdrawal
 import com.flipcash.shared.transactionhistory.TransactionRouter
@@ -57,6 +56,7 @@ class WalletProcessingWithdrawalTest {
         val amount = Fiat(10.0, CurrencyCode.USD)
         unresolved.value = UnresolvedWithdrawal(account = "owner", amount = amount, startedAtMillis = 5_000L)
         advanceUntilIdle()
+        assertEquals(false, viewModel.stateFlow.value.canWithdraw)
         assertEquals(
             ProcessingWithdrawal(amount, Instant.fromEpochMilliseconds(5_000L)),
             viewModel.stateFlow.value.processingWithdrawal,
@@ -86,7 +86,7 @@ class WalletProcessingWithdrawalTest {
         },
         transactionRouter = TransactionRouter.DetailsOnly,
         withdrawals = submission,
-        funding = mockk<WithdrawalFunding>(relaxed = true) { every { observe(any()) } returns flowOf(null); every { observeEligibleHoldings(any()) } returns flowOf(EligibleHoldings.Unknown) },
+        withdrawEntry = flowOf(WithdrawEntry.Open),
     )
 
     @Test
