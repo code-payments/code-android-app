@@ -496,12 +496,8 @@ class WithdrawalExecutorTest {
     }
 
     /**
-     * Same-approval cap. The shared interrupted_cases vectors (`interrupted-same-amount-would-sell-more`,
-     * `-one-cent-over-what-is-left`, `-twice-over-what-is-left`, `-swipe-again-on-a-review-that-was-new`,
-     * `-new-review-in-turn-same-amount`) plan a second swipe from the balances it finds and refuse it when it would
-     * take more from other currencies than the review showed. Android never plans a second swipe: a swipe on the
-     * same review resumes the attempt and sells only what the review authorised, so the cap holds by construction.
-     * This pins that, with the wallet holding far more of each token than the review saw.
+     * A swipe on the same review resumes the attempt and sells only what the review authorised,
+     * even when the wallet holds far more of each token.
      */
     @Test
     fun `a swipe on the same review again sells the quarks it approved and no more, whatever the wallet holds now`() = runTest {
