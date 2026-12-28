@@ -27,6 +27,24 @@ class WithdrawalAuthorizerTest {
     private suspend fun reviewed(): WithdrawalFundingInputs =
         WithdrawalAuthorizer(transport, InMemoryWithdrawalStore()).review(owner, transport.verifiedRate!!.currency).getOrThrow()
 
+    private suspend fun authorize(reviewed: WithdrawalFundingInputs, amount: Long) =
+        WithdrawalAuthorizer(transport, InMemoryWithdrawalStore()).authorize(owner, reviewed, amount, destination, destinationOwner)
+
+    private fun assertOutdated(what: String, result: Result<WithdrawalAuthorization>) {
+        assertEquals("$what changed since the review", assertIs<WithdrawalError.ReviewOutdated>(result.exceptionOrNull()).message)
+    }
+
+    @Test
+    fun `a card built on more Dollars than are held now is outdated`() = runTest {
+        transport.serverDollars = 5_000_000
+        transport.hold(moony, 10_000_000)
+        val card = reviewed()
+
+        transport.serverDollars = 4_000_000
+
+        assertOutdated("funding", authorize(card, 6_000_000))
+    }
+
     @Test
     fun `a session that is over asks for nothing`() = runTest {
         transport.serverDollars = 10_000_000

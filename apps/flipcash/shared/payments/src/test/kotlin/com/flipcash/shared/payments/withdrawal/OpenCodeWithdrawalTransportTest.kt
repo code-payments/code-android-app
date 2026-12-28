@@ -22,6 +22,7 @@ import com.getcode.opencode.internal.solana.model.SwapId
 import com.getcode.opencode.model.accounts.AccountCluster
 import com.getcode.opencode.model.accounts.AccountInfo
 import com.getcode.opencode.model.accounts.AccountType
+import com.getcode.opencode.model.core.errors.ComputeVerifiedFiatError
 import com.getcode.opencode.model.financial.CurrencyCode
 import com.getcode.opencode.model.financial.Fiat
 import com.getcode.opencode.model.financial.Rate
@@ -55,6 +56,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 import kotlin.time.Clock
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Instant
 
@@ -159,6 +161,51 @@ class OpenCodeWithdrawalTransportTest {
     )
 
     private fun signedNow(): Timestamp = Timestamp.newBuilder().setSeconds(now.epochSeconds).build()
+
+    // region balances come from the owner's own response
+
+    @Test
+    fun `an entry that can't be trusted fails the read instead of being dropped`() = runTest {
+        val good = account(Mint.usdf, 5_000_000L)
+        val untrusted = mapOf(
+            "another authority" to listOf(good.copy(authority = other.authorityPublicKey)),
+            "another owner" to listOf(good.copy(owner = other.authorityPublicKey)),
+            "no source" to listOf(good.copy(balanceSource = AccountInfo.BalanceSource.Unknown)),
+            "negative" to listOf(good.copy(balance = -1L)),
+            "listed twice" to listOf(good, good.copy(balance = 1L)),
+        ) + AccountInfo.ManagementState.entries.filter { it != AccountInfo.ManagementState.Locked }.map { state ->
+            "cached while $state" to
+                listOf(good.copy(balanceSource = AccountInfo.BalanceSource.Cache, managementState = state))
+        }
+        for ((why, accounts) in untrusted) {
+            coEvery { tokenController.fetchPrimaryAccounts(owner) } returns Result.success(accounts)
+            assertIs<WithdrawalTransportError.UnusableAccounts>(transport.holdings(owner).exceptionOrNull(), why)
+        }
+    }
+
+    @Test
+    fun `a cached balance counts only under the server's lock, a blockchain one always`() = runTest {
+        val row = account(Mint.usdf, 5_000_000L)
+        val trusted = listOf(row.copy(balanceSource = AccountInfo.BalanceSource.Cache)) +
+            AccountInfo.ManagementState.entries.map { row.copy(managementState = it) }
+        for (account in trusted) {
+            coEvery { tokenController.fetchPrimaryAccounts(owner) } returns Result.success(listOf(account))
+            val holdings = transport.holdings(owner).getOrThrow()
+            assertEquals(5_000_000L, holdings.dollarsUsdMicros, "${account.balanceSource} ${account.managementState}")
+        }
+    }
+
+    @Test
+    fun `balances that didn't load are a failure, not nothing held`() = runTest {
+        coEvery { tokenController.fetchPrimaryAccounts(owner) } returns Result.failure(IllegalStateException("offline"))
+        assertTrue(transport.holdings(owner).isFailure)
+
+        coEvery { tokenController.fetchPrimaryAccounts(owner) } returns Result.success(listOf(account(Mint.usdf, 1L)))
+        coEvery { tokens.refresh() } returns false
+        assertTrue(transport.holdings(owner).isFailure)
+    }
+
+    // endregion
 
     // region vaults: only what the server tracks, for this owner, at its own address
 
@@ -386,6 +433,27 @@ class OpenCodeWithdrawalTransportTest {
     }
 
     // endregion
+
+    /** The server takes each proof for ten minutes, three fewer than the cache keeps them. */
+    @Test
+    fun `neither proof is signed past ten minutes, however fresh the other is`() = runTest {
+        acceptEverything()
+        val rate = Rate(1.40, CurrencyCode.CAD)
+        for (old in listOf("rate", "reserve")) {
+            for ((what, dispatch) in paying(rate).filterKeys { it.endsWith("sell") }) {
+                val approved = now
+                saveRate(CurrencyCode.CAD, 1.40)
+                saveReserve()
+                onFee = {
+                    now = approved + 10.minutes + 1.milliseconds
+                    if (old == "rate") saveReserve() else saveRate(CurrencyCode.CAD, 1.40)
+                }
+                assertIs<ComputeVerifiedFiatError.StaleRate>(stopped("$what with an old $old", dispatch))
+                now = approved
+            }
+        }
+        verifyNothingMoved()
+    }
 
     // region the last check before the money moves
 
