@@ -20,6 +20,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.flipcash.app.core.tokens.brandedName
 import com.getcode.opencode.model.financial.Token
 import com.getcode.theme.CodeTheme
 import com.getcode.ui.components.FlipcashIcon
@@ -66,7 +67,8 @@ fun TokenSelectionPill(
     ) {
         token?.let {
             TokenIconWithName(
-                token = token,
+                tokenName = token.brandedName(),
+                tokenImage = token.imageUrl,
                 imageSize = imageSize,
                 spacing = CodeTheme.dimens.grid.x1,
                 textStyle = textStyle,

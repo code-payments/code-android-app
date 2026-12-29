@@ -27,6 +27,7 @@ import com.flipcash.services.chat.WrongKeyChats
 import com.flipcash.services.user.UserManager
 import com.flipcash.shared.chat.ChatCoordinator
 import com.flipcash.shared.chat.ChatDraftStore
+import com.flipcash.app.messenger.internal.invites.mention.DefaultMentionInviteServices
 import com.flipcash.shared.chat.FeaturedGroupsStore
 import com.flipcash.shared.chat.GroupRosters
 import com.flipcash.shared.chat.HostLobbies
@@ -98,6 +99,7 @@ internal fun chatViewModel(
     linkCardMemory: LinkCardMemory? = null,
     composerLinkPreview: ComposerLinkPreview? = null,
     pendingDm: AppRoute.Messaging.PendingDm? = null,
+    mentionInviteServices: DefaultMentionInviteServices.Factory? = null,
 ): ChatViewModel = ChatViewModel(
     identifier = identifier,
     chatCoordinator = chatCoordinator,
@@ -140,4 +142,5 @@ internal fun chatViewModel(
     linkCardMemory = linkCardMemory,
     composerLinkPreview = composerLinkPreview,
     pendingDm = pendingDm,
+    mentionInviteServices = mentionInviteServices,
 )

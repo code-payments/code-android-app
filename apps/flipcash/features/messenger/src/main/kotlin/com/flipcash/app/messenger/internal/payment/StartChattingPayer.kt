@@ -15,6 +15,7 @@ import com.flipcash.app.core.AppRoute
 import com.flipcash.app.core.chat.ProfileOrigin
 import com.flipcash.app.funding.PurchaseMethodController
 import com.flipcash.app.tokens.TokenCoordinator
+import com.flipcash.app.tokens.TokenSyncState
 import com.flipcash.features.messenger.R
 import com.flipcash.services.models.TipAction
 import com.flipcash.services.models.TipOrigin
@@ -26,15 +27,22 @@ import com.getcode.manager.BottomBarAction
 import com.getcode.manager.BottomBarManager
 import com.getcode.opencode.exchange.Exchange
 import com.getcode.opencode.exchange.VerifiedFiatCalculator
+import com.getcode.opencode.model.accounts.AccountCluster
 import com.getcode.opencode.model.core.ID
 import com.getcode.opencode.model.core.errors.ComputeVerifiedFiatError
 import com.getcode.opencode.model.core.errors.SubmitIntentError
+import com.getcode.opencode.model.financial.CurrencyCode
 import com.getcode.opencode.model.financial.Fiat
+import com.getcode.opencode.model.financial.Rate
+import com.getcode.opencode.model.financial.minus
 import com.getcode.opencode.model.financial.Token
+import com.getcode.solana.keys.Mint
 import com.getcode.util.resources.ResourceHelper
 import com.getcode.utils.TraceType
 import com.getcode.utils.trace
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
@@ -47,6 +55,12 @@ import kotlin.time.Duration.Companion.seconds
 
 /** How long a payer's method choice waits for the server flags on a cold start. */
 private val ONRAMP_SETTLE_TIMEOUT = 5.seconds
+
+/** How long a confirmed payment waits to read the wallet or the price before giving up unpaid. */
+private val BALANCE_TIMEOUT = 2.seconds
+
+/** How long a confirmed payment waits for fresh rates, or for the wallet's first sync. */
+private val PRICING_TIMEOUT = 10.seconds
 
 /**
  * The money side of paying a recipient's fee to start a chat: the gate before anything is offered,
@@ -127,13 +141,28 @@ internal interface StartChattingPayer {
      *
      * The hold from [claim] (taken here if the caller made none) goes when no transfer was sent or
      * the server refused it. Otherwise it stays until the DM shows, even if the caller is gone.
+     *
+     * [onShortfall] replaces the alert. [consent] requires the account, token, price and
+     * offer to match at submission. Pre-submission failures are safe to retry.
      */
     suspend fun pay(
         recipient: ID,
         fee: Fiat,
         origin: ProfileOrigin,
         onAddMoney: () -> Unit,
+        onShortfall: ((Fiat) -> Unit)? = null,
+        consent: Consent? = null,
     ): Result<ChatId?>
+
+    /** What the sender saw when they confirmed. */
+    class Consent(
+        val owner: ID,
+        val mint: Mint?,
+        val priceHolds: Flow<Boolean>,
+        // The last emission can be stale when the caller resumes.
+        val priceHoldsNow: () -> Boolean,
+        val stillOffered: () -> Boolean,
+    )
 
     /** A payment that was stopped by a check, after the user was told. Not worth a second message. */
     class PaymentBlocked : Exception()
@@ -144,6 +173,12 @@ internal interface StartChattingPayer {
      * Nothing has been shown to the user.
      */
     class PaymentUncertain(val chatId: ChatId?, cause: Throwable) : Exception(cause)
+
+    /** Stopped because what would be paid is no longer what the sender confirmed. */
+    class ConsentChanged : Exception()
+
+    /** A failure before the payment was submitted: nothing was paid. */
+    class NotSubmitted(cause: Throwable? = null) : Exception(cause)
 }
 
 /**
@@ -248,6 +283,37 @@ internal class DefaultStartChattingPayer @Inject constructor(
         fee: Fiat,
         origin: ProfileOrigin,
         onAddMoney: () -> Unit,
+        onShortfall: ((Fiat) -> Unit)?,
+        consent: StartChattingPayer.Consent?,
+    ): Result<ChatId?> {
+        if (consent == null) {
+            return submit(recipient, fee, origin, onAddMoney, onShortfall, consent = null, onSubmit = {})
+        }
+        var submitted = false
+        val result = try {
+            submit(recipient, fee, origin, onAddMoney, onShortfall, consent) { submitted = true }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+        return when (val error = result.exceptionOrNull()) {
+            null,
+            is CancellationException,
+            is StartChattingPayer.PaymentBlocked,
+            is StartChattingPayer.ConsentChanged -> result
+            else -> if (submitted) result else Result.failure(StartChattingPayer.NotSubmitted(error))
+        }
+    }
+
+    private suspend fun submit(
+        recipient: ID,
+        fee: Fiat,
+        origin: ProfileOrigin,
+        onAddMoney: () -> Unit,
+        onShortfall: ((Fiat) -> Unit)?,
+        consent: StartChattingPayer.Consent?,
+        onSubmit: () -> Unit,
     ): Result<ChatId?> {
         // Nothing suspends before the try, so a caller cancelled from here on still settles it.
         val hold = claims.remove(recipient)
@@ -256,8 +322,10 @@ internal class DefaultStartChattingPayer @Inject constructor(
         var entered = false
         var result: Result<ChatId?>? = null
         try {
-            return payHeld(hold, fee, origin, onAddMoney, onTransferStart = { entered = true })
-                .also { result = it }
+            return payHeld(hold, fee, origin, onAddMoney, onShortfall, consent) {
+                entered = true
+                onSubmit()
+            }.also { result = it }
         } finally {
             val cause = result?.exceptionOrNull()
             when {
@@ -278,6 +346,8 @@ internal class DefaultStartChattingPayer @Inject constructor(
         fee: Fiat,
         origin: ProfileOrigin,
         onAddMoney: () -> Unit,
+        onShortfall: ((Fiat) -> Unit)?,
+        consent: StartChattingPayer.Consent?,
         onTransferStart: () -> Unit,
     ): Result<ChatId?> {
         val recipient = hold.recipient
@@ -287,15 +357,33 @@ internal class DefaultStartChattingPayer @Inject constructor(
             ?: return Result.failure(IllegalStateException("no account"))
         // The DM this payment opens, fixed to the account that claimed it.
         val dm = tipPaymentDelegate.startChatDm(hold)
-        val token = observeSelectedToken().first()
+        if (consent != null && userManager.accountId != consent.owner) {
+            return Result.failure(StartChattingPayer.ConsentChanged())
+        }
+        val token = if (consent == null) {
+            observeSelectedToken().first()
+        } else {
+            confirmedToken(consent, owner, fee, onAddMoney, onShortfall)
+                .getOrElse { return Result.failure(it) }
+        }
         val rate = exchange.preferredRate
         val balance = tokenCoordinator.balanceForToken(token)
 
-        if (fee.valueGreaterThan(balance.convertingTo(rate))) {
-            presentInsufficientBalance(onAddMoney)
+        // A fee can be priced in another currency than the preferred one (no rate when it was
+        // localized), and amounts only compare within one.
+        val priced = fee.pricedIn(rate) ?: return Result.failure(StartChattingPayer.NotSubmitted())
+        val spendable = balance.convertingTo(rate)
+        if (priced.valueGreaterThan(spendable)) {
+            if (onShortfall != null) onShortfall(priced - spendable) else presentInsufficientBalance(onAddMoney)
             return Result.failure(StartChattingPayer.PaymentBlocked())
         }
-        if (tipPaymentDelegate.exceedsSendLimit(fee)) {
+        // USD and the preferred currency price as they are; a third currency is restated first.
+        val charged = if (fee.currencyCode == CurrencyCode.USD || fee.currencyCode == rate.currency) {
+            fee
+        } else {
+            priced.roundedUp()
+        }
+        if (tipPaymentDelegate.exceedsSendLimit(charged)) {
             BottomBarManager.showAlert(
                 resources.getString(R.string.error_title_sendLimitReached),
                 resources.getString(R.string.error_description_sendLimitReached),
@@ -303,12 +391,17 @@ internal class DefaultStartChattingPayer @Inject constructor(
             return Result.failure(StartChattingPayer.PaymentBlocked())
         }
 
-        val verifiedFiat = verifiedFiatCalculator.compute(
-            amount = fee,
-            token = token,
-            balance = balance,
-            rate = rate,
-        ).getOrElse { error ->
+        val price = suspend {
+            verifiedFiatCalculator.compute(amount = charged, token = token, balance = balance, rate = rate)
+        }
+        // Fresh rates can be awaited from a stream that never answers; a confirmed swipe gives up.
+        val computed = if (consent == null) {
+            price()
+        } else {
+            withTimeoutOrNull(PRICING_TIMEOUT) { price() }
+                ?: return Result.failure(StartChattingPayer.NotSubmitted())
+        }
+        val verifiedFiat = computed.getOrElse { error ->
             val (title, message) = when (error) {
                 is ComputeVerifiedFiatError.AmountBelowMinimum ->
                     R.string.error_title_amountTooSmall to R.string.error_description_amountTooSmall
@@ -323,6 +416,7 @@ internal class DefaultStartChattingPayer @Inject constructor(
         // A USDF price can come back without its proof, which the transfer refuses. Stopped here,
         // like any other price that can't be used, so nothing counts as sent and the hold goes.
         if (verifiedFiat.verifiedState == null) {
+            if (consent != null) return Result.failure(StartChattingPayer.NotSubmitted())
             BottomBarManager.showAlert(
                 title = resources.getString(R.string.error_title_staleRates),
                 message = resources.getString(R.string.error_description_staleRates),
@@ -331,26 +425,41 @@ internal class DefaultStartChattingPayer @Inject constructor(
         }
 
         val action = if (origin == ProfileOrigin.Scan) TipAction.TIP else TipAction.SEND
-        // True only once the transfer is about to be sent; until then a failure moved no money.
+        val source = owner.withTimelockForToken(token)
+        // FLIPCARD on the wire for every opener: the server is known to accept SEND with it, and
+        // CHAT on an opening payment is unconfirmed.
+        val wireOrigin = TipOrigin.TIPCARD
         var entered = false
-        val result = tipPaymentDelegate.send(
-            userId = recipient,
-            verifiedFiat = verifiedFiat,
-            token = token,
-            source = owner.withTimelockForToken(token),
-            // FLIPCARD on the wire for every opener: the server is known to accept SEND with it, and
-            // CHAT on an opening payment is unconfirmed.
-            origin = TipOrigin.TIPCARD,
-            action = action,
-            // A switch before the id is derived would bind the payment to the new account's DM.
-            expectedChatId = dm,
-            // The recipient lookup is a network wait: an account switch during it stops the transfer.
-            beforeTransfer = { stillOwner() },
-            onTransferStart = {
-                entered = true
-                onTransferStart()
-            },
-        )
+        val markEntered = {
+            entered = true
+            onTransferStart()
+        }
+        val result = if (consent == null) {
+            tipPaymentDelegate.send(
+                recipient, verifiedFiat, token, source, wireOrigin, action,
+                expectedChatId = dm,
+                beforeTransfer = { stillOwner() },
+                onTransferStart = markEntered,
+            )
+        } else {
+            // Reading the token suspends, so the read alone can be a turn old when it returns. The
+            // mark taken before it is compared again in commit, where nothing suspends.
+            var selection: Long? = null
+            tipPaymentDelegate.sendGuarded(
+                recipient, verifiedFiat, token, source, wireOrigin, action,
+                expectedChatId = dm,
+                commit = {
+                    if (!agreedNow(consent, owner, selection)) throw StartChattingPayer.ConsentChanged()
+                    markEntered()
+                },
+            ) {
+                selection = tokenCoordinator.selectionStamp()
+                if (selection == null || !stillAgreed(consent, owner)) {
+                    throw StartChattingPayer.ConsentChanged()
+                }
+            }
+        }
+        if (result.exceptionOrNull() is StartChattingPayer.ConsentChanged) return result
         val sentAmount = verifiedFiat.localFiat.analytics
         val sent = { state: AnalyticsState, amount: Amount, error: String? ->
             when (action) {
@@ -403,6 +512,66 @@ internal class DefaultStartChattingPayer @Inject constructor(
             )
         }
         return result
+    }
+
+    private fun stillOffered(consent: StartChattingPayer.Consent, paying: AccountCluster) =
+        userManager.accountId == consent.owner && userManager.accountCluster == paying && consent.stillOffered()
+
+    private suspend fun stillAgreed(consent: StartChattingPayer.Consent, paying: AccountCluster): Boolean {
+        val tokenAndPrice = withTimeoutOrNull(BALANCE_TIMEOUT) {
+            combine(tokenCoordinator.observeSelectedTokenMint(), consent.priceHolds) { mint, priceHolds ->
+                mint == consent.mint && priceHolds
+            }.first()
+        } == true
+        return tokenAndPrice && stillOffered(consent, paying)
+    }
+
+    // Nothing can suspend between this check and submission.
+    private fun agreedNow(consent: StartChattingPayer.Consent, paying: AccountCluster, selection: Long?) =
+        selection != null && tokenCoordinator.selectionStamp() == selection &&
+            consent.priceHoldsNow() && stillOffered(consent, paying)
+
+    private suspend fun confirmedToken(
+        consent: StartChattingPayer.Consent,
+        paying: AccountCluster,
+        fee: Fiat,
+        onAddMoney: () -> Unit,
+        onShortfall: ((Fiat) -> Unit)?,
+    ): Result<Token> {
+        var balances = withTimeoutOrNull(BALANCE_TIMEOUT) { tokenCoordinator.tokenBalances.first() }
+            ?: return Result.failure(StartChattingPayer.NotSubmitted())
+        // Empty before the first sync is unknown, not zero: fetch it before calling it short.
+        if (!tokenCoordinator.hasBalance() && tokenCoordinator.syncState.value != TokenSyncState.Synced) {
+            val synced = withTimeoutOrNull(PRICING_TIMEOUT) { tokenCoordinator.refresh() } == true
+            if (!synced) return Result.failure(StartChattingPayer.NotSubmitted())
+            balances = withTimeoutOrNull(BALANCE_TIMEOUT) { tokenCoordinator.tokenBalances.first() }
+                ?: return Result.failure(StartChattingPayer.NotSubmitted())
+        }
+        // An empty wallet has no token to select, so waiting for one would never end.
+        if (!tokenCoordinator.hasBalance()) {
+            if (onShortfall != null) {
+                onShortfall(fee.pricedIn(exchange.preferredRate) ?: fee)
+            } else {
+                presentInsufficientBalance(onAddMoney)
+            }
+            return Result.failure(StartChattingPayer.PaymentBlocked())
+        }
+        val token = balances.find { it.token.address == consent.mint }?.token
+        if (token == null || !stillAgreed(consent, paying)) {
+            return Result.failure(StartChattingPayer.ConsentChanged())
+        }
+        return Result.success(token)
+    }
+
+    /** This amount in [rate]'s currency, through USD; null when its currency has no rate. */
+    private fun Fiat.pricedIn(rate: Rate): Fiat? {
+        if (currencyCode == rate.currency) return this
+        val usd = if (currencyCode == CurrencyCode.USD) {
+            this
+        } else {
+            exchange.rateToUsd(currencyCode)?.let { convertingTo(it) } ?: return null
+        }
+        return usd.convertingTo(rate)
     }
 
     private fun presentAddMoney(onAddMoney: () -> Unit, @StringRes message: Int) {

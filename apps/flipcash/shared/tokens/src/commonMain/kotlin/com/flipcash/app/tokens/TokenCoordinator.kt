@@ -152,6 +152,8 @@ class TokenCoordinator @Inject constructor(
     private val cluster = MutableStateFlow<AccountCluster?>(null)
     private val fetchingMints = ConcurrentHashMap<Mint, CompletableDeferred<Result<Unit>>>()
 
+    private val selection = SelectionClock()
+
     /**
      * What this account holds in one mint: its USD [value], and the on-chain [tokenQuarks] behind
      * it where they are known. A launchpad holding's value is those quarks sold down from the
@@ -525,8 +527,11 @@ class TokenCoordinator @Inject constructor(
     suspend fun selectToken(mint: Mint) {
         val token = _state.value.tokens[mint]
         trace(tag = TAG, message = "Token selected: ${token?.symbol ?: mint.base58()}", type = TraceType.User)
-        selectedToken.edit { it[mintPreferenceKey] = mint.base58() }
+        selection.writing { selectedToken.edit { it[mintPreferenceKey] = mint.base58() } }
     }
+
+    /** Equal non-null stamps around a mint read rule out intervening or in-flight writes. */
+    fun selectionStamp(): Long? = selection.stamp()
 
     /**
      * Waits out a login that is still landing, up to [CLUSTER_WAIT].
@@ -591,7 +596,7 @@ class TokenCoordinator @Inject constructor(
         _syncState.value = TokenSyncState.Unknown
         _serverLoads.value = 0
         cluster.value = null
-        selectedToken.edit { it.clear() }
+        selection.writing { selectedToken.edit { it.clear() } }
         dataSource.clear()
 
         trace(tag = TAG, message = "Token coordinator reset complete, cleared $previousTokenCount tokens", type = TraceType.Process)

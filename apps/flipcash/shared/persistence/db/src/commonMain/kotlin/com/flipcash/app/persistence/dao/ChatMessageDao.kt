@@ -534,7 +534,8 @@ interface ChatMessageDao {
         for (entity in entities) upsert(entity)
     }
 
-    @Query("DELETE FROM chat_messages WHERE chat_id_hex = :chatIdHex AND pending_client_id_hex = :clientIdHex")
+    /** Spares a `SENT` row: the server has that message, whatever the request's answer was. */
+    @Query("DELETE FROM chat_messages WHERE chat_id_hex = :chatIdHex AND pending_client_id_hex = :clientIdHex AND status != 'SENT'")
     suspend fun deletePending(chatIdHex: String, clientIdHex: String)
 
     /** Spares `SENT` rows, for the reason given on [confirmPendingMessage]. */
@@ -878,6 +879,9 @@ interface ChatMessageDao {
      * text. Leftovers pair with the remaining unstored messages oldest first, because in-flight
      * sends arrive in send order. That pass can hand the id to any of them, including another
      * device's message, a photo's copy, or an encrypted copy still waiting for its key.
+     *
+     * A row whose client id is in [pairedByEchoOnly] takes no part in that pass: only a copy
+     * echoing the id settles it.
      */
     @Transaction
     suspend fun upsertRescuingPending(
@@ -885,6 +889,7 @@ interface ChatMessageDao {
         selfIdHex: String,
         entities: List<ChatMessageEntity>,
         echoedClientIds: Map<Long, String> = emptyMap(),
+        pairedByEchoOnly: () -> Set<String> = { emptySet() },
     ) {
         val own = entities.filter { it.senderIdHex == selfIdHex }
         val rescued = HashMap<Long, String>()
@@ -904,7 +909,11 @@ interface ChatMessageDao {
         }
 
         // Read after the deletes above, so a row already settled by its id is not paired twice.
-        val pendingRows = getPendingRows(chatIdHex)
+        // Asked after the rows are read, so it covers every row among them.
+        val pendingRows = getPendingRows(chatIdHex).let { rows ->
+            val exact = pairedByEchoOnly()
+            rows.filterNot { it.pendingClientIdHex in exact }
+        }
         val claimants = own
             .filter { it.messageId !in echoedClientIds && it.pendingClientIdHex == null && !exists(chatIdHex, it.messageId) }
             .sortedWith(compareBy<ChatMessageEntity> { it.timestampEpochMs }.thenBy { it.messageId })

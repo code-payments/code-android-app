@@ -29,6 +29,7 @@ import com.flipcash.app.persistence.sources.mediator.ChatMessageRemoteMediator
 import com.flipcash.services.controllers.ChatController
 import com.flipcash.services.controllers.ChatMessagingController
 import com.flipcash.services.models.chat.ChatId
+import com.flipcash.services.models.chat.DeliveryStatus
 import com.flipcash.services.models.chat.ViewMode
 import com.flipcash.services.models.chat.ChatMember
 import com.flipcash.services.models.chat.ChatMessage
@@ -612,6 +613,39 @@ class MessagingDelegate @Inject constructor(
         return send(chatId, withImage, clientMessageId, retryableIfDenied)
     }
 
+    override suspend fun postOnce(chatId: ChatId, content: String, clientMessageId: ClientMessageId): Boolean {
+        val senderId = userManager.accountId ?: return false
+        // An earlier try may have settled since its caller gave up on it.
+        if (isSent(chatId, clientMessageId)) return true
+        val payload = listOf(MessageContent.Text(text = content))
+        var sent = false
+        // Another of this account's messages arriving meanwhile must not pass for this one.
+        messageDataSource.pairByEchoOnly(clientMessageId)
+        try {
+            // Inside the try: a cancellation can land after the row is committed.
+            messageDataSource.insertPending(chatId, payload, senderId, clientMessageId, ordinal = 0)
+            sent = send(chatId, payload, clientMessageId, onlyAs = senderId).isSuccess
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            trace(tag = TAG, message = "Post to $chatId threw", type = TraceType.Error, error = e)
+        } finally {
+            try {
+                if (!sent) withContext(NonCancellable) {
+                    // Spares a row the echo or the answer already confirmed, which then counts as sent.
+                    messageDataSource.discardPending(chatId, clientMessageId)
+                    sent = isSent(chatId, clientMessageId)
+                }
+            } finally {
+                messageDataSource.pairByContentAgain(clientMessageId)
+            }
+        }
+        return sent
+    }
+
+    private suspend fun isSent(chatId: ChatId, clientMessageId: ClientMessageId): Boolean =
+        messageDataSource.getPending(chatId, clientMessageId)?.deliveryStatus == DeliveryStatus.SENT
+
     override suspend fun canSealDm(chatId: ChatId): Boolean = outgoing.canSealDm(chatId)
 
     override suspend fun sendPaymentRequest(chatId: ChatId, requestId: ID): Result<ChatMessage> {
@@ -650,13 +684,18 @@ class MessagingDelegate @Inject constructor(
      * row is failed then too, or it would sit `SENDING` with nothing left to settle it. Only the
      * request is covered: once [confirmPending][ChatMessageDataSource.confirmPending] has run, the
      * row is sent and a later cancellation must not fail it.
+     *
+     * With [onlyAs], nothing is sent unless that account is still signed in as the request leaves,
+     * and nothing is recorded if it has gone by the time the answer arrives.
      */
     private suspend fun send(
         chatId: ChatId,
         payload: List<MessageContent>,
         clientMessageId: ClientMessageId,
         retryableIfDenied: Boolean = false,
+        onlyAs: ID? = null,
     ): Result<ChatMessage> {
+        fun accountGone() = onlyAs != null && userManager.accountId != onlyAs
         val response = try {
             val prepared = outgoing.prepare(chatId, payload, blobSealedFor = payload.previewImageSealedFor(chatId))
                 .getOrElse { cause ->
@@ -664,11 +703,16 @@ class MessagingDelegate @Inject constructor(
                     messageDataSource.failPending(chatId, clientMessageId)
                     return Result.failure(cause)
                 }
+            // The request is signed by whoever is signed in now, and nothing suspends until it is.
+            if (accountGone()) return Result.failure(IllegalStateException("The account changed"))
             messagingController.sendMessage(chatId, prepared.wire, clientMessageId).map(prepared::echo)
         } catch (cancelled: CancellationException) {
             withContext(NonCancellable) { messageDataSource.failPending(chatId, clientMessageId) }
             throw cancelled
         }
+
+        // The next account's store and requests are not this message's.
+        if (accountGone()) return response
 
         return response
             .onSuccess { serverMessage ->
