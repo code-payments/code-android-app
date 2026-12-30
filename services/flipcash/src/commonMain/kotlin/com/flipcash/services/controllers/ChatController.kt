@@ -33,6 +33,7 @@ import com.flipcash.services.models.chat.StoredKeyEnvelope
 import com.flipcash.services.models.chat.ViewerState
 import com.flipcash.services.models.chat.ViewMode
 import com.flipcash.services.repository.ChatRepository
+import com.flipcash.services.user.AccountChanged
 import com.flipcash.services.user.UserManager
 import com.getcode.opencode.model.core.ID
 import javax.inject.Inject
@@ -334,7 +335,13 @@ class ChatController @Inject constructor(
         return repository.getKeyEnvelope(owner, chatId)
     }
 
-    /** Creates an invite link for private group [chatId]; see [ChatRepository.createInvite]. */
+    /**
+     * Creates an invite link for private group [chatId]; see [ChatRepository.createInvite].
+     *
+     * The request is signed by whoever is signed in when it is built. With [onlyAs], it is built
+     * only while that account is the one signed in, and fails with [AccountChanged] otherwise: a
+     * caller that suspended on its way here may have outlived the account it started under.
+     */
     suspend fun createInvite(
         chatId: ChatId,
         token: InviteToken,
@@ -342,9 +349,13 @@ class ChatController @Inject constructor(
         secretEnvelope: InviteSecretEnvelope,
         maxUses: Int = 0,
         expiresAt: Instant? = null,
+        onlyAs: ID? = null,
     ): Result<Invite> {
+        // The id is read on both sides of the key, so the key is the one that id signed in with.
+        if (onlyAs != null && userManager.accountId != onlyAs) return Result.failure(AccountChanged())
         val owner = userManager.accountCluster?.authority?.keyPair
             ?: return Result.failure(Throwable("No account cluster in UserManager"))
+        if (onlyAs != null && userManager.accountId != onlyAs) return Result.failure(AccountChanged())
 
         return repository.createInvite(owner, chatId, token, keyEnvelope, secretEnvelope, maxUses, expiresAt)
     }

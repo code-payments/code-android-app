@@ -251,7 +251,7 @@ class ChatEntityMapper @Inject constructor() {
             lastEditedTs = entity.lastEditedTsEpochMs?.let { Instant.fromEpochMilliseconds(it) },
             reactions = decodeReactions(entity.reactionsJson),
             deliveryStatus = when (entity.status) {
-                MessageStatus.SENDING -> DeliveryStatus.SENDING
+                MessageStatus.SENDING, MessageStatus.SENDING_ONCE -> DeliveryStatus.SENDING
                 MessageStatus.SENT -> DeliveryStatus.SENT
                 MessageStatus.FAILED -> DeliveryStatus.FAILED
                 MessageStatus.DENIED -> DeliveryStatus.DENIED

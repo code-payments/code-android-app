@@ -36,6 +36,7 @@ import com.flipcash.services.models.chat.ViewMode
 import com.flipcash.services.models.UserProfile
 import com.flipcash.services.models.chat.MentionSuggestion
 import com.flipcash.services.repository.ChatRepository
+import com.flipcash.services.user.AccountChanged
 import com.flipcash.services.user.UserManager
 import com.getcode.ed25519kmp.Ed25519
 import com.getcode.opencode.model.accounts.AccountCluster
@@ -478,6 +479,45 @@ class ChatControllerTest {
 
     // endregion
 
+    // region createInvite as one account
+
+    private val inviteToken = InviteToken(ByteArray(32) { 1 })
+    private val keyEnvelope = InviteKeyEnvelope(scheme = 1, nonce = ByteArray(24), ciphertext = ByteArray(48), signature = ByteArray(64))
+    private val secretEnvelope = InviteSecretEnvelope(scheme = 1, nonce = ByteArray(24), ciphertext = ByteArray(48))
+    private val asked = listOf<Byte>(1)
+    private val next = listOf<Byte>(2)
+
+    /**
+     * createInvite asked for as [account] while [signedIn] is read in turn: it goes out [sent]
+     * times, and when it does not go out it says the account changed.
+     */
+    private fun createInviteAs(account: ID?, vararg signedIn: ID, sent: Int) = runTest {
+        stubOwner()
+        every { userManager.accountId } returnsMany signedIn.toList()
+
+        val result = controller.createInvite(ChatId(ByteArray(32)), inviteToken, keyEnvelope, secretEnvelope, onlyAs = account)
+
+        assertEquals(sent, repository.createInviteCalls)
+        if (sent == 0) assertTrue(result.exceptionOrNull() is AccountChanged, "the result was $result")
+    }
+
+    @Test
+    fun `createInvite for an account no longer signed in signs nothing`() = createInviteAs(asked, next, sent = 0)
+
+    // The id is read on both sides of the key: still the asker before, the next account after.
+    @Test
+    fun `createInvite for an account that leaves as its key is read signs nothing`() =
+        createInviteAs(asked, asked, next, sent = 0)
+
+    @Test
+    fun `createInvite for the account still signed in is sent once`() = createInviteAs(asked, asked, sent = 1)
+
+    @Test
+    fun `createInvite without an account to hold it to is sent as whoever is signed in`() =
+        createInviteAs(null, next, sent = 1)
+
+    // endregion
+
     // region helpers
 
     private fun stubMetadata(chatId: ChatId = ChatId(ByteArray(32))) = ChatMetadata(
@@ -521,6 +561,7 @@ private class FakeChatRepository : ChatRepository {
     var getRosterResult: Result<RosterPage> = Result.failure(RuntimeException("not configured"))
     var editChatResult: Result<ChatMetadata> = Result.failure(RuntimeException("not configured"))
     var lastChatId: ChatId? = null
+    var createInviteCalls = 0
     var lastQueryOptions: QueryOptions? = null
     var lastChatType: ChatType? = null
     var lastMuteState: MuteState? = null
@@ -744,7 +785,10 @@ private class FakeChatRepository : ChatRepository {
         secretEnvelope: InviteSecretEnvelope,
         maxUses: Int,
         expiresAt: Instant?,
-    ): Result<Invite> = Result.failure(RuntimeException("not configured"))
+    ): Result<Invite> {
+        createInviteCalls++
+        return Result.failure(RuntimeException("not configured"))
+    }
 
     override suspend fun getInvite(owner: Ed25519.KeyPair?, token: InviteToken): Result<InvitePreview> =
         Result.failure(RuntimeException("not configured"))

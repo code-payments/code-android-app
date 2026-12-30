@@ -107,7 +107,7 @@ class ArchiveFollowTest {
             analytics = mockk(relaxed = true),
             exchange = mockk(relaxed = true),
             archiveStore = archiveStore,
-        )
+        ).apply { pinAccount = pinWithoutDatabase }
     }
 
     private fun TestScope.collectEvents(): List<EventStreamDelegate.Event> {
@@ -301,7 +301,7 @@ class ArchiveFollowTest {
     private fun TestScope.openArchivedGroupHolding(cursor: Long) {
         archived.value = setOf(group)
         coEvery { metadataDataSource.archivedAt(group) } returns 1_000L
-        coEvery { metadataDataSource.getLatestEventSequence(group) } returns cursor
+        coEvery { metadataDataSource.getLatestEventSequence(group, any()) } returns cursor
         openStream()
         startFollowing()
         stateHolder.update { it.copy(activeChat = group) }
@@ -325,7 +325,7 @@ class ArchiveFollowTest {
         // opening page seats the cursor at head, so nothing is left for a delta to fetch.
         archived.value = setOf(group)
         coEvery { metadataDataSource.archivedAt(group) } returns 1_000L
-        coEvery { metadataDataSource.getLatestEventSequence(group) } returns 42L
+        coEvery { metadataDataSource.getLatestEventSequence(group, any()) } returns 42L
         openStream()
         startFollowing()
         delegate.setArchiveVisible(true)
@@ -365,7 +365,7 @@ class ArchiveFollowTest {
     fun `a confirmed follow fetches no catch-up for a group the server has not archived yet`() = runTest {
         // Followed for an archive write still waiting: the server kept streaming the group.
         archived.value = setOf(group)
-        coEvery { metadataDataSource.getLatestEventSequence(group) } returns 42L
+        coEvery { metadataDataSource.getLatestEventSequence(group, any()) } returns 42L
         openStream()
         startFollowing()
         stateHolder.update { it.copy(activeChat = group) }
@@ -381,7 +381,7 @@ class ArchiveFollowTest {
     @Test
     fun `a confirmed follow fetches nothing for an open inbox group`() = runTest {
         // Followed for the Archived screen while an inbox group is open: the stream carried it.
-        coEvery { metadataDataSource.getLatestEventSequence(group) } returns 42L
+        coEvery { metadataDataSource.getLatestEventSequence(group, any()) } returns 42L
         openStream()
         startFollowing()
         delegate.setArchiveVisible(true)

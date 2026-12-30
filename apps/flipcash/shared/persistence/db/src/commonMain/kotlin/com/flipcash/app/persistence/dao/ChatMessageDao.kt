@@ -557,9 +557,9 @@ interface ChatMessageDao {
 
     /**
      * The rows [senderIdHex] has not had confirmed in [chatIdHex] under any of [clientIdHexes]:
-     * `SENDING` or `FAILED`, photos still in `pending_media` included. A server copy that carries
-     * one of these ids is that row's message, so nothing about the row's content or upload state
-     * needs to agree with it.
+     * `SENDING`, `SENDING_ONCE` or `FAILED`, photos still in `pending_media` included. A server
+     * copy that carries one of these ids is that row's message, so nothing about the row's content
+     * or upload state needs to agree with it.
      *
      * `FAILED` is included because a send can land after the device gave up on it: a process
      * killed mid-send has its row swept to `FAILED` at the next launch, and a request that timed
@@ -569,7 +569,8 @@ interface ChatMessageDao {
      */
     @Query("""
         SELECT * FROM chat_messages
-        WHERE chat_id_hex = :chatIdHex AND sender_id_hex = :senderIdHex AND status IN ('SENDING', 'FAILED')
+        WHERE chat_id_hex = :chatIdHex AND sender_id_hex = :senderIdHex
+          AND status IN ('SENDING', 'SENDING_ONCE', 'FAILED')
           AND pending_client_id_hex IN (:clientIdHexes)
     """)
     suspend fun getUnsentByClientIds(
@@ -629,6 +630,40 @@ interface ChatMessageDao {
                 SELECT client_id_hex FROM pending_media WHERE stored_blob_id_hex IS NOT NULL))
     """)
     suspend fun failInterruptedSends()
+
+    /**
+     * [failInterruptedSends], sparing the rows whose client id is in [answering]: sends this
+     * process still has an answer for or is still waiting on, so they are not interrupted.
+     */
+    @Query("""
+        UPDATE chat_messages SET status = 'FAILED'
+        WHERE status = 'SENDING'
+          AND (pending_client_id_hex IS NULL OR (
+                pending_client_id_hex NOT IN (:answering)
+                AND pending_client_id_hex NOT IN (
+                    SELECT client_id_hex FROM pending_media WHERE stored_blob_id_hex IS NOT NULL)))
+    """)
+    suspend fun failInterruptedSendsExcept(answering: List<String>)
+
+    /**
+     * Deletes every row still marked `SENDING_ONCE`, in every chat.
+     *
+     * Such a row belongs to a send posted once, which only the coroutine that issued it settles.
+     * A process that died with the request out, or holding its answer for an account that was not
+     * signed in, leaves the row with nothing alive to settle it. [failInterruptedSends] would offer
+     * a retry, and its caller offers none: the send may have been taken or refused already. So the
+     * row goes. If the server took the message, its copy comes back with the chat's next sync.
+     */
+    @Query("DELETE FROM chat_messages WHERE status = 'SENDING_ONCE'")
+    suspend fun deleteInterruptedOneShots()
+
+    /** [deleteInterruptedOneShots], sparing [answering] as [failInterruptedSendsExcept] does. */
+    @Query("""
+        DELETE FROM chat_messages
+        WHERE status = 'SENDING_ONCE'
+          AND (pending_client_id_hex IS NULL OR pending_client_id_hex NOT IN (:answering))
+    """)
+    suspend fun deleteInterruptedOneShotsExcept(answering: List<String>)
 
     /**
      * Leaves one row per client id per chat, for installs that stored two before [upsert] refused
@@ -827,11 +862,20 @@ interface ChatMessageDao {
      * above it until its own echo; [keepLaterSendsBelow] can't move it, since the row didn't exist
      * yet. It takes one past the sender's latest row instead. A rewrite of the same send, under its
      * client id, doesn't count itself.
+     *
+     * A one-shot written again under its client id, as a post tried again is, has one row. The row
+     * an earlier try left unsent is replaced by this one: [upsert] would otherwise write this one
+     * without the id, a second row nothing settles until the sweep at the next login. A row the
+     * server confirmed is the send's row already, so it is returned and nothing is written.
      */
     @Transaction
     suspend fun insertPending(entity: ChatMessageEntity): ChatMessageEntity {
         val senderIdHex = entity.senderIdHex
         val clientIdHex = entity.pendingClientIdHex
+        if (entity.status == MessageStatus.SENDING_ONCE && clientIdHex != null) {
+            getByClientId(entity.chatIdHex, clientIdHex)?.takeIf { it.status == MessageStatus.SENT }?.let { return it }
+            deletePendingExcept(entity.chatIdHex, clientIdHex, keepMessageId = entity.messageId)
+        }
         val latest = if (senderIdHex != null && clientIdHex != null) {
             latestTimestampFrom(entity.chatIdHex, senderIdHex, clientIdHex)
         } else null
@@ -845,7 +889,8 @@ interface ChatMessageDao {
     /** Moves the unsent row of [clientIdHex] to [timestampMs]; a confirmed row keeps the server's time. */
     @Query(
         "UPDATE chat_messages SET timestamp_epoch_ms = :timestampMs " +
-            "WHERE chat_id_hex = :chatIdHex AND pending_client_id_hex = :clientIdHex AND status IN ('SENDING', 'FAILED')"
+            "WHERE chat_id_hex = :chatIdHex AND pending_client_id_hex = :clientIdHex " +
+            "AND status IN ('SENDING', 'SENDING_ONCE', 'FAILED')"
     )
     suspend fun restampUnsent(chatIdHex: String, clientIdHex: String, timestampMs: Long)
 
@@ -939,8 +984,15 @@ interface ChatMessageDao {
      * Sets the status of the unsent row holding [clientIdHex] and returns how many rows changed. A
      * `SENT` row is left alone: its echo got there before the request's own answer, so the server
      * has the message whatever that answer says. Returns 0 then, and when no row holds the id.
+     *
+     * A `SENDING_ONCE` row is left alone too when [status] is `FAILED` or `SENDING`: failed, the
+     * transcript would offer a retry its send has none for, and `SENDING` is where a retry starts.
      */
-    @Query("UPDATE chat_messages SET status = :status WHERE chat_id_hex = :chatIdHex AND pending_client_id_hex = :clientIdHex AND status != 'SENT'")
+    @Query("""
+        UPDATE chat_messages SET status = :status
+        WHERE chat_id_hex = :chatIdHex AND pending_client_id_hex = :clientIdHex AND status != 'SENT'
+          AND NOT (status = 'SENDING_ONCE' AND :status IN ('SENDING', 'FAILED'))
+    """)
     suspend fun updatePendingStatus(chatIdHex: String, clientIdHex: String, status: MessageStatus): Int
 
     @Query("DELETE FROM chat_messages")

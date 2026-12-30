@@ -37,14 +37,14 @@ class DeltaSyncBatchesTest {
     private var stored = 0L
 
     private val messageDataSource = mockk<ChatMessageDataSource>(relaxed = true).also {
-        coEvery { it.upsert(chat, any()) } answers {
+        coEvery { it.upsert(chat, any(), any()) } answers {
             written += secondArg<List<ChatMessage>>()
             emptySet()
         }
     }
     private val metadataDataSource = mockk<ChatMetadataDataSource>(relaxed = true).also {
-        coEvery { it.getLatestEventSequence(chat) } answers { stored }
-        coEvery { it.applyCatchUp(chat, any(), any()) } answers {
+        coEvery { it.getLatestEventSequence(chat, any()) } answers { stored }
+        coEvery { it.applyCatchUp(chat, any(), any(), any()) } answers {
             val sequence = secondArg<Long>()
             if (sequence > 0) {
                 cursors += sequence
@@ -68,7 +68,7 @@ class DeltaSyncBatchesTest {
         analytics = mockk(relaxed = true),
         exchange = mockk(relaxed = true),
         liveCash = { liveArrivals += it },
-    )
+    ).apply { pinAccount = pinWithoutDatabase }
     private val liveArrivals = mutableListOf<LiveCashArrival>()
 
     private fun message(sequence: Long) = ChatMessage(

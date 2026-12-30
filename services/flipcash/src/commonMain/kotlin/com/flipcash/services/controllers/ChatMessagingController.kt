@@ -16,7 +16,9 @@ import com.flipcash.services.models.chat.ViewMode
 import com.flipcash.services.repository.ChatMessagingRepository
 import com.flipcash.services.repository.DeltaUpdate
 import com.flipcash.services.repository.ReactorsPage
+import com.flipcash.services.user.AccountChanged
 import com.flipcash.services.user.UserManager
+import com.getcode.opencode.model.core.ID
 import kotlinx.coroutines.flow.Flow
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -28,6 +30,20 @@ class ChatMessagingController @Inject constructor(
 ) {
     private fun requireOwner() = userManager.accountCluster?.authority?.keyPair
         ?: throw IllegalStateException("No account cluster in UserManager")
+
+    /**
+     * The key a request is signed with. With [onlyAs], only that account's: [AccountChanged] when
+     * another account, or none, is signed in. A caller that suspended on its way here may have
+     * outlived the account it started under.
+     */
+    private fun requireOwner(onlyAs: ID?) =
+        if (onlyAs == null) {
+            requireOwner()
+        } else {
+            // The id is read on both sides of the key, so the key is the one that id signed in with.
+            if (userManager.accountId != onlyAs) throw AccountChanged()
+            requireOwner().also { if (userManager.accountId != onlyAs) throw AccountChanged() }
+        }
 
     suspend fun getMessage(
         chatId: ChatId,
@@ -81,8 +97,9 @@ class ChatMessagingController @Inject constructor(
         chatId: ChatId,
         content: List<MessageContent>,
         clientMessageId: ClientMessageId,
+        onlyAs: ID? = null,
     ): Result<ChatMessage> {
-        val owner = runCatching { requireOwner() }.getOrElse { return Result.failure(it) }
+        val owner = runCatching { requireOwner(onlyAs) }.getOrElse { return Result.failure(it) }
         return repository.sendMessage(owner, chatId, content, clientMessageId)
     }
 
@@ -182,8 +199,9 @@ class ChatMessagingController @Inject constructor(
         chatId: ChatId,
         pointerType: PointerType,
         messageId: Long,
+        onlyAs: ID? = null,
     ): Result<Unit> {
-        val owner = runCatching { requireOwner() }.getOrElse { return Result.failure(it) }
+        val owner = runCatching { requireOwner(onlyAs) }.getOrElse { return Result.failure(it) }
         return repository.advancePointer(owner, chatId, pointerType, messageId)
     }
 

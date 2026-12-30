@@ -6,7 +6,7 @@ import com.flipcash.services.models.chat.ChatId
 import com.flipcash.shared.chat.ui.detectMentions
 import com.flipcash.shared.chat.ui.detectUrls
 import com.getcode.opencode.model.core.ID
-import com.flipcash.app.messenger.internal.payment.refusedByServer
+import com.flipcash.app.messenger.internal.payment.movedNoMoney
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
@@ -98,6 +98,6 @@ internal object MentionInviteRules {
         is StartChattingPayer.PaymentBlocked,
         is StartChattingPayer.ConsentChanged -> PaymentFailure.Declined
         is StartChattingPayer.NotSubmitted, is ResolveContactError -> PaymentFailure.NotCharged
-        else -> if (error.refusedByServer) PaymentFailure.NotCharged else PaymentFailure.Unknown
+        else -> if (error.movedNoMoney) PaymentFailure.NotCharged else PaymentFailure.Unknown
     }
 }

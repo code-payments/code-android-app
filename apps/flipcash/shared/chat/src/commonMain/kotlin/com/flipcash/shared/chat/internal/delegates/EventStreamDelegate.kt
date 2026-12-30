@@ -185,6 +185,9 @@ class EventStreamDelegate @Inject constructor(
 
     private val sequenceTracker = EventSequenceTracker()
 
+    /** Fixes the account a request is made as. Only a test with no database puts its own here. */
+    internal var pinAccount: (UserManager) -> RequestAccount? = RequestAccount.Companion::pin
+
     // One delta sync in flight per chat; see performDeltaSync.
     private val deltaSyncLock = Any()
     private val deltaSyncs = mutableMapOf<ChatId, Deferred<Boolean>>()
@@ -454,7 +457,7 @@ class EventStreamDelegate @Inject constructor(
                 // triggers the rerun or starts a sync of its own.
                 val again = synchronized(deltaSyncLock) {
                     val short = deltaSyncTargets.remove(chatId)?.let { outcome.cursor < it } ?: false
-                    (short || chatId in deltaSyncReruns).also { if (!it) deltaSyncs.remove(chatId) }
+                    (!outcome.declined && (short || chatId in deltaSyncReruns)).also { if (!it) deltaSyncs.remove(chatId) }
                 }
                 if (!again) return outcome.reachedHead
             }
@@ -473,13 +476,21 @@ class EventStreamDelegate @Inject constructor(
      * @property reachedHead whether the sync reached the server's head.
      * @property cursor the applied cursor the sync left: the head when it got there, else the
      *   last checkpoint it wrote.
+     * @property declined whether the sync never asked: the account signing in has no database open
+     *   yet. Asking again at once would find the same, so it is left to the next sync.
      */
-    private class DeltaSyncOutcome(val reachedHead: Boolean, val cursor: Long)
+    private class DeltaSyncOutcome(val reachedHead: Boolean, val cursor: Long, val declined: Boolean = false)
 
     private suspend fun deltaSync(chatId: ChatId): DeltaSyncOutcome {
         // Before the read: a clear that lands while this runs makes the head it reaches unheld.
         val headGeneration = stateHolder.heads.currentGeneration
-        val afterSequence = metadataDataSource.getLatestEventSequence(chatId)
+        // The account that signs the request, and its database. Every read and write below goes
+        // there or nowhere: a sync shared from a payment's settlement can outlive the login, and
+        // its answer must not be stored for the account that signed in next.
+        val account = pinAccount(userManager) ?: return declinedDeltaSync(chatId)
+        val afterSequence = metadataDataSource.getLatestEventSequence(chatId, account.store)
+        // The read suspended: the request signs as whoever is signed in as it leaves.
+        if (!account.holds()) return droppedDeltaSync(chatId, afterSequence)
         trace(tag = TAG, message = "Delta sync for $chatId from sequence $afterSequence", type = TraceType.Process)
 
         val buffered = mutableListOf<ChatMessage>()
@@ -491,11 +502,17 @@ class EventStreamDelegate @Inject constructor(
         // One write that only moves forward: the cursor, and the newest message only when it is
         // newer than the stored one. See ChatMetadataDao.applyCatchUp.
         suspend fun flush(cursor: Long) {
-            if (buffered.isNotEmpty()) messageDataSource.upsert(chatId, buffered.toList())
+            if (!account.holds()) {
+                buffered.clear()
+                return
+            }
+            val store = account.store
+            if (buffered.isNotEmpty()) messageDataSource.upsert(chatId, buffered.toList(), store)
             metadataDataSource.applyCatchUp(
                 chatId,
                 if (cursor > afterSequence) cursor else 0L,
                 buffered.maxByOrNull { it.messageId },
+                store,
             )
             applied += buffered.size
             buffered.clear()
@@ -527,6 +544,7 @@ class EventStreamDelegate @Inject constructor(
         if (completed && failure == null && latest != null) {
             val reached = maxOf(latest, checkpoint)
             flush(reached)
+            if (!account.holds()) return droppedDeltaSync(chatId, afterSequence)
             sequenceTracker.resetTo(chatId, latest)
             stateHolder.heads.record(chatId, latest, headGeneration)
             trace(tag = TAG, message = "Delta sync complete: $applied messages, sequence $latest", type = TraceType.Process)
@@ -536,6 +554,7 @@ class EventStreamDelegate @Inject constructor(
         // Every batch received before the stream stopped was whole; keep them, and resume from
         // their checkpoint rather than the head they never reached.
         flush(checkpoint)
+        if (!account.holds()) return droppedDeltaSync(chatId, afterSequence)
         val error = failure
         when {
             error is GetDeltaError.ResetRequired -> {
@@ -551,6 +570,22 @@ class EventStreamDelegate @Inject constructor(
                 trace(tag = TAG, message = "Delta sync for $chatId stopped at sequence $checkpoint after $applied messages", type = TraceType.Error)
         }
         return DeltaSyncOutcome(reachedHead = false, cursor = checkpoint)
+    }
+
+    /**
+     * A sync whose database was replaced while it ran. What it could not store is dropped, and the
+     * head it reached is not recorded: the trackers belong to the account signed in now. The
+     * account that asked still holds [afterSequence] and asks from it again.
+     */
+    private fun droppedDeltaSync(chatId: ChatId, afterSequence: Long): DeltaSyncOutcome {
+        trace(tag = TAG, message = "Delta sync for $chatId dropped: its account's database was replaced", type = TraceType.Process)
+        return DeltaSyncOutcome(reachedHead = false, cursor = afterSequence)
+    }
+
+    /** A sync that was never made: the signed-in account has no open database to keep its answer in. */
+    private fun declinedDeltaSync(chatId: ChatId): DeltaSyncOutcome {
+        trace(tag = TAG, message = "Delta sync for $chatId not made: its account's database is not open", type = TraceType.Process)
+        return DeltaSyncOutcome(reachedHead = false, cursor = 0L, declined = true)
     }
 
     internal fun clearAll() {

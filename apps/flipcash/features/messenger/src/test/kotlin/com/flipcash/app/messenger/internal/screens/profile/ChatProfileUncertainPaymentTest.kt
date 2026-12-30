@@ -23,6 +23,7 @@ import com.flipcash.services.models.chat.ChatType
 import com.flipcash.shared.chat.internal.ChatIdGenerator
 import com.getcode.opencode.internal.manager.VerifiedState
 import com.flipcash.services.user.UserManager
+import com.getcode.opencode.model.accounts.AccountCluster
 import com.flipcash.shared.chat.ChatCoordinator
 import com.flipcash.shared.payments.TipPaymentDelegate
 import com.getcode.manager.BottomBarManager
@@ -142,8 +143,12 @@ class ChatProfileUncertainPaymentTest {
 
     // The profile watches members too. Signal only the delegate's subscription.
     private val settlementDm = CompletableDeferred<ChatId>()
+    private val cluster = mockk<AccountCluster>(relaxed = true) {
+        every { authorityPublicKey } returns PublicKey(List(32) { 1 })
+        every { withTimelockForToken(any()) } returns this@mockk
+    }
     private val userManager = mockk<UserManager>(relaxed = true) {
-        every { accountCluster } returns mockk(relaxed = true)
+        every { accountCluster } returns cluster
         every { accountId } answers { liveAccount }
     }
     private val tips = TipPaymentDelegate(
