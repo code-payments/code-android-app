@@ -1,20 +1,10 @@
 package com.flipcash.app.tokens
 
 import com.flipcash.app.core.backup.AccessKeyFunding
-import com.flipcash.app.core.dispatchers.TestDispatchers
-import com.flipcash.app.core.lifecycle.AppProcessLifecycle
-import com.flipcash.app.core.storage.PreferencesFiles
 import com.flipcash.app.persistence.FlipcashDatabase
 import com.flipcash.app.persistence.entities.TokenEntity
 import com.flipcash.app.persistence.entities.TokenValuationEntity
 import com.flipcash.app.persistence.init
-import com.flipcash.app.persistence.sources.TokenDataSource
-import com.flipcash.app.persistence.sources.mapper.tokens.EntityToTokenMapper
-import com.flipcash.app.persistence.sources.mapper.tokens.RelationToTokenWithBalanceMapper
-import com.flipcash.app.persistence.sources.mapper.tokens.TokenToEntityMapper
-import com.getcode.opencode.controllers.AccountController
-import com.getcode.opencode.controllers.TokenController
-import com.getcode.opencode.exchange.Exchange
 import com.getcode.opencode.model.accounts.AccountCluster
 import com.getcode.opencode.model.accounts.AccountInfo
 import com.getcode.opencode.model.financial.CurrencyCode
@@ -26,38 +16,22 @@ import com.getcode.opencode.model.financial.Rate
 import com.getcode.opencode.model.financial.Token
 import com.getcode.opencode.model.financial.TokenResult
 import com.getcode.opencode.model.financial.TokenWithBalance
-import com.getcode.opencode.model.financial.usdf
 import com.getcode.solana.keys.Mint
-import com.getcode.utils.network.NetworkConnectivityListener
-import com.getcode.utils.network.NetworkState
-import io.mockk.Runs
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
-import io.mockk.just
 import io.mockk.mockk
-import io.mockk.mockkObject
-import io.mockk.unmockkObject
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
-import org.junit.After
-import org.junit.Before
-import org.junit.Rule
 import org.junit.Test
-import org.junit.rules.TemporaryFolder
-import org.junit.runner.RunWith
-import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
-import java.io.File
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
@@ -71,78 +45,20 @@ import kotlin.test.assertTrue
  *
  * Each test holds one of A's requests open, signs A out, opens B's database, signs B in, then lets
  * the request answer. B's holdings, selected token, sync status and Room rows must read exactly as
- * they did before the answer. The coordinator, the data source and Room are the real ones; only
- * the network is faked.
+ * they did before the answer.
  */
-@RunWith(RobolectricTestRunner::class)
 @OptIn(ExperimentalCoroutinesApi::class)
-class TokenCoordinatorAccountSwitchTest {
+class TokenCoordinatorAccountSwitchTest : TokenCoordinatorTestBase() {
 
-    @get:Rule
-    val tmp = TemporaryFolder()
-
-    private val tokenController: TokenController = mockk(relaxed = true)
-    private val accountController: AccountController = mockk(relaxed = true)
-    private val networkObserver: NetworkConnectivityListener = mockk(relaxed = true)
-    private val exchange: Exchange = mockk(relaxed = true)
-    private val dispatchers = TestDispatchers(TestCoroutineScheduler())
-
-    private val entityToToken = EntityToTokenMapper()
-    private val dataSource = TokenDataSource(
-        TokenToEntityMapper(),
-        entityToToken,
-        RelationToTokenWithBalanceMapper(entityToToken),
-    )
-
-    private val a: AccountCluster = mockk(relaxed = true)
     private val b: AccountCluster = mockk(relaxed = true)
 
-    private val usdf: Token = MintMetadata.usdf
-
-    /** A token only A holds, so a row of it in B's database can only have come from A. */
-    private val coin: Token = usdf.copy(
-        address = Mint(List(32) { 7.toByte() }),
-        name = "Coin",
-        symbol = "COIN",
-    )
-
     private fun dollars(usd: Double) = Fiat(usd, CurrencyCode.USD)
-
-    private fun held(token: Token, usd: Double) = TokenWithBalance(token, dollars(usd), tokenQuarks = 1_000L)
 
     private fun oneDollarOf(token: Token) = LocalFiat(
         underlyingTokenAmount = dollars(1.0),
         nativeAmount = dollars(1.0),
         rate = Rate.oneToOne,
         mint = token.address,
-    )
-
-    @Before
-    fun setUp() {
-        mockkObject(AppProcessLifecycle)
-        every { AppProcessLifecycle.addObserver(any()) } just Runs
-        every { networkObserver.state } returns MutableStateFlow(NetworkState.Default)
-        every { exchange.preferredRate } returns Rate.oneToOne
-        every { exchange.rateToUsd(any()) } returns Rate.oneToOne
-        every { exchange.rateFor(any()) } returns Rate.oneToOne
-        // The first six bytes of the entropy name the database file, so these two must differ there.
-        FlipcashDatabase.init(RuntimeEnvironment.getApplication(), A_ENTROPY)
-    }
-
-    @After
-    fun tearDown() {
-        FlipcashDatabase.closeDb()
-        unmockkObject(AppProcessLifecycle)
-    }
-
-    private fun coordinator() = TokenCoordinator(
-        preferencesFiles = PreferencesFiles { name -> File(tmp.root, "$name.preferences_pb") },
-        tokenController = tokenController,
-        accountController = accountController,
-        networkObserver = networkObserver,
-        exchange = exchange,
-        dataSource = dataSource,
-        dispatchers = dispatchers,
     )
 
     /** One request of A's that the test answers when it chooses. */
@@ -208,6 +124,27 @@ class TokenCoordinatorAccountSwitchTest {
         return syncState.value
     }
 
+    /**
+     * Starts [call] as A and holds A's [request] open while A signs out and B signs in. Then
+     * [answer] reaches A's request and [call] finishes, and B's wallet must read as it did before.
+     * Returns what [call] returned.
+     */
+    private suspend fun <T, R> TestScope.answeredAfterBSignsIn(
+        coordinator: TokenCoordinator,
+        request: Request<T>,
+        answer: T,
+        call: suspend () -> R,
+    ): R {
+        val pending = async { call() }
+        request.sent.await()
+        val bs = coordinator.signAOutAndBIn()
+        request.answer.complete(answer)
+        return pending.await().also {
+            settle()
+            assertEquals(bs, coordinator.wallet())
+        }
+    }
+
     // region P3: a refresh of every account, as the cold preflight of a paid send starts it
 
     @Test
@@ -215,18 +152,13 @@ class TokenCoordinatorAccountSwitchTest {
         val accounts = Request<Result<List<AccountInfo>>>()
         coEvery { tokenController.fetchPrimaryAccounts(a) } coAnswers { accounts.answered() }
         coEvery { tokenController.buildTokenBalances(any(), any()) } returns listOf(held(coin, 50.0), held(usdf, 3.0))
-        val coordinator = coordinator()
-        coordinator.onUserLoggedIn(a)
+        val coordinator = signedInCoordinator()
 
-        val refresh = async { coordinator.refresh() }
-        accounts.sent.await()
-        val bs = coordinator.signAOutAndBIn()
+        val refreshed = answeredAfterBSignsIn(coordinator, accounts, Result.success(listOf(mockk(relaxed = true)))) {
+            coordinator.refresh()
+        }
 
-        accounts.answer.complete(Result.success(listOf(mockk(relaxed = true))))
-
-        assertFalse(refresh.await(), "A's refresh did not refresh the wallet that is now signed in")
-        settle()
-        assertEquals(bs, coordinator.wallet())
+        assertFalse(refreshed, "A's refresh did not refresh the wallet that is now signed in")
         assertEquals(TokenSyncState.Unknown, coordinator.syncStatusOnNextStart())
     }
 
@@ -234,19 +166,14 @@ class TokenCoordinatorAccountSwitchTest {
     fun `a refresh that fails for A after B signed in leaves B's sync status`() = runTest(dispatchers.dispatcher) {
         val accounts = Request<Result<List<AccountInfo>>>()
         coEvery { tokenController.fetchPrimaryAccounts(a) } coAnswers { accounts.answered() }
-        val coordinator = coordinator()
-        coordinator.onUserLoggedIn(a)
+        val coordinator = signedInCoordinator()
 
-        val refresh = async { coordinator.refresh() }
-        accounts.sent.await()
-        val bs = coordinator.signAOutAndBIn()
-
-        accounts.answer.complete(Result.failure(IllegalStateException("offline")))
-
-        assertFalse(refresh.await())
-        settle()
         // Unknown, not Unavailable: nothing has been asked of the server for B yet.
-        assertEquals(bs, coordinator.wallet())
+        val refreshed = answeredAfterBSignsIn(coordinator, accounts, Result.failure(IllegalStateException("offline"))) {
+            coordinator.refresh()
+        }
+
+        assertFalse(refreshed)
     }
 
     @Test
@@ -254,19 +181,14 @@ class TokenCoordinatorAccountSwitchTest {
         dataSource.upsertWithBalances(listOf(held(coin, 50.0)))
         val metadata = Request<Result<List<MintMetadata>>>()
         coEvery { tokenController.getTokenMetadata(any<List<Mint>>()) } coAnswers { metadata.answered() }
-        coEvery { tokenController.fetchPrimaryAccounts(a) } returns Result.failure(IllegalStateException("offline"))
-        val coordinator = coordinator()
-        coordinator.onUserLoggedIn(a)
+        serverIsUnreachable()
+        val coordinator = signedInCoordinator()
 
-        val refresh = async { coordinator.refresh() }
-        metadata.sent.await()
-        val bs = coordinator.signAOutAndBIn()
+        val refreshed = answeredAfterBSignsIn(coordinator, metadata, Result.success(listOf(coin.copy(name = "Coin, renamed")))) {
+            coordinator.refresh()
+        }
 
-        metadata.answer.complete(Result.success(listOf(coin.copy(name = "Coin, renamed"))))
-
-        assertFalse(refresh.await())
-        settle()
-        assertEquals(bs, coordinator.wallet())
+        assertFalse(refreshed)
     }
 
     // endregion
@@ -278,19 +200,12 @@ class TokenCoordinatorAccountSwitchTest {
         // A holds none of the mint in memory, so the debit asks the server for the balance.
         val account = Request<Result<TokenWithBalance>>()
         coEvery { tokenController.fetchTokenAccount(a, Mint.usdf, any()) } coAnswers { account.answered() }
-        val coordinator = coordinator()
-        coordinator.onUserLoggedIn(a)
-
-        val debit = async { coordinator.subtract(usdf, oneDollarOf(usdf)) }
-        account.sent.await()
-        val bs = coordinator.signAOutAndBIn()
+        val coordinator = signedInCoordinator()
 
         // The same mint B holds, with A's balance.
-        account.answer.complete(Result.success(held(usdf, 400.0)))
-
-        debit.await()
-        settle()
-        assertEquals(bs, coordinator.wallet())
+        answeredAfterBSignsIn(coordinator, account, Result.success(held(usdf, 400.0))) {
+            coordinator.subtract(usdf, oneDollarOf(usdf))
+        }
     }
 
     @Test
@@ -299,8 +214,7 @@ class TokenCoordinatorAccountSwitchTest {
         dataSource.upsertWithBalances(listOf(held(usdf, 10.0)))
         val account = Request<Result<TokenWithBalance>>()
         coEvery { tokenController.fetchTokenAccount(a, Mint.usdf, any()) } coAnswers { account.answered() }
-        val coordinator = coordinator()
-        coordinator.onUserLoggedIn(a)
+        val coordinator = signedInCoordinator()
 
         coordinator.subtract(usdf, oneDollarOf(usdf))
         assertEquals(dollars(9.0), coordinator.currentBalance(Mint.usdf))
@@ -318,20 +232,15 @@ class TokenCoordinatorAccountSwitchTest {
     fun `a balance read waiting on A's fetch fails once B has signed in`() = runTest(dispatchers.dispatcher) {
         val account = Request<Result<TokenWithBalance>>()
         coEvery { tokenController.fetchTokenAccount(a, Mint.usdf, any()) } coAnswers { account.answered() }
-        val coordinator = coordinator()
-        coordinator.onUserLoggedIn(a)
+        val coordinator = signedInCoordinator()
 
-        val read = async { runCatching { coordinator.refreshTokenAccountOrThrow(Mint.usdf) } }
-        account.sent.await()
-        val bs = coordinator.signAOutAndBIn()
-
-        account.answer.complete(Result.success(held(usdf, 400.0)))
+        val read = answeredAfterBSignsIn(coordinator, account, Result.success(held(usdf, 400.0))) {
+            runCatching { coordinator.refreshTokenAccountOrThrow(Mint.usdf) }
+        }
 
         // A success here would tell the caller that the balance it reads next is fresh from the
         // server; what it would read is B's, restored from disk.
-        assertTrue(read.await().isFailure)
-        settle()
-        assertEquals(bs, coordinator.wallet())
+        assertTrue(read.isFailure)
     }
 
     @Test
@@ -339,8 +248,7 @@ class TokenCoordinatorAccountSwitchTest {
         val forA = Request<Result<TokenWithBalance>>()
         coEvery { tokenController.fetchTokenAccount(a, Mint.usdf, any()) } coAnswers { forA.answered() }
         coEvery { tokenController.fetchTokenAccount(b, Mint.usdf, any()) } returns Result.success(held(usdf, 8.0))
-        val coordinator = coordinator()
-        coordinator.onUserLoggedIn(a)
+        val coordinator = signedInCoordinator()
 
         val stale = async { coordinator.updateTokenAccount(Mint.usdf) }
         forA.sent.await()
@@ -366,19 +274,14 @@ class TokenCoordinatorAccountSwitchTest {
         coEvery { tokenController.getTokenMetadata(coin.address) } coAnswers { lookup.answered() }
         // A has an account for the mint, which is what makes the coordinator keep the metadata.
         every { accountController.hasAccountFor(coin.address) } returns true
-        val coordinator = coordinator()
-        coordinator.onUserLoggedIn(a)
+        val coordinator = signedInCoordinator()
 
-        val found = async { coordinator.getTokenMetadata(coin.address) }
-        lookup.sent.await()
-        val bs = coordinator.signAOutAndBIn()
-
-        lookup.answer.complete(Result.success(TokenResult(coin, DataSource.Network)))
+        val found = answeredAfterBSignsIn(coordinator, lookup, Result.success(TokenResult(coin, DataSource.Network))) {
+            coordinator.getTokenMetadata(coin.address)
+        }
 
         // The caller still gets what it asked for; only the stores are B's.
-        assertEquals(coin, found.await().getOrThrow().token)
-        settle()
-        assertEquals(bs, coordinator.wallet())
+        assertEquals(coin, found.getOrThrow().token)
     }
 
     // endregion
@@ -387,10 +290,8 @@ class TokenCoordinatorAccountSwitchTest {
 
     @Test
     fun `a refresh answered while A is still signed in is applied, stored and marked synced`() = runTest(dispatchers.dispatcher) {
-        coEvery { tokenController.fetchPrimaryAccounts(a) } returns Result.success(listOf(mockk(relaxed = true)))
-        coEvery { tokenController.buildTokenBalances(any(), any()) } returns listOf(held(coin, 50.0), held(usdf, 3.0))
-        val coordinator = coordinator()
-        coordinator.onUserLoggedIn(a)
+        serverHolds(listOf(mockk(relaxed = true)), listOf(held(coin, 50.0), held(usdf, 3.0)))
+        val coordinator = signedInCoordinator()
 
         assertTrue(coordinator.refresh())
 
@@ -407,8 +308,7 @@ class TokenCoordinatorAccountSwitchTest {
     @Test
     fun `a debit's balance fetch answered while A is still signed in is applied and stored`() = runTest(dispatchers.dispatcher) {
         coEvery { tokenController.fetchTokenAccount(a, Mint.usdf, any()) } returns Result.success(held(usdf, 4.0))
-        val coordinator = coordinator()
-        coordinator.onUserLoggedIn(a)
+        val coordinator = signedInCoordinator()
 
         coordinator.subtract(usdf, oneDollarOf(usdf))
 
@@ -419,65 +319,28 @@ class TokenCoordinatorAccountSwitchTest {
 
     // region R3#7: a funded account the refresh could not read
 
-    /** An account of [token] holding [quarks], as the accounts fetch returns it. */
-    private fun account(token: Token, quarks: Long): AccountInfo = mockk(relaxed = true) {
-        every { mint } returns token.address
-        every { balance } returns quarks
-    }
+    @Test
+    fun `money in an account whose token could not be read leaves the wallet incomplete`() =
+        refreshOf(listOf(account(coin, 5_000L)), emptyList(), unread = true, hasBalance = false)
 
     @Test
-    fun `money in an account whose token could not be read leaves the wallet incomplete`() = runTest(dispatchers.dispatcher) {
-        coEvery { tokenController.fetchPrimaryAccounts(a) } returns Result.success(listOf(account(coin, 5_000L)))
-        // The builder drops an account whose metadata lookup fails.
-        coEvery { tokenController.buildTokenBalances(any(), any()) } returns emptyList()
-        val coordinator = coordinator()
-        coordinator.onUserLoggedIn(a)
-
-        assertTrue(coordinator.refresh())
-
-        assertTrue(coordinator.hasUnreadFunds())
-        assertFalse(coordinator.hasBalance())
-        // What "synced" means is unchanged: the server answered and what could be read was applied.
-        assertEquals(TokenSyncState.Synced, coordinator.syncState.value)
-    }
+    fun `money read beside an account that could not be is still incomplete`() = refreshOf(
+        listOf(account(usdf, 3_000L), account(coin, 5_000L)), listOf(held(usdf, 3.0)), unread = true, hasBalance = true,
+    )
 
     @Test
-    fun `money read beside an account that could not be is still incomplete`() = runTest(dispatchers.dispatcher) {
-        coEvery { tokenController.fetchPrimaryAccounts(a) } returns
-            Result.success(listOf(account(usdf, 3_000L), account(coin, 5_000L)))
-        coEvery { tokenController.buildTokenBalances(any(), any()) } returns listOf(held(usdf, 3.0))
-        val coordinator = coordinator()
-        coordinator.onUserLoggedIn(a)
-
-        assertTrue(coordinator.refresh())
-
-        assertTrue(coordinator.hasUnreadFunds())
-        assertTrue(coordinator.hasBalance())
-    }
-
-    @Test
-    fun `an empty account whose token could not be read is not unread money`() = runTest(dispatchers.dispatcher) {
-        coEvery { tokenController.fetchPrimaryAccounts(a) } returns
-            Result.success(listOf(account(usdf, 3_000L), account(coin, 0L)))
-        coEvery { tokenController.buildTokenBalances(any(), any()) } returns listOf(held(usdf, 3.0))
-        val coordinator = coordinator()
-        coordinator.onUserLoggedIn(a)
-
-        assertTrue(coordinator.refresh())
-
-        assertFalse(coordinator.hasUnreadFunds())
-    }
+    fun `an empty account whose token could not be read is not unread money`() = refreshOf(
+        listOf(account(usdf, 3_000L), account(coin, 0L)), listOf(held(usdf, 3.0)), unread = false, hasBalance = true,
+    )
 
     @Test
     fun `a refresh that reads every funded account clears unread money`() = runTest(dispatchers.dispatcher) {
-        coEvery { tokenController.fetchPrimaryAccounts(a) } returns Result.success(listOf(account(coin, 5_000L)))
-        coEvery { tokenController.buildTokenBalances(any(), any()) } returns emptyList()
-        val coordinator = coordinator()
-        coordinator.onUserLoggedIn(a)
+        serverHolds(listOf(account(coin, 5_000L)), emptyList())
+        val coordinator = signedInCoordinator()
         coordinator.refresh()
         assertTrue(coordinator.hasUnreadFunds())
 
-        coEvery { tokenController.buildTokenBalances(any(), any()) } returns listOf(held(coin, 50.0))
+        serverHolds(listOf(account(coin, 5_000L)), listOf(held(coin, 50.0)))
         assertTrue(coordinator.refresh())
 
         assertFalse(coordinator.hasUnreadFunds())
@@ -486,13 +349,11 @@ class TokenCoordinatorAccountSwitchTest {
 
     @Test
     fun `a refresh that fails leaves unread money as it was found`() = runTest(dispatchers.dispatcher) {
-        coEvery { tokenController.fetchPrimaryAccounts(a) } returns Result.success(listOf(account(coin, 5_000L)))
-        coEvery { tokenController.buildTokenBalances(any(), any()) } returns emptyList()
-        val coordinator = coordinator()
-        coordinator.onUserLoggedIn(a)
+        serverHolds(listOf(account(coin, 5_000L)), emptyList())
+        val coordinator = signedInCoordinator()
         coordinator.refresh()
 
-        coEvery { tokenController.fetchPrimaryAccounts(a) } returns Result.failure(IllegalStateException("offline"))
+        serverIsUnreachable()
         assertFalse(coordinator.refresh())
 
         assertTrue(coordinator.hasUnreadFunds())
@@ -503,26 +364,20 @@ class TokenCoordinatorAccountSwitchTest {
         val accounts = Request<Result<List<AccountInfo>>>()
         coEvery { tokenController.fetchPrimaryAccounts(a) } coAnswers { accounts.answered() }
         coEvery { tokenController.buildTokenBalances(any(), any()) } returns emptyList()
-        val coordinator = coordinator()
-        coordinator.onUserLoggedIn(a)
+        val coordinator = signedInCoordinator()
 
-        val refresh = async { coordinator.refresh() }
-        accounts.sent.await()
-        val bs = coordinator.signAOutAndBIn()
-        accounts.answer.complete(Result.success(listOf(account(coin, 5_000L))))
+        val refreshed = answeredAfterBSignsIn(coordinator, accounts, Result.success(listOf(account(coin, 5_000L)))) {
+            coordinator.refresh()
+        }
 
-        assertFalse(refresh.await())
-        settle()
+        assertFalse(refreshed)
         assertFalse(coordinator.hasUnreadFunds())
-        assertEquals(bs, coordinator.wallet())
     }
 
     @Test
     fun `unread money found for A is gone once A signs out and B signs in`() = runTest(dispatchers.dispatcher) {
-        coEvery { tokenController.fetchPrimaryAccounts(a) } returns Result.success(listOf(account(coin, 5_000L)))
-        coEvery { tokenController.buildTokenBalances(any(), any()) } returns emptyList()
-        val coordinator = coordinator()
-        coordinator.onUserLoggedIn(a)
+        serverHolds(listOf(account(coin, 5_000L)), emptyList())
+        val coordinator = signedInCoordinator()
         coordinator.refresh()
         assertTrue(coordinator.hasUnreadFunds())
 
@@ -577,25 +432,34 @@ class TokenCoordinatorAccountSwitchTest {
 
     /** What the server would give A's sign-in if it were in force: a coin only A holds. */
     private fun serverHoldsACoinForA() {
-        coEvery { tokenController.getTokenMetadata(any<List<Mint>>()) } returns Result.success(emptyList())
-        coEvery { tokenController.fetchPrimaryAccounts(a) } returns Result.success(listOf(account(coin, 5_000L)))
+        serverHolds(listOf(account(coin, 5_000L)), listOf(held(coin, 5.0)))
         coEvery { tokenController.fetchPrimaryAccounts(b) } returns Result.failure(IllegalStateException("offline"))
-        coEvery { tokenController.buildTokenBalances(any(), any()) } returns listOf(held(coin, 5.0))
+    }
+
+    /**
+     * Starts A's sign-in and holds it at its preferences read, where it is not in force yet. It is
+     * let go once [whileHeld] has run, and its result is what [whileHeld] returned.
+     */
+    private suspend fun <T> TestScope.signInAHeldAtPreferencesRead(
+        coordinator: TokenCoordinator,
+        whileHeld: suspend () -> T,
+    ): T {
+        val paused = HeldResumptions(afterwards = dispatchers.dispatcher)
+        val signInA = async(paused, start = CoroutineStart.UNDISPATCHED) { coordinator.onUserLoggedIn(a) }
+        val readAnswered = paused.next()
+        assertNull(coordinator.signedIn())
+
+        return whileHeld().also {
+            paused.release(readAnswered)
+            signInA.await()
+            settle()
+        }
     }
 
     @Test
     fun `A's sign-in held at its preferences read while A signs out and B signs in changes nothing of B's`() = runTest(dispatchers.dispatcher) {
         val coordinator = coordinator()
-        val paused = HeldResumptions(afterwards = dispatchers.dispatcher)
-        val signInA = async(paused, start = CoroutineStart.UNDISPATCHED) { coordinator.onUserLoggedIn(a) }
-        val readAnswered = paused.next()
-        // Held inside the read, so A's sign-in is not in force yet.
-        assertNull(coordinator.signedIn())
-
-        val bs = coordinator.signAOutAndBIn()
-        paused.release(readAnswered)
-        signInA.await()
-        settle()
+        val bs = signInAHeldAtPreferencesRead(coordinator) { coordinator.signAOutAndBIn() }
 
         assertSame(b, coordinator.signedIn())
         assertEquals(bs, coordinator.wallet())
@@ -614,15 +478,7 @@ class TokenCoordinatorAccountSwitchTest {
     @Test
     fun `A's sign-in held at its preferences read while A signs out signs nobody in`() = runTest(dispatchers.dispatcher) {
         val coordinator = coordinator()
-        val paused = HeldResumptions(afterwards = dispatchers.dispatcher)
-        val signInA = async(paused, start = CoroutineStart.UNDISPATCHED) { coordinator.onUserLoggedIn(a) }
-        val readAnswered = paused.next()
-        assertNull(coordinator.signedIn())
-
-        coordinator.reset()
-        paused.release(readAnswered)
-        signInA.await()
-        settle()
+        signInAHeldAtPreferencesRead(coordinator) { coordinator.reset() }
 
         assertNull(coordinator.signedIn())
         serverHoldsACoinForA()
@@ -637,15 +493,7 @@ class TokenCoordinatorAccountSwitchTest {
     @Test
     fun `A's sign-in held at its preferences read while B signs in with no sign-out leaves B signed in`() = runTest(dispatchers.dispatcher) {
         val coordinator = coordinator()
-        val paused = HeldResumptions(afterwards = dispatchers.dispatcher)
-        val signInA = async(paused, start = CoroutineStart.UNDISPATCHED) { coordinator.onUserLoggedIn(a) }
-        val readAnswered = paused.next()
-        assertNull(coordinator.signedIn())
-
-        coordinator.onUserLoggedIn(b)
-        paused.release(readAnswered)
-        signInA.await()
-        settle()
+        signInAHeldAtPreferencesRead(coordinator) { coordinator.onUserLoggedIn(b) }
 
         assertSame(b, coordinator.signedIn())
         serverHoldsACoinForA()
@@ -660,9 +508,4 @@ class TokenCoordinatorAccountSwitchTest {
 
     /** Runs what the coordinator launched on its own scope, which shares this test's scheduler. */
     private fun TestScope.settle() = runCurrent()
-
-    private companion object {
-        const val A_ENTROPY = "a-entropy"
-        const val B_ENTROPY = "b-entropy"
-    }
 }

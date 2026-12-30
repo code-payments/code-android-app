@@ -3,39 +3,19 @@ package com.flipcash.app.tokens
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
-import com.flipcash.app.core.dispatchers.TestDispatchers
-import com.flipcash.app.core.lifecycle.AppProcessLifecycle
-import com.flipcash.app.core.storage.PreferencesFiles
 import com.flipcash.app.persistence.FlipcashDatabase
 import com.flipcash.app.persistence.init
-import com.flipcash.app.persistence.sources.TokenDataSource
-import com.flipcash.app.persistence.sources.mapper.tokens.EntityToTokenMapper
-import com.flipcash.app.persistence.sources.mapper.tokens.RelationToTokenWithBalanceMapper
 import com.flipcash.app.persistence.sources.mapper.tokens.TokenToEntityMapper
-import com.getcode.opencode.controllers.AccountController
-import com.getcode.opencode.controllers.TokenController
-import com.getcode.opencode.exchange.Exchange
-import com.getcode.opencode.model.accounts.AccountCluster
 import com.getcode.opencode.model.accounts.AccountInfo
 import com.getcode.opencode.model.financial.CurrencyCode
 import com.getcode.opencode.model.financial.Fiat
-import com.getcode.opencode.model.financial.MintMetadata
-import com.getcode.opencode.model.financial.Rate
 import com.getcode.opencode.model.financial.Token
 import com.getcode.opencode.model.financial.TokenWithBalance
-import com.getcode.opencode.model.financial.usdf
 import com.getcode.solana.keys.Mint
 import com.getcode.solana.keys.base58
-import com.getcode.utils.network.NetworkConnectivityListener
-import com.getcode.utils.network.NetworkState
-import io.mockk.Runs
 import io.mockk.coEvery
 import io.mockk.every
-import io.mockk.just
-import io.mockk.mockk
-import io.mockk.mockkObject
 import io.mockk.spyk
-import io.mockk.unmockkObject
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -46,21 +26,12 @@ import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.job
-import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
-import org.junit.After
-import org.junit.Before
-import org.junit.Rule
 import org.junit.Test
-import org.junit.rules.TemporaryFolder
-import org.junit.runner.RunWith
-import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
-import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -74,89 +45,10 @@ import kotlin.test.assertTrue
  *
  * A wallet that reads as empty is only known to be empty once a refresh has read every funded
  * account. Each test ends one coordinator and starts the next on the same preferences file and
- * Room database, which is what a cold start of a signed-in account does. The coordinator, the data
- * source, the preferences store and Room are the real ones; only the network is faked.
+ * Room database, which is what a cold start of a signed-in account does.
  */
-@RunWith(RobolectricTestRunner::class)
 @OptIn(ExperimentalCoroutinesApi::class)
-class TokenCoordinatorUnreadFundsRestartTest {
-
-    @get:Rule
-    val tmp = TemporaryFolder()
-
-    private val tokenController: TokenController = mockk(relaxed = true)
-    private val accountController: AccountController = mockk(relaxed = true)
-    private val networkObserver: NetworkConnectivityListener = mockk(relaxed = true)
-    private val exchange: Exchange = mockk(relaxed = true)
-    private val dispatchers = TestDispatchers(TestCoroutineScheduler())
-
-    private val entityToToken = EntityToTokenMapper()
-    private val dataSource = TokenDataSource(
-        TokenToEntityMapper(),
-        entityToToken,
-        RelationToTokenWithBalanceMapper(entityToToken),
-    )
-
-    private val a: AccountCluster = mockk(relaxed = true)
-
-    private val usdf: Token = MintMetadata.usdf
-
-    /** A token whose metadata the balance build cannot read in these tests. */
-    private val coin: Token = usdf.copy(
-        address = Mint(List(32) { 7.toByte() }),
-        name = "Coin",
-        symbol = "COIN",
-    )
-
-    private fun held(token: Token, usd: Double) =
-        TokenWithBalance(token, Fiat(usd, CurrencyCode.USD), tokenQuarks = 1_000L)
-
-    /** An account of [token] holding [quarks], as the accounts fetch returns it. */
-    private fun account(token: Token, quarks: Long): AccountInfo = mockk(relaxed = true) {
-        every { mint } returns token.address
-        every { balance } returns quarks
-    }
-
-    @Before
-    fun setUp() {
-        mockkObject(AppProcessLifecycle)
-        every { AppProcessLifecycle.addObserver(any()) } just Runs
-        every { networkObserver.state } returns MutableStateFlow(NetworkState.Default)
-        every { exchange.preferredRate } returns Rate.oneToOne
-        every { exchange.rateToUsd(any()) } returns Rate.oneToOne
-        every { exchange.rateFor(any()) } returns Rate.oneToOne
-        FlipcashDatabase.init(RuntimeEnvironment.getApplication(), "a-entropy")
-    }
-
-    @After
-    fun tearDown() {
-        FlipcashDatabase.closeDb()
-        unmockkObject(AppProcessLifecycle)
-    }
-
-    private fun coordinator(dataSource: TokenDataSource = this.dataSource) = TokenCoordinator(
-        preferencesFiles = PreferencesFiles { name -> preferencesFile(name) },
-        tokenController = tokenController,
-        accountController = accountController,
-        networkObserver = networkObserver,
-        exchange = exchange,
-        dataSource = dataSource,
-        dispatchers = dispatchers,
-    )
-
-    private fun preferencesFile(name: String) = File(tmp.root, "$name.preferences_pb")
-
-    /** The server holds [accounts], of which the balance build can read [readable]. */
-    private fun serverHolds(accounts: List<AccountInfo>, readable: List<TokenWithBalance>) {
-        coEvery { tokenController.fetchPrimaryAccounts(a) } returns Result.success(accounts)
-        coEvery { tokenController.buildTokenBalances(any(), any()) } returns readable
-        // A start that already holds tokens also asks for their metadata; it has not changed.
-        coEvery { tokenController.getTokenMetadata(any<List<Mint>>()) } returns Result.success(emptyList())
-    }
-
-    private fun serverIsUnreachable() {
-        coEvery { tokenController.fetchPrimaryAccounts(a) } returns Result.failure(IllegalStateException("offline"))
-    }
+class TokenCoordinatorUnreadFundsRestartTest : TokenCoordinatorTestBase() {
 
     /**
      * Ends this coordinator the way the process ending does: its scope stops, which also frees
@@ -170,35 +62,66 @@ class TokenCoordinatorUnreadFundsRestartTest {
 
     /** One start of the app for A that refreshes once, then ends. */
     private suspend fun startRefreshAndEnd(): TokenCoordinator {
-        val coordinator = coordinator()
-        coordinator.onUserLoggedIn(a)
+        val coordinator = signedInCoordinator()
         assertTrue(coordinator.refresh())
         return coordinator.also { it.endProcess() }
     }
 
+    /**
+     * The next start of the app for A, which cannot reach the server, so what the previous start
+     * recorded is all it has. Whether anything is unread is known before any refresh answers (the
+     * payer reads it to decide whether to fetch), and a refresh that fails does not change it.
+     */
+    private suspend fun assertOfflineRestartKnows(unread: Boolean, hasBalance: Boolean = false): TokenCoordinator {
+        serverIsUnreachable()
+        val restarted = signedInCoordinator()
+
+        assertEquals(unread, restarted.hasUnreadFunds())
+        assertEquals(hasBalance, restarted.hasBalance())
+        assertEquals(TokenSyncState.Synced, restarted.syncState.value)
+        assertFalse(restarted.refresh())
+        assertEquals(unread, restarted.hasUnreadFunds())
+        assertEquals(hasBalance, restarted.hasBalance())
+        return restarted
+    }
+
+    /** Closes Room and opens A's database again, as the next start of the process does. */
+    private fun reopenDatabase() {
+        FlipcashDatabase.closeDb()
+        FlipcashDatabase.init(RuntimeEnvironment.getApplication(), A_ENTROPY)
+    }
+
+    /** One start that refreshes against [accounts] and [readable], then a restart that is offline. */
+    private fun restartAfterRefreshOf(accounts: List<AccountInfo>, readable: List<TokenWithBalance>, unread: Boolean) =
+        runTest(dispatchers.dispatcher) {
+            serverHolds(accounts, readable)
+            val first = startRefreshAndEnd()
+            assertEquals(unread, first.hasUnreadFunds())
+            assertEquals(TokenSyncState.Synced, first.syncState.value)
+
+            assertOfflineRestartKnows(unread)
+        }
+
+    /** An account of [token] the build could read, holding nothing. */
+    private fun empty(token: Token) = TokenWithBalance(token, Fiat(0.0, CurrencyCode.USD), tokenQuarks = 0L)
+
     // region an unread funded account, then a restart
 
     @Test
-    fun `unread money is still unread after a restart whose first refresh fails`() = runTest(dispatchers.dispatcher) {
-        serverHolds(accounts = listOf(account(coin, 5_000L)), readable = emptyList())
-        val first = startRefreshAndEnd()
-        assertTrue(first.hasUnreadFunds())
-        assertEquals(TokenSyncState.Synced, first.syncState.value)
+    fun `unread money is still unread after a restart whose first refresh fails`() =
+        restartAfterRefreshOf(listOf(account(coin, 5_000L)), emptyList(), unread = true)
 
-        serverIsUnreachable()
-        val restarted = coordinator()
-        restarted.onUserLoggedIn(a)
+    @Test
+    fun `a wallet a refresh found empty is known to be empty after a restart whose first refresh fails`() =
+        restartAfterRefreshOf(emptyList(), emptyList(), unread = false)
 
-        // Known before any refresh answers: the payer reads this to decide whether to fetch.
-        assertTrue(restarted.hasUnreadFunds())
-        assertFalse(restarted.hasBalance())
-        assertEquals(TokenSyncState.Synced, restarted.syncState.value)
+    @Test
+    fun `an empty account whose token could not be read is not unread money after a restart`() =
+        restartAfterRefreshOf(listOf(account(coin, 0L)), emptyList(), unread = false)
 
-        assertFalse(restarted.refresh())
-
-        assertTrue(restarted.hasUnreadFunds())
-        assertFalse(restarted.hasBalance())
-    }
+    @Test
+    fun `money above the signed range is still unread after a restart whose first refresh fails`() =
+        restartAfterRefreshOf(listOf(account(coin, ABOVE_SIGNED_MAX)), emptyList(), unread = true)
 
     @Test
     fun `unread money is still unread while the first refresh after a restart hangs`() = runTest(dispatchers.dispatcher) {
@@ -211,8 +134,7 @@ class TokenCoordinatorUnreadFundsRestartTest {
             asked.complete(Unit)
             answer.await()
         }
-        val restarted = coordinator()
-        restarted.onUserLoggedIn(a)
+        val restarted = signedInCoordinator()
 
         val refresh = async { restarted.refresh() }
         asked.await()
@@ -239,14 +161,7 @@ class TokenCoordinatorUnreadFundsRestartTest {
         serverHolds(accounts = listOf(account(coin, 0L)), readable = emptyList())
         assertFalse(startRefreshAndEnd().hasUnreadFunds())
 
-        serverIsUnreachable()
-        val restarted = coordinator()
-        restarted.onUserLoggedIn(a)
-
-        assertFalse(restarted.hasUnreadFunds())
-        assertFalse(restarted.refresh())
-        assertFalse(restarted.hasUnreadFunds())
-        assertEquals(TokenSyncState.Synced, restarted.syncState.value)
+        assertOfflineRestartKnows(unread = false)
     }
 
     @Test
@@ -263,10 +178,7 @@ class TokenCoordinatorUnreadFundsRestartTest {
         assertTrue(startRefreshAndEnd().hasUnreadFunds())
 
         serverIsUnreachable()
-        val restarted = coordinator()
-        restarted.onUserLoggedIn(a)
-
-        assertTrue(restarted.hasUnreadFunds())
+        assertTrue(signedInCoordinator().hasUnreadFunds())
     }
 
     @Test
@@ -279,8 +191,7 @@ class TokenCoordinatorUnreadFundsRestartTest {
         store.coroutineContext.job.cancelAndJoin()
 
         serverIsUnreachable()
-        val restarted = coordinator()
-        restarted.onUserLoggedIn(a)
+        val restarted = signedInCoordinator()
 
         assertEquals(TokenSyncState.Synced, restarted.syncState.value)
         assertTrue(restarted.hasUnreadFunds())
@@ -291,12 +202,19 @@ class TokenCoordinatorUnreadFundsRestartTest {
         assertFalse(restarted.hasUnreadFunds())
     }
 
+    @Test
+    fun `an account that has never synced has nothing unread and is not synced`() = runTest(dispatchers.dispatcher) {
+        serverIsUnreachable()
+        val coordinator = signedInCoordinator()
+
+        // Never synced is its own answer, and the payer already fetches before calling it short.
+        assertEquals(TokenSyncState.Unknown, coordinator.syncState.value)
+        assertFalse(coordinator.hasUnreadFunds())
+    }
+
     // endregion
 
     // region two refreshes of one sign-in whose records reach the disk out of order
-
-    /** An account of [token] the build could read, holding nothing. */
-    private fun empty(token: Token) = TokenWithBalance(token, Fiat(0.0, CurrencyCode.USD), tokenQuarks = 0L)
 
     /**
      * Starts a refresh and stops it once its answer is applied in memory, with its record of
@@ -323,8 +241,7 @@ class TokenCoordinatorUnreadFundsRestartTest {
 
     @Test
     fun `a complete refresh recorded after a later incomplete one leaves the money unread after a restart`() = runTest(dispatchers.dispatcher) {
-        val coordinator = coordinator()
-        coordinator.onUserLoggedIn(a)
+        val coordinator = signedInCoordinator()
 
         // The older refresh reads the whole wallet, one empty account, and stops before recording it.
         serverHolds(accounts = listOf(account(usdf, 0L)), readable = listOf(empty(usdf)))
@@ -332,13 +249,13 @@ class TokenCoordinatorUnreadFundsRestartTest {
         val (older, record) = refreshHeldBeforeItsRecord(coordinator, paused)
         assertFalse(coordinator.hasUnreadFunds())
 
-        // The newer one finds a funded account it cannot read, and finishes first.
+        // The newer one finds a funded account it cannot read, and finishes first. The older one is
+        // stopped short of the preference store, so the newer one's record is on disk before the
+        // older one is let go.
         serverHolds(
             accounts = listOf(account(usdf, 0L), account(coin, 5_000L)),
             readable = listOf(empty(usdf)),
         )
-        // The older one is stopped short of the preference store, so the newer one's record is on
-        // disk before the older one is let go.
         val newer = async { coordinator.refresh() }
         assertTrue(withinRealTime("the newer refresh") { newer.await() })
         assertTrue(coordinator.hasUnreadFunds())
@@ -348,21 +265,12 @@ class TokenCoordinatorUnreadFundsRestartTest {
         assertTrue(coordinator.hasUnreadFunds())
         coordinator.endProcess()
 
-        serverIsUnreachable()
-        val restarted = coordinator()
-        restarted.onUserLoggedIn(a)
-
-        assertTrue(restarted.hasUnreadFunds())
-        assertFalse(restarted.refresh())
-        assertTrue(restarted.hasUnreadFunds())
-        assertFalse(restarted.hasBalance())
-        assertEquals(TokenSyncState.Synced, restarted.syncState.value)
+        assertOfflineRestartKnows(unread = true)
     }
 
     @Test
     fun `an incomplete refresh recorded after a later complete one leaves nothing unread after a restart`() = runTest(dispatchers.dispatcher) {
-        val coordinator = coordinator()
-        coordinator.onUserLoggedIn(a)
+        val coordinator = signedInCoordinator()
 
         // The older refresh finds a funded account it cannot read, and stops before recording it.
         serverHolds(
@@ -387,14 +295,7 @@ class TokenCoordinatorUnreadFundsRestartTest {
         assertFalse(coordinator.hasUnreadFunds())
         coordinator.endProcess()
 
-        serverIsUnreachable()
-        val restarted = coordinator()
-        restarted.onUserLoggedIn(a)
-
-        assertFalse(restarted.hasUnreadFunds())
-        assertFalse(restarted.refresh())
-        assertFalse(restarted.hasUnreadFunds())
-        assertEquals(TokenSyncState.Synced, restarted.syncState.value)
+        assertOfflineRestartKnows(unread = false)
     }
 
     // endregion
@@ -452,10 +353,7 @@ class TokenCoordinatorUnreadFundsRestartTest {
         olderReadEveryFundedAccount: Boolean,
     ) = runTest(dispatchers.dispatcher) {
         val held = HeldBeforeRoom()
-        val coordinator = coordinator(
-            TokenDataSource(held.mapper, entityToToken, RelationToTokenWithBalanceMapper(entityToToken)),
-        )
-        coordinator.onUserLoggedIn(a)
+        val coordinator = signedInCoordinator(dataSourceMapping(held.mapper))
 
         val (olderAccount, olderRead) =
             if (olderReadTheSameBalance) account(usdf, 7_000_000L) to sevenDollars else account(usdf, 0L) to empty(usdf)
@@ -488,18 +386,10 @@ class TokenCoordinatorUnreadFundsRestartTest {
 
         // The next start opens the database again and is offline, so Room and the record are all
         // it has: a wallet recorded as read in full must not come back empty.
-        FlipcashDatabase.closeDb()
-        FlipcashDatabase.init(RuntimeEnvironment.getApplication(), "a-entropy")
-        serverIsUnreachable()
-        val restarted = coordinator()
-        restarted.onUserLoggedIn(a)
-
-        assertFalse(restarted.refresh())
-        assertEquals(TokenSyncState.Synced, restarted.syncState.value)
-        assertFalse(restarted.hasUnreadFunds())
+        reopenDatabase()
+        val restarted = assertOfflineRestartKnows(unread = false, hasBalance = true)
         assertEquals(7_000_000L, storedUsdfQuarks())
         assertEquals(7_000_000L, restarted.currentBalance(usdf.address).quarks)
-        assertTrue(restarted.hasBalance())
     }
 
     @Test
@@ -536,11 +426,10 @@ class TokenCoordinatorUnreadFundsRestartTest {
             assertEquals(7_000_000L, storedUsdfQuarks())
 
             // The next start reads fresh metadata for the token it holds, then loses the accounts fetch.
-            val renamed = usdf.copy(name = "Renamed")
             serverIsUnreachable()
-            coEvery { tokenController.getTokenMetadata(any<List<Mint>>()) } returns Result.success(listOf(renamed))
-            val second = coordinator()
-            second.onUserLoggedIn(a)
+            coEvery { tokenController.getTokenMetadata(any<List<Mint>>()) } returns
+                Result.success(listOf(usdf.copy(name = "Renamed")))
+            val second = signedInCoordinator()
             assertFalse(second.refresh())
             second.endProcess()
 
@@ -548,138 +437,40 @@ class TokenCoordinatorUnreadFundsRestartTest {
             assertEquals(7_000_000L, storedUsdfQuarks())
 
             // A restart that cannot reach the server shows the $7 it held, not a wallet found empty.
-            val restarted = coordinator()
-            restarted.onUserLoggedIn(a)
-
-            assertTrue(restarted.hasBalance())
+            val restarted = assertOfflineRestartKnows(unread = false, hasBalance = true)
             assertEquals(7.0, restarted.balanceForToken(usdf).decimalValue)
-            assertFalse(restarted.hasUnreadFunds())
-            assertEquals(TokenSyncState.Synced, restarted.syncState.value)
         }
-
-    // endregion
-
-    // region controls: a wallet known to be empty
-
-    @Test
-    fun `a wallet a refresh found empty is known to be empty after a restart whose first refresh fails`() = runTest(dispatchers.dispatcher) {
-        serverHolds(accounts = emptyList(), readable = emptyList())
-        val first = startRefreshAndEnd()
-        assertFalse(first.hasUnreadFunds())
-
-        serverIsUnreachable()
-        val restarted = coordinator()
-        restarted.onUserLoggedIn(a)
-
-        assertFalse(restarted.hasUnreadFunds())
-        assertFalse(restarted.refresh())
-
-        // Synced, empty and nothing unread: the payer may call this wallet short.
-        assertFalse(restarted.hasUnreadFunds())
-        assertFalse(restarted.hasBalance())
-        assertEquals(TokenSyncState.Synced, restarted.syncState.value)
-    }
-
-    @Test
-    fun `an empty account whose token could not be read is not unread money after a restart`() = runTest(dispatchers.dispatcher) {
-        serverHolds(accounts = listOf(account(coin, 0L)), readable = emptyList())
-        assertFalse(startRefreshAndEnd().hasUnreadFunds())
-
-        serverIsUnreachable()
-        val restarted = coordinator()
-        restarted.onUserLoggedIn(a)
-
-        assertFalse(restarted.hasUnreadFunds())
-        assertEquals(TokenSyncState.Synced, restarted.syncState.value)
-    }
-
-    @Test
-    fun `an account that has never synced has nothing unread and is not synced`() = runTest(dispatchers.dispatcher) {
-        serverIsUnreachable()
-        val coordinator = coordinator()
-        coordinator.onUserLoggedIn(a)
-
-        // Never synced is its own answer, and the payer already fetches before calling it short.
-        assertEquals(TokenSyncState.Unknown, coordinator.syncState.value)
-        assertFalse(coordinator.hasUnreadFunds())
-    }
 
     // endregion
 
     // region balances above Long.MAX_VALUE
 
-    /** The server's balance is unsigned; one above [Long.MAX_VALUE] arrives as a negative [Long]. */
-    private val aboveSignedMax = (Long.MAX_VALUE.toULong() + 5uL).toLong()
-
-    @Test
-    fun `money above the signed range in an account that could not be read is unread`() = runTest(dispatchers.dispatcher) {
-        assertTrue(aboveSignedMax < 0)
-        serverHolds(accounts = listOf(account(coin, aboveSignedMax)), readable = emptyList())
-        val coordinator = coordinator()
-        coordinator.onUserLoggedIn(a)
-
-        assertTrue(coordinator.refresh())
-
-        assertTrue(coordinator.hasUnreadFunds())
-        assertFalse(coordinator.hasBalance())
+    private companion object {
+        /** The server's balance is unsigned; one above [Long.MAX_VALUE] arrives as a negative [Long]. */
+        val ABOVE_SIGNED_MAX = (Long.MAX_VALUE.toULong() + 5uL).toLong()
     }
 
     @Test
-    fun `the largest unsigned balance in an account that could not be read is unread`() = runTest(dispatchers.dispatcher) {
-        serverHolds(accounts = listOf(account(coin, ULong.MAX_VALUE.toLong())), readable = emptyList())
-        val coordinator = coordinator()
-        coordinator.onUserLoggedIn(a)
-
-        assertTrue(coordinator.refresh())
-
-        assertTrue(coordinator.hasUnreadFunds())
+    fun `money above the signed range in an account that could not be read is unread`() {
+        assertTrue(ABOVE_SIGNED_MAX < 0)
+        refreshOf(listOf(account(coin, ABOVE_SIGNED_MAX)), emptyList(), unread = true, hasBalance = false)
     }
 
     @Test
-    fun `money above the signed range is still unread after a restart whose first refresh fails`() = runTest(dispatchers.dispatcher) {
-        serverHolds(accounts = listOf(account(coin, aboveSignedMax)), readable = emptyList())
-        startRefreshAndEnd()
-
-        serverIsUnreachable()
-        val restarted = coordinator()
-        restarted.onUserLoggedIn(a)
-
-        assertTrue(restarted.hasUnreadFunds())
-    }
+    fun `the largest unsigned balance in an account that could not be read is unread`() =
+        refreshOf(listOf(account(coin, ULong.MAX_VALUE.toLong())), emptyList(), unread = true, hasBalance = false)
 
     @Test
-    fun `money above the signed range in an account that was read is not unread`() = runTest(dispatchers.dispatcher) {
-        serverHolds(accounts = listOf(account(coin, aboveSignedMax)), readable = listOf(held(coin, 50.0)))
-        val coordinator = coordinator()
-        coordinator.onUserLoggedIn(a)
-
-        assertTrue(coordinator.refresh())
-
-        assertFalse(coordinator.hasUnreadFunds())
-        assertTrue(coordinator.hasBalance())
-    }
+    fun `money above the signed range in an account that was read is not unread`() =
+        refreshOf(listOf(account(coin, ABOVE_SIGNED_MAX)), listOf(held(coin, 50.0)), unread = false, hasBalance = true)
 
     @Test
-    fun `an ordinary balance in an account that could not be read is unread`() = runTest(dispatchers.dispatcher) {
-        serverHolds(accounts = listOf(account(coin, 5_000L)), readable = emptyList())
-        val coordinator = coordinator()
-        coordinator.onUserLoggedIn(a)
-
-        assertTrue(coordinator.refresh())
-
-        assertTrue(coordinator.hasUnreadFunds())
-    }
+    fun `an ordinary balance in an account that could not be read is unread`() =
+        refreshOf(listOf(account(coin, 5_000L)), emptyList(), unread = true, hasBalance = false)
 
     @Test
-    fun `a zero balance in an account that could not be read is not unread`() = runTest(dispatchers.dispatcher) {
-        serverHolds(accounts = listOf(account(coin, 0L)), readable = emptyList())
-        val coordinator = coordinator()
-        coordinator.onUserLoggedIn(a)
-
-        assertTrue(coordinator.refresh())
-
-        assertFalse(coordinator.hasUnreadFunds())
-    }
+    fun `a zero balance in an account that could not be read is not unread`() =
+        refreshOf(listOf(account(coin, 0L)), emptyList(), unread = false, hasBalance = false)
 
     // endregion
 
@@ -717,17 +508,15 @@ class TokenCoordinatorUnreadFundsRestartTest {
     }
 
     /**
-     * A refresh that fetched an empty USDF account and is held up by its metadata lookup while a
-     * later refresh finds seven dollars and finishes. Then the earlier one is let go.
-     *
-     * Its answer is older than what the wallet shows, however late it comes, so it must leave
-     * memory, Room and the completeness record as the later refresh left them.
+     * A wallet that holds one dollar of USDF, so a refresh has metadata to look up, and then a
+     * refresh that fetched [accounts] and is held up by its metadata lookup. Returns that refresh
+     * and the [CompletableDeferred] that lets it go.
      */
-    @Test
-    fun `an older refresh held up by its metadata lookup does not replace a newer one's balance`() = runTest(dispatchers.dispatcher) {
-        val coordinator = coordinator()
-        coordinator.onUserLoggedIn(a)
-        // A token the wallet already holds, so a refresh has metadata to look up.
+    private suspend fun TestScope.refreshHeldUpByItsMetadataLookup(
+        coordinator: TokenCoordinator,
+        accounts: List<AccountInfo>,
+        readable: List<TokenWithBalance>,
+    ): Pair<Deferred<Boolean>, CompletableDeferred<Unit>> {
         walletIs(listOf(account(usdf, 1_000_000L)), listOf(held(usdf, 1.0)))
         coEvery { tokenController.getTokenMetadata(any<List<Mint>>()) } returns Result.success(emptyList())
         assertTrue(coordinator.refresh())
@@ -736,10 +525,24 @@ class TokenCoordinatorUnreadFundsRestartTest {
         val gate = CompletableDeferred<Unit>()
         firstMetadataLookupWaits(reached, gate)
         val asked = CompletableDeferred<Unit>()
-        walletIs(listOf(account(usdf, 0L)), listOf(empty(usdf)), asked)
+        walletIs(accounts, readable, asked)
         val older = async(Dispatchers.IO) { coordinator.refresh() }
         withinRealTime("the older refresh's metadata lookup") { reached.await() }
         withinRealTime("the older refresh's accounts fetch") { asked.await() }
+        return older to gate
+    }
+
+    /**
+     * A refresh that fetched an empty USDF account and is held up by its metadata lookup while a
+     * later refresh finds seven dollars and finishes. Then the earlier one is let go.
+     *
+     * Its answer is older than what the wallet shows, however late it comes, so it must leave
+     * memory, Room and the completeness record as the later refresh left them.
+     */
+    @Test
+    fun `an older refresh held up by its metadata lookup does not replace a newer one's balance`() = runTest(dispatchers.dispatcher) {
+        val coordinator = signedInCoordinator()
+        val (older, gate) = refreshHeldUpByItsMetadataLookup(coordinator, listOf(account(usdf, 0L)), listOf(empty(usdf)))
 
         walletIs(listOf(account(usdf, 7_000_000L)), listOf(sevenDollars))
         val newer = async { coordinator.refresh() }
@@ -757,14 +560,8 @@ class TokenCoordinatorUnreadFundsRestartTest {
         assertEquals(2, coordinator.serverLoads.value, "the older answer was not counted as a load")
         coordinator.endProcess()
 
-        FlipcashDatabase.closeDb()
-        FlipcashDatabase.init(RuntimeEnvironment.getApplication(), "a-entropy")
-        serverIsUnreachable()
-        val restarted = coordinator()
-        restarted.onUserLoggedIn(a)
-
-        assertEquals(7.0, restarted.balanceForToken(usdf).decimalValue)
-        assertFalse(restarted.hasUnreadFunds())
+        reopenDatabase()
+        assertEquals(7.0, assertOfflineRestartKnows(unread = false, hasBalance = true).balanceForToken(usdf).decimalValue)
     }
 
     /**
@@ -773,20 +570,8 @@ class TokenCoordinatorUnreadFundsRestartTest {
      */
     @Test
     fun `an older refresh is applied when the newer one it was started before fails`() = runTest(dispatchers.dispatcher) {
-        val coordinator = coordinator()
-        coordinator.onUserLoggedIn(a)
-        walletIs(listOf(account(usdf, 1_000_000L)), listOf(held(usdf, 1.0)))
-        coEvery { tokenController.getTokenMetadata(any<List<Mint>>()) } returns Result.success(emptyList())
-        assertTrue(coordinator.refresh())
-
-        val reached = CompletableDeferred<Unit>()
-        val gate = CompletableDeferred<Unit>()
-        firstMetadataLookupWaits(reached, gate)
-        val asked = CompletableDeferred<Unit>()
-        walletIs(listOf(account(usdf, 7_000_000L)), listOf(sevenDollars), asked)
-        val older = async(Dispatchers.IO) { coordinator.refresh() }
-        withinRealTime("the older refresh's metadata lookup") { reached.await() }
-        withinRealTime("the older refresh's accounts fetch") { asked.await() }
+        val coordinator = signedInCoordinator()
+        val (older, gate) = refreshHeldUpByItsMetadataLookup(coordinator, listOf(account(usdf, 7_000_000L)), listOf(sevenDollars))
 
         serverIsUnreachable()
         val newer = async { coordinator.refresh() }
@@ -813,10 +598,7 @@ class TokenCoordinatorUnreadFundsRestartTest {
     @Test
     fun `a token account write stopped before Room does not land after the account signs out and in again`() = runTest(dispatchers.dispatcher) {
         val held = HeldBeforeRoom()
-        val coordinator = coordinator(
-            TokenDataSource(held.mapper, entityToToken, RelationToTokenWithBalanceMapper(entityToToken)),
-        )
-        coordinator.onUserLoggedIn(a)
+        val coordinator = signedInCoordinator(dataSourceMapping(held.mapper))
         coEvery { tokenController.fetchTokenAccount(any(), any(), any()) } returns Result.success(sevenDollars)
 
         val fetch = async(Dispatchers.IO) { runCatching { coordinator.refreshTokenAccountOrThrow(usdf.address) } }
