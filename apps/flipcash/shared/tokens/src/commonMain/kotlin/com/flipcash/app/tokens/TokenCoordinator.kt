@@ -181,9 +181,21 @@ class TokenCoordinator @Inject constructor(
         var fundsUnread = fundsUnread
 
         /**
-         * Counts the refreshes applied under this sign-in, the latest being the one the wallet
-         * shows. Raised under [sessionLock] with the balances it counts. A refresh records what
-         * it found on disk only while it is still the latest, see [markSynced].
+         * Counts the refreshes started under this sign-in. A refresh takes its number under
+         * [sessionLock] before it asks the server anything, so the number says which refresh
+         * asked first, whatever order the answers come back in.
+         */
+        private var refreshesStarted = 0L
+
+        /** Takes the number of a refresh that is starting. */
+        fun startRefresh(): Long = synchronized(sessionLock) { ++refreshesStarted }
+
+        /**
+         * The number of the newest refresh applied under this sign-in, the one the wallet shows.
+         * Set under [sessionLock] with the balances it counts. A refresh that asked earlier than
+         * this one is turned away when its answer comes, and one that asked later is not held
+         * back by a refresh that never answered. A refresh records what it found on disk only
+         * while it is still this one, see [markSynced].
          */
         @kotlin.concurrent.Volatile
         var refreshRevision = 0L
@@ -801,6 +813,9 @@ class TokenCoordinator @Inject constructor(
 
         trace(tag = TAG, message = "Fetching all token accounts", type = TraceType.Process)
 
+        // Numbered before anything is asked, so an answer that comes late is still the older one.
+        val request = of.startRefresh()
+
         // Batch-refresh metadata for all known mints in a single RPC call, hydrating memory and
         // Room so the build below hits warm caches. It needs nothing from the accounts fetch, so
         // the two round trips overlap; the build waits for both.
@@ -823,7 +838,7 @@ class TokenCoordinator @Inject constructor(
             .fold(
                 onSuccess = { (updates, fundsUnread) ->
                     trace(tag = TAG, message = "Successfully built ${updates.size} token balances", type = TraceType.Process)
-                    applyRefresh(of, updates, fundsUnread)
+                    applyRefresh(of, request, updates, fundsUnread)
                 },
                 onFailure = { error ->
                     trace(tag = TAG, message = "Failed to update tokens: ${error.message}", type = TraceType.Error)
@@ -840,24 +855,39 @@ class TokenCoordinator @Inject constructor(
     }
 
     /**
-     * Applies a refresh's balances for [of]; false when [of] signed out before they could be, in
-     * which case the wallet now showing is another account's and has not been refreshed.
+     * Applies the balances of refresh number [revision] for [of]; false when [of] signed out
+     * before they could be, in which case the wallet now showing is another account's and has not
+     * been refreshed.
+     *
+     * A refresh whose answer comes after a later refresh's has been applied is turned away, so
+     * the wallet, Room and the completeness record stay the later one's, and it returns true: the
+     * wallet is fresher than what it read. Only an applied refresh turns another away. A later
+     * refresh that failed was never applied and leaves this one to be.
      */
     private suspend fun applyRefresh(
         of: Session,
+        revision: Long,
         updates: List<TokenWithBalance>,
         fundsUnread: Boolean,
     ): Boolean {
-        var revision = 0L
+        var superseded = false
         val applied = whileCurrent(of) {
-            revision = ++of.refreshRevision
-            of.fundsUnread = fundsUnread
-            if (updates.isNotEmpty()) _state.update { it.withAccounts(updates) }
-            _serverLoads.update { it + 1 }
+            if (revision < of.refreshRevision) {
+                superseded = true
+            } else {
+                of.refreshRevision = revision
+                of.fundsUnread = fundsUnread
+                if (updates.isNotEmpty()) _state.update { it.withAccounts(updates) }
+                _serverLoads.update { it + 1 }
+            }
         }
         if (!applied) {
             trace(tag = TAG, message = "Dropped a refresh answered after its account signed out", type = TraceType.Process)
             return false
+        }
+        if (superseded) {
+            trace(tag = TAG, message = "Dropped a refresh answered after a later one was applied", type = TraceType.Process)
+            return true
         }
         trace(tag = TAG, message = "Applied ${updates.size} token update(s), total tokens: ${_state.value.tokens.size}", type = TraceType.Process)
         // First, and the record that every funded account was read last: a process that ends
@@ -988,9 +1018,13 @@ class TokenCoordinator @Inject constructor(
     /**
      * Writes [updates] to Room for [of].
      *
+     * The sign-in [of] is checked inside Room's write, whoever the caller is: a write that
+     * waited for its turn behind [reset]'s clear, for an account that has since signed in again
+     * to the same database, finds [of] gone and writes nothing.
+     *
      * With [revision], a refresh's [Session.refreshRevision], the tokens and their balances are
-     * written only while that refresh is still the latest, checked inside Room's write the way
-     * [markSynced] checks inside the store's. Two refreshes of one sign-in can reach Room in
+     * also written only while that refresh is still the latest, checked inside Room's write the
+     * way [markSynced] checks inside the store's. Two refreshes of one sign-in can reach Room in
      * either order, and the balances left there have to be the later one's, the ones [markSynced]
      * records as complete or not: an earlier refresh's written over them would start the next
      * launch on balances the wallet had already replaced, under the later refresh's record. Room
@@ -1003,7 +1037,7 @@ class TokenCoordinator @Inject constructor(
     private suspend fun persistTokenState(of: Session, updates: List<TokenWithBalance>, revision: Long? = null) {
         persist(of) { store ->
             store.upsertWithBalances(updates) {
-                revision == null || (session.value === of && of.refreshRevision == revision)
+                session.value === of && (revision == null || of.refreshRevision == revision)
             }
             trace(tag = TAG, message = "Persisted ${updates.size} token(s) to Room", type = TraceType.Process)
         }

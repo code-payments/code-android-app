@@ -682,4 +682,157 @@ class TokenCoordinatorUnreadFundsRestartTest {
     }
 
     // endregion
+
+    // region a refresh whose answer comes after a later refresh's
+
+    /**
+     * Makes the first metadata lookup wait for [gate], and says on [reached] that it has. The
+     * accounts fetch of a refresh is made before the lookup returns, so a refresh stopped here
+     * holds the accounts as they were when it asked.
+     */
+    private fun firstMetadataLookupWaits(reached: CompletableDeferred<Unit>, gate: CompletableDeferred<Unit>) {
+        val first = AtomicBoolean(true)
+        coEvery { tokenController.getTokenMetadata(any<List<Mint>>()) } coAnswers {
+            if (first.compareAndSet(true, false)) {
+                reached.complete(Unit)
+                gate.await()
+            }
+            Result.success(emptyList())
+        }
+    }
+
+    /** The wallet as the accounts fetch of the next refresh will find it; [asked] says when it has. */
+    private fun walletIs(
+        accounts: List<AccountInfo>,
+        readable: List<TokenWithBalance>,
+        asked: CompletableDeferred<Unit>? = null,
+    ) {
+        coEvery { tokenController.fetchPrimaryAccounts(a) } coAnswers {
+            asked?.complete(Unit)
+            Result.success(accounts)
+        }
+        // Keyed on the accounts: a refresh held up after its fetch builds from what it fetched,
+        // not from what the wallet is by then.
+        coEvery { tokenController.buildTokenBalances(accounts, any()) } returns readable
+    }
+
+    /**
+     * A refresh that fetched an empty USDF account and is held up by its metadata lookup while a
+     * later refresh finds seven dollars and finishes. Then the earlier one is let go.
+     *
+     * Its answer is older than what the wallet shows, however late it comes, so it must leave
+     * memory, Room and the completeness record as the later refresh left them.
+     */
+    @Test
+    fun `an older refresh held up by its metadata lookup does not replace a newer one's balance`() = runTest(dispatchers.dispatcher) {
+        val coordinator = coordinator()
+        coordinator.onUserLoggedIn(a)
+        // A token the wallet already holds, so a refresh has metadata to look up.
+        walletIs(listOf(account(usdf, 1_000_000L)), listOf(held(usdf, 1.0)))
+        coEvery { tokenController.getTokenMetadata(any<List<Mint>>()) } returns Result.success(emptyList())
+        assertTrue(coordinator.refresh())
+
+        val reached = CompletableDeferred<Unit>()
+        val gate = CompletableDeferred<Unit>()
+        firstMetadataLookupWaits(reached, gate)
+        val asked = CompletableDeferred<Unit>()
+        walletIs(listOf(account(usdf, 0L)), listOf(empty(usdf)), asked)
+        val older = async(Dispatchers.IO) { coordinator.refresh() }
+        withinRealTime("the older refresh's metadata lookup") { reached.await() }
+        withinRealTime("the older refresh's accounts fetch") { asked.await() }
+
+        walletIs(listOf(account(usdf, 7_000_000L)), listOf(sevenDollars))
+        val newer = async { coordinator.refresh() }
+        assertTrue(withinRealTime("the newer refresh") { newer.await() })
+        assertEquals(7_000_000L, coordinator.currentBalance(usdf.address).quarks)
+        assertEquals(7_000_000L, storedUsdfQuarks())
+
+        gate.complete(Unit)
+        assertTrue(withinRealTime("the older refresh") { older.await() })
+
+        assertEquals(7_000_000L, coordinator.currentBalance(usdf.address).quarks)
+        assertEquals(7_000_000L, storedUsdfQuarks())
+        assertFalse(coordinator.hasUnreadFunds())
+        assertEquals(TokenSyncState.Synced, coordinator.syncState.value)
+        assertEquals(2, coordinator.serverLoads.value, "the older answer was not counted as a load")
+        coordinator.endProcess()
+
+        FlipcashDatabase.closeDb()
+        FlipcashDatabase.init(RuntimeEnvironment.getApplication(), "a-entropy")
+        serverIsUnreachable()
+        val restarted = coordinator()
+        restarted.onUserLoggedIn(a)
+
+        assertEquals(7.0, restarted.balanceForToken(usdf).decimalValue)
+        assertFalse(restarted.hasUnreadFunds())
+    }
+
+    /**
+     * The earlier of two refreshes is the only one that answers: the later one fails. Turning the
+     * earlier one away for being earlier would leave the wallet on its balances from before both.
+     */
+    @Test
+    fun `an older refresh is applied when the newer one it was started before fails`() = runTest(dispatchers.dispatcher) {
+        val coordinator = coordinator()
+        coordinator.onUserLoggedIn(a)
+        walletIs(listOf(account(usdf, 1_000_000L)), listOf(held(usdf, 1.0)))
+        coEvery { tokenController.getTokenMetadata(any<List<Mint>>()) } returns Result.success(emptyList())
+        assertTrue(coordinator.refresh())
+
+        val reached = CompletableDeferred<Unit>()
+        val gate = CompletableDeferred<Unit>()
+        firstMetadataLookupWaits(reached, gate)
+        val asked = CompletableDeferred<Unit>()
+        walletIs(listOf(account(usdf, 7_000_000L)), listOf(sevenDollars), asked)
+        val older = async(Dispatchers.IO) { coordinator.refresh() }
+        withinRealTime("the older refresh's metadata lookup") { reached.await() }
+        withinRealTime("the older refresh's accounts fetch") { asked.await() }
+
+        serverIsUnreachable()
+        val newer = async { coordinator.refresh() }
+        assertFalse(withinRealTime("the newer refresh") { newer.await() })
+        assertEquals(1_000_000L, coordinator.currentBalance(usdf.address).quarks)
+
+        gate.complete(Unit)
+        assertTrue(withinRealTime("the older refresh") { older.await() })
+
+        assertEquals(7_000_000L, coordinator.currentBalance(usdf.address).quarks)
+        assertEquals(7_000_000L, storedUsdfQuarks())
+        assertEquals(TokenSyncState.Synced, coordinator.syncState.value)
+    }
+
+    // endregion
+
+    // region a single-account write that outlives its sign-in
+
+    /**
+     * An account fetch that answered and is stopped before its write reaches Room, while the
+     * account signs out and signs in again. Room's database is the same one: it is only emptied.
+     * The write belongs to the sign-in that ended, so it lands nowhere.
+     */
+    @Test
+    fun `a token account write stopped before Room does not land after the account signs out and in again`() = runTest(dispatchers.dispatcher) {
+        val held = HeldBeforeRoom()
+        val coordinator = coordinator(
+            TokenDataSource(held.mapper, entityToToken, RelationToTokenWithBalanceMapper(entityToToken)),
+        )
+        coordinator.onUserLoggedIn(a)
+        coEvery { tokenController.fetchTokenAccount(any(), any(), any()) } returns Result.success(sevenDollars)
+
+        val fetch = async(Dispatchers.IO) { runCatching { coordinator.refreshTokenAccountOrThrow(usdf.address) } }
+        held.awaitReached()
+        try {
+            coordinator.reset()
+            coordinator.onUserLoggedIn(a)
+        } finally {
+            held.release()
+        }
+        withinRealTime("the stopped fetch") { fetch.await() }
+
+        assertTrue(tokenDao.getAll().isEmpty(), "the ended sign-in's token row is not in Room")
+        assertEquals(null, storedUsdfQuarks())
+        assertFalse(coordinator.hasBalance())
+    }
+
+    // endregion
 }
