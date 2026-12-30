@@ -26,6 +26,54 @@ class TokenDataSource @Inject constructor(
     private val db: FlipcashDatabase?
         get() = FlipcashDatabase.getInstance()
 
+    /**
+     * The account database open now, held so that what is written through it goes there and
+     * nowhere else. Null when none is open.
+     *
+     * [upsert], [upsertWithBalances] and [clear] look the open database up on every call. A write
+     * that waited on the network first can therefore land in whichever account's database is open
+     * when the answer comes. A caller writing for the account it started under pins before it
+     * confirms that account is still signed in, then writes through the pin: once that account's
+     * database has closed, the write throws instead of moving to the next account's.
+     */
+    fun pin(): Pinned? = db?.let { Pinned(it) }
+
+    inner class Pinned internal constructor(private val db: FlipcashDatabase) {
+
+        suspend fun upsert(tokens: List<MintMetadata>) {
+            val entities = tokens.map { entityMapper.map(it) }
+            db.tokenDao().upsertTokens(*entities.toTypedArray())
+        }
+
+        /**
+         * Persists token metadata and balances from domain objects.
+         * All entity mapping is handled internally.
+         *
+         * The token rows and the balances go in as one write. [stillWanted] is asked once that
+         * write holds the database and before it changes anything, and neither is written unless
+         * it says yes. A caller whose rows a later write of its own may already have replaced
+         * passes the test for that.
+         */
+        suspend fun upsertWithBalances(
+            updates: List<TokenWithBalance>,
+            stillWanted: () -> Boolean = { true },
+        ) {
+            val tokenEntities = updates.map { entityMapper.map(it.token) }
+            val balanceEntities = updates.map { update ->
+                TokenValuationEntity(
+                    tokenAddress = update.token.address.base58(),
+                    balanceQuarks = update.balance.quarks,
+                    costBasis = update.costBasis.decimalValue,
+                )
+            }
+            db.tokenDao().upsertTokensWithBalancesIf(tokenEntities, balanceEntities, stillWanted)
+        }
+
+        suspend fun clear() {
+            db.tokenDao().clearAll()
+        }
+    }
+
     // region SingularDataSource — Token Metadata
 
     override suspend fun getById(id: Mint): MintMetadata? {
@@ -39,8 +87,7 @@ class TokenDataSource @Inject constructor(
     }
 
     override suspend fun upsert(value: List<MintMetadata>) {
-        val entities = value.map { entityMapper.map(it) }
-        db?.tokenDao()?.upsertTokens(*entities.toTypedArray())
+        pin()?.upsert(value)
     }
 
     override suspend fun query(whereClause: String): List<MintMetadata> {
@@ -50,7 +97,7 @@ class TokenDataSource @Inject constructor(
     override suspend fun getMostRecent(): MintMetadata? = null
 
     override suspend fun clear() {
-        db?.tokenDao()?.clearAll()
+        pin()?.clear()
     }
 
     override fun observe(): Flow<List<MintMetadata>> {
@@ -78,24 +125,9 @@ class TokenDataSource @Inject constructor(
             ?: emptyFlow()
     }
 
-    /**
-     * Persists token metadata and balances from domain objects.
-     * All entity mapping is handled internally.
-     */
+    /** Persists token metadata and balances to the database open now. See [Pinned.upsertWithBalances]. */
     suspend fun upsertWithBalances(updates: List<TokenWithBalance>) {
-        val dao = db?.tokenDao() ?: return
-
-        val tokenEntities = updates.map { entityMapper.map(it.token) }
-        dao.upsertTokens(*tokenEntities.toTypedArray())
-
-        val balanceEntities = updates.map { update ->
-            TokenValuationEntity(
-                tokenAddress = update.token.address.base58(),
-                balanceQuarks = update.balance.quarks,
-                costBasis = update.costBasis.decimalValue,
-            )
-        }
-        dao.upsertBalances(*balanceEntities.toTypedArray())
+        pin()?.upsertWithBalances(updates)
     }
 
     // endregion
