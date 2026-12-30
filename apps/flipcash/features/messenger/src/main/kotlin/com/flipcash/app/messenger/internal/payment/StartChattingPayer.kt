@@ -195,6 +195,15 @@ internal val Throwable.refusedByServer: Boolean
         else -> false
     }
 
+/**
+ * True when this failure says no money moved: the server refused a submitted transfer, or the
+ * paying account stopped being the signed-in one after the caller committed but before anything
+ * was submitted. [TipPaymentDelegate.PayerChanged] is the second case; reading it as "no answer"
+ * would hold the recipient for a payment that never left.
+ */
+internal val Throwable.movedNoMoney: Boolean
+    get() = refusedByServer || this is TipPaymentDelegate.PayerChanged
+
 internal class DefaultStartChattingPayer @Inject constructor(
     private val tokenCoordinator: TokenCoordinator,
     private val exchange: Exchange,
@@ -503,7 +512,7 @@ internal class DefaultStartChattingPayer @Inject constructor(
             }
         }
         val cause = result.exceptionOrNull()
-        if (cause != null && entered && !cause.refusedByServer) {
+        if (cause != null && entered && !cause.movedNoMoney) {
             return Result.failure(
                 StartChattingPayer.PaymentUncertain(
                     chatId = dm,

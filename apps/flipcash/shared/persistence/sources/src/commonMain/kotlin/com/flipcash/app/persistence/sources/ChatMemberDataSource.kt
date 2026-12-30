@@ -133,13 +133,14 @@ class ChatMemberDataSource @Inject constructor(
      * The read-merge-write runs inside the DAO so a feed sync landing between the two halves
      * cannot be lost.
      */
-    suspend fun updatePointers(chatId: ChatId, pointer: MessagePointer) {
-        val dao = db?.chatMemberDao() ?: return
-        dao.advancePointer(
-            chatIdHex = mapper.chatIdHex(chatId),
-            userIdHex = mapper.userIdHex(pointer.userId),
-            pointer = mapper.pointerSerialized(pointer),
-        )
+    suspend fun updatePointers(chatId: ChatId, pointer: MessagePointer, store: AccountStore? = null) {
+        store.orOpen {
+            it.chatMemberDao().advancePointer(
+                chatIdHex = mapper.chatIdHex(chatId),
+                userIdHex = mapper.userIdHex(pointer.userId),
+                pointer = mapper.pointerSerialized(pointer),
+            )
+        }
     }
 
     /**

@@ -107,7 +107,7 @@ class ViewerStateStreamTest {
             stateHolder = stateHolder,
             analytics = mockk(relaxed = true),
             exchange = mockk(relaxed = true),
-        )
+        ).apply { pinAccount = pinWithoutDatabase }
 
         val messagingDelegate = MessagingDelegate(
             chatController = chatController,
@@ -120,7 +120,7 @@ class ViewerStateStreamTest {
             stateHolder = stateHolder,
             analytics = mockk(relaxed = true),
             senderResolver = mockk(relaxed = true),
-        )
+        ).apply { pinAccount = pinWithoutDatabase }
 
         val dmChatResolverDelegate = DmChatResolverDelegate(
             chatIdGenerator = ChatIdGenerator(),
@@ -236,7 +236,7 @@ class ViewerStateStreamTest {
                 coEvery { metadataDataSource.updateViewerState(chatId, any()) } returns
                     ChatMetadataDataSource.ViewerStateWrite.Unarchived
                 coEvery { metadataDataSource.getChatType(chatId) } returns ChatType.GROUP
-                coEvery { metadataDataSource.getLatestEventSequence(chatId) } returns 40L
+                coEvery { metadataDataSource.getLatestEventSequence(chatId, any()) } returns 40L
 
                 chatUpdatesChannel.send(viewerStateUpdate(ViewerState(version = 9)))
                 advanceTimeBy(1_000.milliseconds)

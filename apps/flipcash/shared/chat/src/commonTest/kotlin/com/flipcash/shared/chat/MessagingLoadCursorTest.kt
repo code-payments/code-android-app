@@ -45,7 +45,7 @@ class MessagingLoadCursorTest {
         stateHolder = mockk(relaxed = true),
         analytics = mockk(relaxed = true),
         senderResolver = mockk(relaxed = true),
-    )
+    ).apply { pinAccount = pinWithoutDatabase }
 
     @Test
     fun `newest page seats the cursor at its highest event sequence`() = runTest {
@@ -53,11 +53,11 @@ class MessagingLoadCursorTest {
         coEvery { messagingController.getMessages(chatId, any()) } returns
             Result.success(listOf(message(id = 1, eventSequence = 7), message(id = 2, eventSequence = 9)))
         val metadataDataSource = mockk<ChatMetadataDataSource>(relaxed = true)
-        coEvery { metadataDataSource.getLatestEventSequence(chatId) } returns 0
+        coEvery { metadataDataSource.getLatestEventSequence(chatId, any()) } returns 0
 
         delegateWith(messagingController, metadataDataSource).loadNewestPage(chatId)
 
-        coVerify(exactly = 1) { metadataDataSource.applyCatchUp(chatId, 9, match { it.messageId == 2L }) }
+        coVerify(exactly = 1) { metadataDataSource.applyCatchUp(chatId, 9, match { it.messageId == 2L }, any()) }
     }
 
     @Test
@@ -66,16 +66,16 @@ class MessagingLoadCursorTest {
         coEvery { messagingController.getMessages(chatId, any()) } returns
             Result.success(listOf(message(id = 1, eventSequence = 4)))
         val metadataDataSource = mockk<ChatMetadataDataSource>(relaxed = true)
-        coEvery { metadataDataSource.getLatestEventSequence(chatId) } returns 9
+        coEvery { metadataDataSource.getLatestEventSequence(chatId, any()) } returns 9
 
         delegateWith(messagingController, metadataDataSource).loadNewestPage(chatId)
 
         // The rewind guard is the write's own (ChatMetadataCatchUpTest); what matters here is that
         // the catch-up is one write and never the three separate ones that each invalidated the list.
-        coVerify(exactly = 1) { metadataDataSource.applyCatchUp(chatId, 4, any()) }
+        coVerify(exactly = 1) { metadataDataSource.applyCatchUp(chatId, 4, any(), any()) }
         coVerify(exactly = 0) { metadataDataSource.updateLatestEventSequence(chatId, any()) }
-        coVerify(exactly = 0) { metadataDataSource.updateLastMessageId(chatId, any()) }
-        coVerify(exactly = 0) { metadataDataSource.updateLastActivity(chatId, any()) }
+        coVerify(exactly = 0) { metadataDataSource.updateLastMessageId(chatId, any(), any()) }
+        coVerify(exactly = 0) { metadataDataSource.updateLastActivity(chatId, any(), any()) }
     }
 
     @Test
@@ -83,11 +83,11 @@ class MessagingLoadCursorTest {
         val messagingController = mockk<ChatMessagingController>(relaxed = true)
         coEvery { messagingController.getMessages(chatId, any()) } returns Result.success(emptyList())
         val metadataDataSource = mockk<ChatMetadataDataSource>(relaxed = true)
-        coEvery { metadataDataSource.getLatestEventSequence(chatId) } returns 0
+        coEvery { metadataDataSource.getLatestEventSequence(chatId, any()) } returns 0
 
         delegateWith(messagingController, metadataDataSource).loadNewestPage(chatId)
 
-        coVerify(exactly = 1) { metadataDataSource.applyCatchUp(chatId, 0, null) }
+        coVerify(exactly = 1) { metadataDataSource.applyCatchUp(chatId, 0, null, any()) }
         coVerify(exactly = 0) { metadataDataSource.updateLatestEventSequence(chatId, any()) }
     }
 }

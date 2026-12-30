@@ -66,7 +66,7 @@ import com.flipcash.app.core.util.Linkify
 import com.flipcash.app.messenger.internal.groupsend.GroupSendState
 import com.flipcash.app.messenger.internal.screens.cash.GroupSendPerson
 import com.flipcash.app.messenger.internal.payment.StartChattingPayer
-import com.flipcash.app.messenger.internal.payment.refusedByServer
+import com.flipcash.app.messenger.internal.payment.movedNoMoney
 import com.flipcash.app.messenger.internal.link.CashCardTap
 import com.flipcash.app.messenger.internal.link.ClaimReplyTargets
 import com.flipcash.app.messenger.internal.link.LinkCardClassifier
@@ -4926,7 +4926,7 @@ internal class ChatViewModel @AssistedInject constructor(
                         // the transfer moved nothing either: both stay in the composer with the
                         // chat kept and say the send failed, and neither is retried here.
                         val attempted = firstCash?.takeIf { it.attempted }
-                        val ambiguous = attempted?.takeIf { !cause.refusedByServer }?.chat
+                        val ambiguous = attempted?.takeIf { !cause.movedNoMoney }?.chat
                         if (attempted != null && ambiguous == null) pendingStart?.release(failed = false)
                         if (ambiguous != null) {
                             dispatchEvent(

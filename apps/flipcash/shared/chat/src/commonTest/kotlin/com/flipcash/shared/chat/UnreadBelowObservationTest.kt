@@ -55,7 +55,7 @@ class UnreadBelowObservationTest {
         stateHolder = mockk(relaxed = true),
         analytics = mockk(relaxed = true),
         senderResolver = mockk(relaxed = true),
-    )
+    ).apply { pinAccount = pinWithoutDatabase }
 
     @Test
     fun `the badge opens at the divider's count`() = runTest {

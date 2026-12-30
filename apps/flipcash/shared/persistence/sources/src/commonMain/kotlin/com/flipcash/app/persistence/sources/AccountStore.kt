@@ -17,7 +17,7 @@ import kotlinx.coroutines.ensureActive
  * write still lands; another account signing in closes it, and the write is then dropped.
  *
  * Handed out by [ChatMessageDataSource.storeOf], which names the [owner], and by
- * [openAccountStore], which holds whatever is open without knowing whose it is.
+ * [openAccountStore], which holds the open one when it is the signed-in account's.
  */
 class AccountStore internal constructor(
     private val db: FlipcashDatabase?,
@@ -34,6 +34,10 @@ class AccountStore internal constructor(
      */
     val replaced: Boolean
         get() = db != null && db.gone
+
+    /** Whether the database open was another account's, so this store has none to write to. */
+    val unbound: Boolean
+        get() = db == null
 
     private val FlipcashDatabase.gone: Boolean
         get() = retired || FlipcashDatabase.getInstance() !== this
@@ -68,12 +72,21 @@ internal suspend fun <T> AccountStore?.orOpen(block: suspend (FlipcashDatabase) 
     if (this != null) use(block) else FlipcashDatabase.getInstance()?.let { block(it) }
 
 /**
- * The database open now, for a request whose answer has to be stored for the account that asked.
- * Taken before the request leaves and passed to each read and write that follows it. Null when no
- * database is open, and the calls then use whichever is open when they run, as they do without a
- * store.
+ * The store for a request made as the account with [entropy], taken before the request leaves
+ * and passed to each read and write that follows it.
+ *
+ * Null when no database is open, and [AccountStore.unbound] when the one open is another
+ * account's. Either way the request must not be made: a store-less call would write to whichever
+ * database opens before the answer arrives.
+ *
+ * Sign-in opens the database after it sets the account up, so the open one can still be the
+ * previous account's while requests already sign as the next.
  */
-fun openAccountStore(): AccountStore? = FlipcashDatabase.getInstance()?.let { AccountStore(it) }
+fun openAccountStore(entropy: String?): AccountStore? {
+    val db = FlipcashDatabase.getInstance() ?: return null
+    val mine = entropy != null && db.fileName == FlipcashDatabase.fileNameFor(entropy)
+    return AccountStore(db.takeIf { mine })
+}
 
 /**
  * [inChatTransaction] on [store]'s database, so the reads and writes made through [store] inside

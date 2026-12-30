@@ -138,7 +138,7 @@ class ChatReconnectGapCashTest {
         }
 
         val metadataDataSource = mockk<ChatMetadataDataSource>(relaxed = true)
-        coEvery { metadataDataSource.getLatestEventSequence(chatId) } answers { cursor }
+        coEvery { metadataDataSource.getLatestEventSequence(chatId, any()) } answers { cursor }
         coEvery { metadataDataSource.getAnalyticsCountedThrough(chatId) } answers { countedThrough }
         coEvery { metadataDataSource.advanceAnalyticsCountedThrough(chatId, any()) } answers {
             countedThrough = maxOf(countedThrough, secondArg())
@@ -146,13 +146,13 @@ class ChatReconnectGapCashTest {
         coEvery { metadataDataSource.updateLatestEventSequence(chatId, any()) } answers {
             cursor = maxOf(cursor, secondArg())
         }
-        coEvery { metadataDataSource.applyCatchUp(chatId, any(), any()) } answers {
+        coEvery { metadataDataSource.applyCatchUp(chatId, any(), any(), any()) } answers {
             cursor = maxOf(cursor, secondArg())
         }
         coEvery { metadataDataSource.exists(chatId) } returns true
 
         val messageDataSource = mockk<ChatMessageDataSource>(relaxed = true)
-        coEvery { messageDataSource.upsert(chatId, any()) } answers {
+        coEvery { messageDataSource.upsert(chatId, any(), any()) } answers {
             val written = secondArg<List<ChatMessage>>()
             upserts += written
             val inserted = written.map { it.messageId }.filter { it !in store }.toSet()
@@ -169,7 +169,7 @@ class ChatReconnectGapCashTest {
             preparedFeedRows = firstArg()
             mockk(relaxed = true)
         }
-        coEvery { messageDataSource.writePrepared(any()) } answers {
+        coEvery { messageDataSource.writePrepared(any(), any()) } answers {
             preparedFeedRows.values.flatten().forEach { store[it.messageId] = it }
         }
 
@@ -218,7 +218,7 @@ class ChatReconnectGapCashTest {
                 analytics = mockk(relaxed = true),
                 exchange = mockk(relaxed = true),
                 liveCash = { arrivals += it },
-            ),
+            ).apply { pinAccount = pinWithoutDatabase },
             dmChatResolverDelegate = DmChatResolverDelegate(
                 chatIdGenerator = ChatIdGenerator(),
                 userManager = userManager,
@@ -236,7 +236,7 @@ class ChatReconnectGapCashTest {
                 stateHolder = stateHolder,
                 analytics = mockk(relaxed = true),
                 senderResolver = mockk(relaxed = true),
-            ),
+            ).apply { pinAccount = pinWithoutDatabase },
             stateHolder = stateHolder,
             draftStore = mockk<ChatDraftStore>(relaxed = true),
             userManager = userManager,

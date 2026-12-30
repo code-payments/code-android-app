@@ -38,11 +38,14 @@ import io.mockk.every
 import io.mockk.mockk
 import com.flipcash.services.models.chat.ChatMember
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
@@ -62,6 +65,7 @@ class TipPaymentDelegateTest {
     private var signedIn = listOf<Byte>(9)
     private val userManager = mockk<UserManager>(relaxed = true) {
         every { accountId } answers { signedIn }
+        every { accountCluster } answers { signedInAs }
     }
 
     // Per-transaction send limit of $100 for USD; no limit for any other currency.
@@ -129,7 +133,7 @@ class TipPaymentDelegateTest {
         var attempted = false
 
         val result = buildDelegate().send(
-            recipient, proven(), mockk(), mockk(), TipOrigin.CHAT, TipAction.SEND,
+            recipient, proven(), mockk(), source, TipOrigin.CHAT, TipAction.SEND,
             expectedChatId = expected,
             onTransferStart = { attempted = true },
         )
@@ -158,7 +162,7 @@ class TipPaymentDelegateTest {
         }
 
         val result = buildDelegate().send(
-            recipient, proven(), mockk(), mockk(), TipOrigin.CHAT, TipAction.SEND,
+            recipient, proven(), mockk(), source, TipOrigin.CHAT, TipAction.SEND,
             expectedChatId = chat,
             beforeTransfer = {
                 calls += "guard"
@@ -530,7 +534,51 @@ class TipPaymentDelegateTest {
 
     private val verifiedFiat = mockk<VerifiedFiat>(relaxed = true) { every { verifiedState } returns mockk(relaxed = true) }
     private val token = mockk<Token>(relaxed = true)
-    private val source = mockk<AccountCluster>(relaxed = true)
+    private val source = mockk<AccountCluster>(relaxed = true) {
+        every { authorityPublicKey } returns PublicKey(List(32) { 1 })
+    }
+
+    /** Another account: its own id, its own keys. */
+    private val other = mockk<AccountCluster>(relaxed = true) {
+        every { authorityPublicKey } returns PublicKey(List(32) { 2 })
+    }
+
+    /** The account signed in. [source] is its money until a test signs someone else in. */
+    private var signedInAs: AccountCluster? = source
+
+    private fun signInAsOther() {
+        signedIn = listOf(8)
+        signedInAs = other
+    }
+
+    /** [send] held at its recipient lookup while [meanwhile] runs, then let go; its result. */
+    private suspend fun TestScope.heldAtLookup(
+        meanwhile: () -> Unit = {},
+        send: suspend () -> Result<ChatId?> = { sendTip() },
+    ): Result<ChatId?> {
+        val asked = CompletableDeferred<Unit>()
+        val answer = CompletableDeferred<Unit>()
+        coEvery { resolverController.resolve(any<List<Byte>>()) } coAnswers {
+            asked.complete(Unit)
+            answer.await()
+            Result.success(PublicKey(List(32) { 3 }))
+        }
+        val sending = async { send() }
+        asked.await()
+        meanwhile()
+        answer.complete(Unit)
+        return sending.await()
+    }
+
+    private fun assertPayerChanged(result: Result<*>) =
+        assertTrue(result.exceptionOrNull() is TipPaymentDelegate.PayerChanged, "the result was $result")
+
+    private fun nothingPaidOrSettled() {
+        verifyNoTransfer()
+        coVerify(exactly = 0) { tokenCoordinator.subtract(any<Token>(), any()) }
+        coVerify(exactly = 0) { chatCoordinator.loadMessages(any()) }
+        coVerify(exactly = 0) { chatCoordinator.refreshFeed() }
+    }
 
     @Test fun `local updates that fail after the transfer do not fail the payment`() = runTest {
         transferSucceeds()
@@ -606,6 +654,34 @@ class TipPaymentDelegateTest {
         assertEquals(listOf("guard", "commit", "transfer"), order)
     }
 
+    @Test fun `an account that changes inside the commit is told nothing was sent`() = runTest {
+        transferSucceeds()
+        var committed = false
+
+        val result = guarded(commit = {
+            committed = true
+            signedIn = listOf(8)
+        })
+
+        assertTrue(committed)
+        assertPayerChanged(result)
+        nothingPaidOrSettled()
+    }
+
+    @Test fun `a transfer already entered keeps its own answer when the account changes meanwhile`() = runTest {
+        transferSucceeds()
+        coEvery {
+            transactionController.directTransfer(any(), any(), any(), any(), any(), any(), any(), any())
+        } coAnswers {
+            signedIn = listOf(8)
+            Result.failure(IllegalStateException("no answer"))
+        }
+
+        val result = guarded()
+
+        assertEquals("no answer", result.exceptionOrNull()?.message)
+    }
+
     @Test fun `a guarded send whose commit refuses moves no money`() = runTest {
         transferSucceeds()
         val result = guarded(commit = { error("changed as the guard returned") })
@@ -613,6 +689,84 @@ class TipPaymentDelegateTest {
         verifyNoTransfer()
         coVerify(exactly = 0) { tokenCoordinator.subtract(any<Token>(), any()) }
     }
+
+    // region the account that pays is the account whose money it is
+
+    @Test fun `a send whose account signs out during the recipient lookup moves no money`() = runTest {
+        transferSucceeds()
+
+        assertPayerChanged(heldAtLookup({ signInAsOther() }))
+        nothingPaidOrSettled()
+    }
+
+    @Test fun `a guarded send whose account signs out during the recipient lookup moves no money`() = runTest {
+        transferSucceeds()
+        var committed = false
+
+        assertPayerChanged(heldAtLookup({ signInAsOther() }) { guarded(commit = { committed = true }) })
+        // Refused before the caller is asked to commit: a commit that ran would have been told
+        // the payment was going out.
+        assertFalse(committed)
+        nothingPaidOrSettled()
+    }
+
+    @Test fun `a guarded send whose account signs out as its guard returns moves no money`() = runTest {
+        transferSucceeds()
+        val entered = CompletableDeferred<Unit>()
+        val leave = CompletableDeferred<Unit>()
+
+        val sending = async {
+            guarded {
+                entered.complete(Unit)
+                leave.await()
+            }
+        }
+        entered.await()
+        // The guard's last suspension: the account changes in the turn that resumes it.
+        signInAsOther()
+        leave.complete(Unit)
+
+        assertPayerChanged(sending.await())
+        nothingPaidOrSettled()
+    }
+
+    @Test fun `a send whose account changes keys under the same id moves no money`() = runTest {
+        transferSucceeds()
+
+        assertPayerChanged(heldAtLookup({ signedInAs = other }))
+        nothingPaidOrSettled()
+    }
+
+    /** A send by an account that [isNotThePayer] from the start: refused before the recipient is looked up. */
+    private fun refusedBeforeTheLookup(isNotThePayer: () -> Unit) = runTest {
+        transferSucceeds()
+        isNotThePayer()
+
+        assertPayerChanged(sendTip())
+        coVerify(exactly = 0) { resolverController.resolve(any<List<Byte>>()) }
+        nothingPaidOrSettled()
+    }
+
+    @Test fun `a send from money that is not the signed-in account's is refused before the lookup`() =
+        refusedBeforeTheLookup { signedInAs = other }
+
+    @Test fun `a send with nobody signed in is refused before the lookup`() = refusedBeforeTheLookup {
+        every { userManager.accountId } returns null
+        signedInAs = null
+    }
+
+    @Test fun `a send held at the recipient lookup with the same account pays once and settles it`() = runTest {
+        transferSucceeds()
+
+        assertEquals(CHAT, heldAtLookup().getOrNull())
+        coVerify(exactly = 1) {
+            transactionController.directTransfer(any(), any(), source, any(), any(), any(), any(), any())
+        }
+        coVerify(exactly = 1) { tokenCoordinator.subtract(token, any()) }
+        coVerify(exactly = 1) { chatCoordinator.loadMessages(CHAT) }
+    }
+
+    // endregion
 
     /** The flags and the rate behind both the fee flow and the fee read at once. */
     private fun feeSources(presets: List<TipPresets>, rate: Rate): Pair<MutableStateFlow<ResolvedUserFlags>, MutableStateFlow<Rate>> {

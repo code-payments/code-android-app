@@ -186,7 +186,10 @@ class PendingDmConversationTest {
         val calculator = mockk<VerifiedFiatCalculator>(relaxed = true) {
             coEvery { compute(any(), any(), any(), any(), any()) } returns Result.success(price)
         }
-        every { userManager.accountCluster } returns mockk<AccountCluster>(relaxed = true)
+        every { userManager.accountCluster } returns mockk<AccountCluster>(relaxed = true) {
+            every { authorityPublicKey } returns PublicKey(List(32) { 1 })
+            every { withTimelockForToken(any()) } returns this@mockk
+        }
         every { transactions.limits } returns MutableStateFlow(null)
         coEvery { resolver.resolve(userId = recipient) } returns Result.success(destination)
         coEvery {

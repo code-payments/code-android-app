@@ -29,6 +29,8 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.currentTime
 import kotlin.test.assertNull
+import com.flipcash.app.messenger.internal.invites.mention.MentionInviteRules
+import com.flipcash.app.messenger.internal.invites.mention.MentionInviteRules.PaymentFailure
 import com.flipcash.features.messenger.R
 import com.flipcash.services.models.TipAction
 import com.flipcash.services.models.TipOrigin
@@ -51,6 +53,7 @@ import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.verify
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -550,6 +553,36 @@ class DefaultStartChattingPayerTest {
 
             assertEquals(cause, failure)
         }
+    }
+
+    // PayerChanged says the commit ran and nothing was submitted: nothing left the device, so the
+    // recipient is freed and the failure is not the "may have landed" kind.
+    @Test
+    fun `an account change after the commit and before the transfer frees the recipient`() = runTest {
+        val changed = TipPaymentDelegate.PayerChanged()
+        sendFails(changed, entered = true)
+
+        val failure = payer().pay(listOf(1), fee, ProfileOrigin.UsernameLookup, onAddMoney = {}).exceptionOrNull()
+
+        assertEquals(changed, failure)
+        verify(exactly = 1) { tips.releaseStartChat(any()) }
+        verify(exactly = 0) { tips.settleStartChatOnDm(any()) }
+    }
+
+    @Test
+    fun `a transfer with no answer keeps the recipient held for the DM`() = runTest {
+        sendFails(IllegalStateException("timeout"), entered = true)
+
+        payer().pay(listOf(1), fee, ProfileOrigin.UsernameLookup, onAddMoney = {})
+
+        verify(exactly = 0) { tips.releaseStartChat(any()) }
+        verify(exactly = 1) { tips.settleStartChatOnDm(any()) }
+    }
+
+    @Test
+    fun `an account change after the commit is not a possible payment to the mention rules`() = with(MentionInviteRules) {
+        assertEquals(PaymentFailure.NotCharged, classify(TipPaymentDelegate.PayerChanged()))
+        assertEquals(PaymentFailure.Unknown, classify(IllegalStateException("timeout")))
     }
 }
 

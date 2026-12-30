@@ -66,7 +66,11 @@ class HistoryGapScenarioTest {
     private lateinit var db: FlipcashDatabase
     private val chatId = ChatId(listOf(0xAA.toByte()))
     private val mapper = ChatEntityMapper()
-    private val userManager = mockk<UserManager> { every { accountId } returns null }
+    private val userManager = mockk<UserManager> {
+        every { accountId } returns null
+        every { entropy } returns "gap-entropy"
+        every { accountCluster } returns mockk()
+    }
     private val messageDataSource = ChatMessageDataSource(mapper, userManager, mockk(relaxed = true))
     private val metadataDataSource = ChatMetadataDataSource(mapper)
 
@@ -110,6 +114,8 @@ class HistoryGapScenarioTest {
             .build()
         mockkObject(FlipcashDatabase.Companion)
         every { FlipcashDatabase.getInstance() } returns db
+        // The in-memory database has no file; this is the account whose it is.
+        every { FlipcashDatabase.fileNameFor(any()) } returns db.fileName
     }
 
     @After

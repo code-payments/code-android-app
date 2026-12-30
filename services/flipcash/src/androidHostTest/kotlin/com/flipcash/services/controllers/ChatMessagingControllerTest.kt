@@ -19,6 +19,7 @@ import com.flipcash.services.repository.DeltaUpdate
 import com.flipcash.services.repository.ReactorsPage
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
+import com.flipcash.services.user.AccountChanged
 import com.flipcash.services.user.UserManager
 import com.getcode.ed25519kmp.Ed25519
 import com.getcode.opencode.model.accounts.AccountCluster
@@ -133,6 +134,52 @@ class ChatMessagingControllerTest {
 
         assertEquals(99L, result.getOrThrow().messageId)
     }
+
+    // endregion
+
+    // region requests held to one account
+
+    private val asked = listOf<Byte>(1)
+    private val next = listOf<Byte>(2)
+
+    private suspend fun sendAs(account: List<Byte>?) = controller.sendMessage(
+        testChatId, listOf(MessageContent.Text("hi")), ClientMessageId(ByteArray(16)), onlyAs = account,
+    )
+
+    private suspend fun readAs(account: List<Byte>?) =
+        controller.advancePointer(testChatId, PointerType.READ, 50, onlyAs = account)
+
+    /**
+     * A send and a read pointer, each asked for as [account] while [signedIn] is read in turn:
+     * each goes out [sent] times, and one that does not go out says the account changed.
+     */
+    private fun heldTo(account: List<Byte>?, vararg signedIn: List<Byte>, sent: Int) = runTest {
+        stubOwner()
+        suspend fun check(name: String, calls: () -> Int, request: suspend () -> Result<*>) {
+            // Stubbed for each request: the answers of the one before are used up.
+            every { userManager.accountId } returnsMany signedIn.toList()
+
+            val result = request()
+
+            assertEquals(sent, calls(), "$name requests sent")
+            if (sent == 0) assertIs<AccountChanged>(result.exceptionOrNull(), "$name's result")
+        }
+        check("sendMessage", { repository.sendMessageCalls }) { sendAs(account) }
+        check("advancePointer", { repository.advancePointerCalls }) { readAs(account) }
+    }
+
+    @Test
+    fun `a request for an account no longer signed in signs nothing`() = heldTo(asked, next, sent = 0)
+
+    // The id is read on both sides of the key: still the asker before, the next account after.
+    @Test
+    fun `a request for an account that leaves as its key is read signs nothing`() = heldTo(asked, asked, next, sent = 0)
+
+    @Test
+    fun `a request for the account still signed in is sent once`() = heldTo(asked, asked, sent = 1)
+
+    @Test
+    fun `a request without an account to hold it to goes out as whoever is signed in`() = heldTo(null, next, sent = 1)
 
     // endregion
 
@@ -672,6 +719,8 @@ private class FakeChatMessagingRepository : ChatMessagingRepository {
     var getMessagesResult: Result<List<ChatMessage>> = Result.failure(RuntimeException("not configured"))
     var getMessagesByIdsResult: Result<List<ChatMessage>> = Result.failure(RuntimeException("not configured"))
     var sendMessageResult: Result<ChatMessage> = Result.failure(RuntimeException("not configured"))
+    var sendMessageCalls = 0
+    var advancePointerCalls = 0
     var editMessageResult: Result<ChatMessage> = Result.failure(RuntimeException("not configured"))
     var deleteMessageResult: Result<ChatMessage> = Result.failure(RuntimeException("not configured"))
     var addReactionResult: Result<EmojiReaction> = Result.failure(RuntimeException("not configured"))
@@ -725,6 +774,7 @@ private class FakeChatMessagingRepository : ChatMessagingRepository {
 
     override suspend fun sendMessage(owner: Ed25519.KeyPair, chatId: ChatId, content: List<MessageContent>, clientMessageId: ClientMessageId): Result<ChatMessage> {
         lastChatId = chatId; lastContent = content; lastClientMessageId = clientMessageId
+        sendMessageCalls++
         return sendMessageResult
     }
 
@@ -771,6 +821,7 @@ private class FakeChatMessagingRepository : ChatMessagingRepository {
 
     override suspend fun advancePointer(owner: Ed25519.KeyPair, chatId: ChatId, pointerType: PointerType, messageId: Long): Result<Unit> {
         lastChatId = chatId; lastPointerType = pointerType; lastMessageId = messageId
+        advancePointerCalls++
         return advancePointerResult
     }
 

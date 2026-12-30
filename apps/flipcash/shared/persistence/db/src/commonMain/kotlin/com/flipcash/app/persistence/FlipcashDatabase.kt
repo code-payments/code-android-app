@@ -179,6 +179,11 @@ abstract class FlipcashDatabase : RoomDatabase() {
     var retired: Boolean = false
         private set
 
+    /** The file this database was opened from, which names the account whose entropy opened it. */
+    @kotlin.concurrent.Volatile
+    var fileName: String = ""
+        private set
+
     abstract fun messageDao(): MessageDao
     abstract fun tokenDao(): TokenDao
     abstract fun currencyCreatorDraftDao(): CurrencyCreatorDraftDao
@@ -503,6 +508,10 @@ abstract class FlipcashDatabase : RoomDatabase() {
         fun getInstance(): FlipcashDatabase? = instance
         private var dbName: String = ""
 
+        /** The file the account with [entropyB64] opens: what [FlipcashDatabase.fileName] reports. */
+        fun fileNameFor(entropyB64: String): String =
+            "$dbNamePrefix-${Base58.encode(entropyB64.toByteArray().subByteArray(0, 6))}.db"
+
         private const val dbNamePrefix = "fcash_database"
 
         /**
@@ -511,8 +520,7 @@ abstract class FlipcashDatabase : RoomDatabase() {
          */
         @Synchronized
         fun init(entropyB64: String, builder: (name: String) -> RoomDatabase.Builder<FlipcashDatabase>) {
-            val dbUniqueName = Base58.encode(entropyB64.toByteArray().subByteArray(0, 6))
-            val targetName = "$dbNamePrefix-$dbUniqueName.db"
+            val targetName = fileNameFor(entropyB64)
 
             // Same-user DB already built: don't tear down the existing instance.
             // A concurrent or soft re-login (e.g. app startup racing an FCM push
@@ -535,6 +543,7 @@ abstract class FlipcashDatabase : RoomDatabase() {
                     .addCallback(ChatPartialIndexes.Callback)
                     .fallbackToDestructiveMigration(dropAllTables = false)
                     .build()
+                    .also { it.fileName = targetName }
 
             trace("database init end", type = TraceType.Process)
         }

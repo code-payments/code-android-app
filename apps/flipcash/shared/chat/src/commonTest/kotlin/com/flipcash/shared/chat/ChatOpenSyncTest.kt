@@ -143,8 +143,8 @@ class ChatOpenSyncTest {
 
     @BeforeTest
     fun setUp() {
-        coEvery { metadataDataSource.getLatestEventSequence(chat) } answers { cursor }
-        coEvery { metadataDataSource.applyCatchUp(chat, any(), any()) } answers {
+        coEvery { metadataDataSource.getLatestEventSequence(chat, any()) } answers { cursor }
+        coEvery { metadataDataSource.applyCatchUp(chat, any(), any(), any()) } answers {
             cursor = maxOf(cursor, secondArg<Long>())
         }
         coEvery { messagingController.getMessages(chat, any()) } answers {
@@ -208,7 +208,7 @@ class ChatOpenSyncTest {
             stateHolder = stateHolder,
             analytics = mockk(relaxed = true),
             exchange = mockk(relaxed = true),
-        )
+        ).apply { pinAccount = pinWithoutDatabase }
         val networkObserver = mockk<NetworkConnectivityListener>(relaxed = true)
         every { networkObserver.state } returns networkState
 
@@ -240,7 +240,7 @@ class ChatOpenSyncTest {
                 stateHolder = stateHolder,
                 analytics = mockk(relaxed = true),
                 senderResolver = mockk(relaxed = true),
-            ),
+            ).apply { pinAccount = pinWithoutDatabase },
             groupFeedDelegate = groupFeedDelegate,
             reactionsDelegate = reactionsDelegate,
             stateHolder = stateHolder,
@@ -723,7 +723,7 @@ class ChatOpenSyncTest {
         runTest(testDispatchers.dispatcher) {
             val order = mutableListOf<String>()
             every { reactionsDelegate.markCarried(chat, any()) } answers { order += "marked" }
-            coEvery { messageDataSource.writePrepared(any()) } answers { order += "stored" }
+            coEvery { messageDataSource.writePrepared(any(), any()) } answers { order += "stored" }
 
             open()
 

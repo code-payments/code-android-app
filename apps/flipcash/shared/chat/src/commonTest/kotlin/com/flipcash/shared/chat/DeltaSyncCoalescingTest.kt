@@ -44,8 +44,8 @@ class DeltaSyncCoalescingTest {
     private val releaseFirst = CompletableDeferred<Unit>()
 
     private val metadataDataSource = mockk<ChatMetadataDataSource>(relaxed = true).also {
-        coEvery { it.getLatestEventSequence(chat) } answers { stored }
-        coEvery { it.applyCatchUp(chat, any(), any()) } answers {
+        coEvery { it.getLatestEventSequence(chat, any()) } answers { stored }
+        coEvery { it.applyCatchUp(chat, any(), any(), any()) } answers {
             stored = maxOf(stored, secondArg<Long>())
         }
     }
@@ -83,7 +83,7 @@ class DeltaSyncCoalescingTest {
         analytics = mockk(relaxed = true),
         exchange = mockk(relaxed = true),
         liveCash = {},
-    )
+    ).apply { pinAccount = pinWithoutDatabase }
 
     @Test
     fun `syncs requested while one is in flight share it and run once more after`() = runTest {
