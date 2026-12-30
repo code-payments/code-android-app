@@ -136,6 +136,19 @@ class TokenDaoTest {
     }
 
     @Test
+    fun `upsertTokens with existing key keeps the token's balance`() = runTest {
+        val original = makeToken(address = "mint_held", name = "Original")
+        dao.upsertTokens(original)
+        dao.upsertBalances(makeValuation(tokenAddress = "mint_held", balanceQuarks = 7_000_000L, costBasis = 7.0))
+
+        dao.upsertTokens(original.copy(name = "Updated"))
+
+        assertEquals("Updated", dao.getByMint("mint_held")?.name)
+        assertEquals(makeValuation("mint_held", balanceQuarks = 7_000_000L, costBasis = 7.0), dao.getBalance("mint_held"))
+        assertEquals(1, dao.getTokensWithBalances().size)
+    }
+
+    @Test
     fun `clearTokens removes all entries`() = runTest {
         dao.upsertTokens(makeToken(address = "a"), makeToken(address = "b"))
         assertEquals(2, dao.getAll().size)

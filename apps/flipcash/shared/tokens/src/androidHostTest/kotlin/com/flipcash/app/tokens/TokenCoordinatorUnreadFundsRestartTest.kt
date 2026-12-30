@@ -520,6 +520,45 @@ class TokenCoordinatorUnreadFundsRestartTest {
 
     // endregion
 
+    // region a metadata update that lands before an accounts fetch that fails
+
+    /**
+     * A funded wallet whose token metadata changes in a refresh whose accounts fetch then fails.
+     * The metadata write replaced the token's Room row, and deleting the old row deleted its
+     * balance (the valuation's foreign key cascades), so the next start found the token with no
+     * balance: an empty wallet that no refresh had found empty.
+     */
+    @Test
+    fun `a metadata update followed by a failed accounts fetch keeps the wallet's cached balance for the restart`() =
+        runTest(dispatchers.dispatcher) {
+            serverHolds(accounts = listOf(account(usdf, 7_000_000L)), readable = listOf(sevenDollars))
+            startRefreshAndEnd()
+            assertEquals(7_000_000L, storedUsdfQuarks())
+
+            // The next start reads fresh metadata for the token it holds, then loses the accounts fetch.
+            val renamed = usdf.copy(name = "Renamed")
+            serverIsUnreachable()
+            coEvery { tokenController.getTokenMetadata(any<List<Mint>>()) } returns Result.success(listOf(renamed))
+            val second = coordinator()
+            second.onUserLoggedIn(a)
+            assertFalse(second.refresh())
+            second.endProcess()
+
+            assertEquals("Renamed", tokenDao.getByMint(usdf.address.base58())?.name)
+            assertEquals(7_000_000L, storedUsdfQuarks())
+
+            // A restart that cannot reach the server shows the $7 it held, not a wallet found empty.
+            val restarted = coordinator()
+            restarted.onUserLoggedIn(a)
+
+            assertTrue(restarted.hasBalance())
+            assertEquals(7.0, restarted.balanceForToken(usdf).decimalValue)
+            assertFalse(restarted.hasUnreadFunds())
+            assertEquals(TokenSyncState.Synced, restarted.syncState.value)
+        }
+
+    // endregion
+
     // region controls: a wallet known to be empty
 
     @Test

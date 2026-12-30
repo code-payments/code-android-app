@@ -997,10 +997,8 @@ class TokenCoordinator @Inject constructor(
      * runs its writes one at a time, so a refresh that is still the latest inside its write has
      * its rows in before any later refresh writes.
      *
-     * The check comes before the token rows as well as the balances. Writing a token again
-     * replaces its row, and Room deletes the old row's balance with it, so an earlier refresh
-     * that wrote its tokens and was then turned away at the balances would leave the later
-     * refresh's tokens with no balance, and the next launch on an empty wallet.
+     * The check comes before the token rows as well as the balances, so an earlier refresh that
+     * is turned away leaves none of its metadata over the later refresh's.
      */
     private suspend fun persistTokenState(of: Session, updates: List<TokenWithBalance>, revision: Long? = null) {
         persist(of) { store ->

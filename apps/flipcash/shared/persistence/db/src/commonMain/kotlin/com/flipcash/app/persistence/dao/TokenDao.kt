@@ -5,6 +5,7 @@ import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Transaction
+import androidx.room.Upsert
 import com.flipcash.app.persistence.entities.TokenEntity
 import com.flipcash.app.persistence.entities.TokenValuationEntity
 import com.flipcash.app.persistence.entities.TokenWithBalanceRelation
@@ -24,8 +25,14 @@ interface TokenDao {
     @Query("SELECT * FROM tokens")
     fun observeAll(): Flow<List<TokenEntity>>
 
-    @Transaction
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    /**
+     * Inserts [tokens], or updates the row of a token that is already there in place.
+     *
+     * It does not replace the row: deleting the old row would delete the token's balance and its
+     * social links with it ([TokenValuationEntity] and the links' foreign keys cascade), so a
+     * metadata-only refresh would leave a held token with no balance.
+     */
+    @Upsert
     suspend fun upsertTokens(vararg tokens: TokenEntity)
 
     @Query("DELETE FROM tokens")
@@ -56,10 +63,8 @@ interface TokenDao {
      * Room runs one write transaction at a time, so a writer [stillWanted] lets through has
      * written before the other gets its turn, and one it turns away writes nothing.
      *
-     * The token rows are held back along with the balances. [upsertTokens] replaces a token that
-     * is already there, and deleting the old row deletes its balance too
-     * ([TokenValuationEntity]'s foreign key cascades). A writer that replaced the tokens and was
-     * then turned away would leave them with no balance at all.
+     * The token rows are held back along with the balances, so a writer that was turned away
+     * leaves neither its metadata nor its balances behind a later writer's.
      */
     @Transaction
     suspend fun upsertTokensWithBalancesIf(
