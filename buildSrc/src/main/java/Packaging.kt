@@ -25,9 +25,9 @@ sealed class Packaging(
     val versionCode: Int? = versionCodeOverride
 
     object Flipcash : Packaging(
-        majorVersion = 2026, // release year
-        minorVersion = 12, // release month
-        patchVersion = 4, // cycle in minor version
+        majorVersion = 2027, // release year
+        minorVersion = 1, // release month
+        patchVersion = 1, // cycle in minor version
     )
 
 }
